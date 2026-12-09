@@ -1,0 +1,224 @@
+import { describe, expect, it } from "vitest";
+import { createRegistry, type CommandSpec } from "../src/commands.ts";
+import { BROWSER_TOOL, callTool, MAX_OUTPUT_CHARS, type EngineOptions } from "../src/engine.ts";
+
+/** Commands that record what ran, so tests can check order and stopping. */
+function fixture() {
+  const ran: string[] = [];
+  const specs: CommandSpec[] = [
+    {
+      name: "echo",
+      summary: "Print the words.",
+      args: [{ name: "words", rest: true }],
+      async run(_, { args }) {
+        ran.push(`echo ${args.join(" ")}`);
+        return args.join(" ");
+      },
+    },
+    {
+      name: "noop",
+      summary: "Do nothing.",
+      async run() {
+        ran.push("noop");
+      },
+    },
+    {
+      name: "boom",
+      summary: "Fail.",
+      async run() {
+        ran.push("boom");
+        throw new Error("it went boom; try again");
+      },
+    },
+    {
+      name: "fill",
+      summary: "Fill a field.",
+      details: "Sets the field's value the way a user's typing would.",
+      args: [{ name: "target", required: true }, { name: "text", required: true, secret: true }],
+      flags: [
+        { name: "submit", summary: "Submit the form afterwards." },
+        { name: "delay", short: "d", value: "<ms>", summary: "Wait between keys." },
+      ],
+      async run() {
+        ran.push("fill");
+      },
+    },
+    {
+      name: "big",
+      summary: "Print a lot.",
+      args: [{ name: "lines", required: true }],
+      async run(_, { args: [lines] }) {
+        ran.push("big");
+        return Array.from({ length: Number(lines) }, (_, i) => `line ${i} ${"x".repeat(40)}`).join("\n");
+      },
+    },
+  ];
+  const commands = createRegistry(specs);
+  const engine = { extension: () => undefined, extensionPort: 1234 };
+  const browser = async (text: string, options: EngineOptions = {}) => {
+    const reply = await callTool(engine, BROWSER_TOOL.name, { commands: text }, { commands, ...options });
+    return { text: reply.content.map((c) => c.text).join(""), isError: reply.isError === true };
+  };
+  return { ran, browser };
+}
+
+describe("the step runner", () => {
+  it("runs several lines in order and reports each finished step", async () => {
+    const { ran, browser } = fixture();
+
+    const reply = await browser("echo one\n\n  noop  \r\necho two words");
+
+    expect(ran).toEqual(["echo one", "noop", "echo two words"]);
+    expect(reply).toEqual({
+      isError: false,
+      text: "✓ echo one\none\n✓ noop\n✓ echo two words\ntwo words",
+    });
+  });
+
+  it("stops at the first error and names the failed step", async () => {
+    const { ran, browser } = fixture();
+
+    const reply = await browser("echo a\nboom\necho b\nnoop");
+
+    expect(ran).toEqual(["echo a", "boom"]);
+    expect(reply.isError).toBe(true);
+    expect(reply.text).toBe(
+      "✓ echo a\na\n✗ step 2 of 4 failed: boom\nit went boom; try again\n2 later steps did not run.",
+    );
+  });
+
+  it("reports a failing single step without step numbers", async () => {
+    const { browser } = fixture();
+    expect(await browser("boom")).toEqual({ isError: true, text: "✗ boom\nit went boom; try again" });
+  });
+
+  it("runs nothing when any line is malformed, and points at help", async () => {
+    const { ran, browser } = fixture();
+
+    const reply = await browser('echo a\nfill e1\necho "b');
+
+    expect(ran).toEqual([]);
+    expect(reply.isError).toBe(true);
+    expect(reply.text).toBe(
+      "✗ step 2 of 3 failed: fill\nfill: missing <text>. Run `help fill` for usage.\nNo steps ran.",
+    );
+  });
+
+  it("suggests help for an unknown command", async () => {
+    const { browser } = fixture();
+    const reply = await browser("teleport home");
+    expect(reply.isError).toBe(true);
+    expect(reply.text).toMatch(/unknown command "teleport"\. Run `help` for the list of commands\./);
+  });
+
+  it("asks for a command when none is given", async () => {
+    const { browser } = fixture();
+    expect(await browser("  \n ")).toMatchObject({ isError: true, text: expect.stringMatching(/no command given/) });
+  });
+
+  it("never echoes secret arguments, even on a malformed line", async () => {
+    const { browser } = fixture();
+
+    const ok = await browser('fill e5 "hunter two" --submit -d 5');
+    const bad = await browser("fill e5 hunter two");
+
+    expect(ok.text).toBe('✓ fill e5 "***" --submit --delay 5');
+    expect(bad.text).not.toMatch(/hunter|two/);
+  });
+
+  it("quotes arguments with spaces in the step line", async () => {
+    const { browser } = fixture();
+    expect((await browser('echo "a b"')).text.split("\n")[0]).toBe('✓ echo "a b"');
+  });
+});
+
+describe("help", () => {
+  it("lists every command with its summary", async () => {
+    const { browser } = fixture();
+
+    const reply = await browser("help");
+
+    expect(reply.isError).toBe(false);
+    expect(reply.text).toMatch(/^✓ help\n/);
+    expect(reply.text).toMatch(/stops at the first error/);
+    for (const name of ["echo", "noop", "boom", "fill", "big", "help"]) {
+      expect(reply.text).toMatch(new RegExp(`^  ${name} +\\S`, "m"));
+    }
+  });
+
+  it("gives one command's usage, details and flags", async () => {
+    const { browser } = fixture();
+
+    const reply = await browser("help fill");
+
+    expect(reply.text).toBe(
+      [
+        "✓ help fill",
+        "Usage: fill <target> <text> [--submit] [--delay <ms>]",
+        "",
+        "Fill a field.",
+        "",
+        "Sets the field's value the way a user's typing would.",
+        "",
+        "Flags:",
+        "  --submit  Submit the form afterwards.",
+        "  -d, --delay <ms>  Wait between keys.",
+      ].join("\n"),
+    );
+  });
+
+  it("suggests help for an unknown command", async () => {
+    const { browser } = fixture();
+    const reply = await browser("help teleport");
+    expect(reply).toEqual({
+      isError: true,
+      text: '✗ help teleport\nunknown command "teleport". Run `help` for the list of commands.',
+    });
+  });
+
+  it("knows the real commands", async () => {
+    const reply = await callTool({ extension: () => undefined, extensionPort: 1 }, "browser", {
+      commands: "help\nhelp status",
+    });
+    const text = reply.content[0]!.text;
+    expect(text).toMatch(/^  status +Check/m);
+    expect(text).toMatch(/Usage: status$/m);
+  });
+});
+
+describe("output caps", () => {
+  it("leaves output under the cap alone", async () => {
+    const { browser } = fixture();
+    const reply = await browser("big 10");
+    expect(reply.text).not.toMatch(/output cut/);
+  });
+
+  it("cuts output over the cap at a line break and says so", async () => {
+    const { browser } = fixture();
+
+    const reply = await browser("big 100", { maxOutputChars: 1000 });
+
+    expect(reply.isError).toBe(false);
+    expect(reply.text.length).toBeLessThanOrEqual(1000);
+    expect(reply.text).toMatch(/^✓ big 100\nline 0 /);
+    expect(reply.text).toMatch(/\nline \d+ x+\n\[output cut at 1,000 characters: [\d,]+ more not shown\]$/);
+  });
+
+  it("keeps the failure visible when earlier steps fill the cap", async () => {
+    const { browser } = fixture();
+
+    const reply = await browser("big 100\nboom\nnoop", { maxOutputChars: 1000 });
+
+    expect(reply.isError).toBe(true);
+    expect(reply.text.length).toBeLessThanOrEqual(1000);
+    expect(reply.text).toMatch(/\[output cut at 1,000 characters/);
+    expect(reply.text).toMatch(/✗ step 2 of 3 failed: boom\nit went boom; try again\n1 later step did not run\.$/);
+  });
+
+  it("caps by default", async () => {
+    const { browser } = fixture();
+    const reply = await browser("big 2000");
+    expect(reply.text.length).toBeLessThanOrEqual(MAX_OUTPUT_CHARS);
+    expect(reply.text).toMatch(/output cut at 25,000 characters/);
+  });
+});
