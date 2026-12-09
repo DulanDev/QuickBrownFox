@@ -1,6 +1,7 @@
 {
   "name": "quickbrownfox-monorepo",
   "private": true,
+  "author": "Dulan Katukurundage <hello@dulan.me>",
   "type": "module",
   "packageManager": "pnpm@10.14.0",
   "engines": {

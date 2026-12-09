@@ -2,8 +2,11 @@
   "name": "@quickbrownfox/extension",
   "version": "0.1.0",
   "private": true,
+  "author": "Dulan Katukurundage <hello@dulan.me>",
   "type": "module",
-  "scripts": { "typecheck": "tsc -p tsconfig.json" },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  },
   "devDependencies": {
     "@quickbrownfox/protocol": "workspace:*",
     "@types/firefox-webext-browser": "^143.0.1"
