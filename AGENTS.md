@@ -1,0 +1,61 @@
+# AGENTS.md
+
+QuickBrownFox is an MCP server and Firefox extension that let AI apps read **and interact with** pages in the user's real Firefox: click, type, fill, snapshot, screenshot, and so on.
+
+## Architecture
+
+```
+AI app ─stdio─▶ thin MCP process ─ws─▶ daemon (one per user)
+                                         └─ command engine: parser, targets, output, help
+                                              ▼ generic RPC {id, method, params} ⇄ {id, result|error}, signed, loopback only
+                                   Firefox extension (MV2 background page)
+                                     ├─ policy: consent, deny list, Stop, audit log, agent tabs
+                                     ├─ WebExtension APIs: tabs, history, captureTab, webRequest, downloads
+                                     └─ content engine (all frames): snapshot, refs, locators, actions
+```
+
+- **One `browser` MCP tool** takes command lines (`goto`, `click e12`, `fill e5 "x" --submit`), runs many steps per call and stops at the first error. Keep the tool's description short. Detail goes in `help <command>`.
+- **The daemon is shared.** Each AI app runs a thin forwarder. The daemon keeps one session per client, each with its own current tab, refs and agent tab group, so several AI apps can use one Firefox at once.
+- **The intelligence lives in the daemon.** The extension exposes small primitives. A new command normally means daemon code plus at most one new RPC method.
+- **Firefox has no `debugger` API**, so the engine runs in content scripts with synthetic DOM events. Prefer the Firefox-only APIs where they help:
+  - `tabs.captureTab` screenshots background tabs.
+  - `webRequest.filterResponseData` gives response bodies.
+  - `element.openOrClosedShadowRoot` reaches closed shadow roots.
+- **The extension stays on Manifest V2.** Its persistent background page keeps the WebSocket alive.
+
+## Safety rules the extension enforces
+
+The extension applies these whatever the daemon asks:
+
+- It acts only on `http(s)` pages, plus `about:blank` for new agent tabs. It never acts on `about:` pages, `moz-extension:` pages or the add-ons store.
+- Reading and interacting with a site need the user's per-site consent, at two levels: Read and Interact.
+- Agents interact only in agent tabs. They may read the user's own tabs, but never act on them (see `docs/adr/0002-agents-interact-only-in-agent-tabs.md`).
+- The Stop button halts every session.
+- Every call is written to the audit log with the session that made it.
+- Output never echoes typed text, and it is capped.
+- `eval` stays off until the user turns it on.
+
+## Naming
+
+- The product name is **QuickBrownFox**, and the npm package is `quickbrownfox`.
+- "Firefox" appears only in the form "… for Firefox", as Mozilla's trademark rules require. The store listing is "QuickBrownFox – AI browser control for Firefox".
+
+## Tests
+
+- Drive a real Firefox with `web-ext run` and a temporary profile.
+- Use random ports and a temporary home directory, so tests never touch the user's own daemon or profile.
+- Serve your own fixture pages: forms, iframes, shadow DOM, dialogs, drag, new tabs.
+
+## Agent skills
+
+### Issue tracker
+
+Issues live as local markdown files under `.scratch/<feature>/`. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five default role names (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`), recorded as a `Status:` line in each issue file. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.

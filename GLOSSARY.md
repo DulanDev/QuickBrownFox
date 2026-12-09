@@ -1,0 +1,68 @@
+# QuickBrownFox
+
+QuickBrownFox lets AI apps read and interact with pages in the user's own Firefox, under the user's control.
+
+## Who acts
+
+**App**:
+An AI application (such as Claude Code or Claude Desktop) that uses QuickBrownFox, identified by the name it reports when it connects.
+_Avoid_: client, host, agent (when the program is meant)
+
+**Session**:
+One connection from an App. It has its own current tab and refs, and owns its App's agent tab group.
+_Avoid_: connection, client
+
+**Daemon**:
+The single per-user process that all Apps' sessions share and that the extension connects to.
+_Avoid_: server, backend
+
+## Tabs
+
+**Agent tab**:
+A tab inside a Session's agent tab group: one the Session opened, or one opened from another agent tab. The only kind of tab an agent may interact with. Moving it out of the group makes it a user tab.
+_Avoid_: bot tab, automation tab
+
+**User tab**:
+Any tab the user opened themselves. An agent may read it (with Read consent) but never interact with it.
+
+**Agent tab group**:
+The tab group holding one Session's agent tabs. A new Session of the same App adopts a group that no live Session owns. Orphaned groups stay open until the user closes them.
+
+## Pages
+
+**Snapshot**:
+A compact, indented outline of a page's accessible elements (role, name, value), each actionable element tagged with its Ref.
+_Avoid_: DOM dump, page tree, aria tree
+
+**Ref**:
+A short name (such as `e12`) for one element in one loaded document. The same element keeps the same Ref across snapshots, and navigating away ends every Ref of that document.
+_Avoid_: id, handle, element id
+
+## Control
+
+**Site**:
+A registrable domain (such as `github.com`) together with all its subdomains. Consent is given per Site.
+_Avoid_: domain, host, origin
+
+**Read consent**:
+The user's per-Site permission for agents to read pages on that Site: text, snapshots, screenshots, and the titles and URLs of user tabs. It lasts until revoked.
+
+**Interact consent**:
+The user's per-site permission for agents to act on pages on that site: click, type, fill and so on. It implies Read consent. It lasts until revoked, or only for one Session if the user chooses so.
+_Avoid_: write consent, action permission
+
+**Blocked site**:
+A Site the user has ruled out: consent for it can never be granted.
+_Avoid_: deny list entry, blacklist
+
+**Audit log**:
+The extension's record of every call an agent made: when, which App and Session, what command, which Site, and the result.
+_Avoid_: history (that is the browser's), activity log
+
+**Stop**:
+The user's switch that fails every in-flight step and refuses every later call, for all Sessions, until they press Resume. It closes nothing.
+_Avoid_: kill switch, pause
+
+**Pairing**:
+The one-time exchange that lets the extension trust the Daemon on this computer and Firefox profile. The Daemon makes a short code, and the user types it into the extension's popup.
+_Avoid_: secret setup, handshake
