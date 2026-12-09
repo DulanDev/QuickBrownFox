@@ -1,0 +1,17 @@
+{
+  "manifest_version": 2,
+  "name": "QuickBrownFox",
+  "description": "AI browser control for Firefox. Lets AI apps read and act on pages, under your control.",
+  "version": "0.0.0",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "quickbrownfox@quickbrownfox",
+      "strict_min_version": "140.0"
+    }
+  },
+  "background": {
+    "scripts": ["background.js"],
+    "persistent": true
+  },
+  "permissions": ["storage"]
+}

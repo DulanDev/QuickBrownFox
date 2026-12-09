@@ -45,6 +45,8 @@ The extension applies these whatever the daemon asks:
 - Drive a real Firefox with `web-ext run` and a temporary profile.
 - Use random ports and a temporary home directory, so tests never touch the user's own daemon or profile.
 - Serve your own fixture pages: forms, iframes, shadow DOM, dialogs, drag, new tabs.
+- `pnpm typecheck` checks every package and `e2e/`. `pnpm test:unit` runs the unit tests and `pnpm test:e2e` the end-to-end tests. `pnpm test` runs both.
+- The end-to-end harness is `e2e/harness.ts`. It builds first, then starts the thin forwarder as an App would. Set `QBF_FIREFOX` to choose the Firefox binary, and `QBF_HEADFUL=1` to watch Firefox.
 
 ## Agent skills
 

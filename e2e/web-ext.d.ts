@@ -1,0 +1,22 @@
+// The small part of web-ext's Node API the harness uses. web-ext ships no types.
+declare module "web-ext" {
+  interface ExtensionRunner {
+    exit(): Promise<void>;
+  }
+  const webExt: {
+    cmd: {
+      run(
+        options: {
+          sourceDir: string;
+          firefox?: string;
+          firefoxProfile?: string;
+          args?: string[];
+          noReload?: boolean;
+          noInput?: boolean;
+        },
+        runOptions: { shouldExitProgram: boolean },
+      ): Promise<ExtensionRunner>;
+    };
+  };
+  export default webExt;
+}
