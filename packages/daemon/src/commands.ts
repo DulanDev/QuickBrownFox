@@ -9,7 +9,7 @@ import {
   type PingResult,
   type RpcPeer,
 } from "@quickbrownfox/protocol";
-import type { CommandShape, ParsedCommand } from "./parse.ts";
+import { unknownCommand, type CommandShape, type FlagSpec, type ParsedCommand } from "./parse.ts";
 
 export interface EngineContext {
   /** The connected extension, if any. */
@@ -48,8 +48,40 @@ export function usage(command: CommandShape): string {
     const name = `<${a.name}>${a.rest ? "..." : ""}`;
     return a.required ? name : `[${name}]`;
   });
-  const flags = (command.flags ?? []).map((f) => `[--${f.name}${f.value ? ` ${f.value}` : ""}]`);
+  const flags = (command.flags ?? []).map((f) => `[${flagUsage(f)}]`);
   return [command.name, ...args, ...flags].join(" ");
+}
+
+/** A flag as written in usage, such as `--depth <n>`. */
+function flagUsage(flag: FlagSpec): string {
+  return `--${flag.name}${flag.value ? ` ${flag.value}` : ""}`;
+}
+
+/**
+ * A parsed step as one command line, for its `✓` line.
+ * Secret arguments and flag values show as `"***"`.
+ */
+export function describeStep(command: ParsedCommand, spec: CommandShape): string {
+  const argSpecs = spec.args ?? [];
+  const words = [command.name];
+  command.args.forEach((arg, index) => {
+    // Words past the last argument belong to it: it is a rest argument.
+    const argSpec = argSpecs[Math.min(index, argSpecs.length - 1)];
+    words.push(argSpec?.secret ? SECRET : quote(arg));
+  });
+  for (const [name, value] of Object.entries(command.flags)) {
+    const flagSpec = spec.flags?.find((f) => f.name === name);
+    if (value === true) words.push(`--${name}`);
+    else words.push(`--${name} ${flagSpec?.secret ? SECRET : quote(value)}`);
+  }
+  return words.join(" ");
+}
+
+const SECRET = '"***"';
+
+function quote(word: string): string {
+  if (word !== "" && !/[\s"'\\]/.test(word)) return word;
+  return `"${word.replace(/[\\"]/g, (c) => `\\${c}`)}"`;
 }
 
 const OVERVIEW = [
@@ -62,6 +94,9 @@ const help: CommandSpec = {
   name: "help",
   summary: "List the commands, or show how to use one.",
   args: [{ name: "command" }],
+  check({ args: [name] }, lookup) {
+    if (name !== undefined && !lookup(name)) throw unknownCommand(name);
+  },
   async run({ commands }, { args: [name] }) {
     if (name === undefined) {
       const width = Math.max(...[...commands.keys()].map((n) => n.length));
@@ -69,14 +104,14 @@ const help: CommandSpec = {
       return [...OVERVIEW, "", "Commands:", ...list].join("\n");
     }
     const command = commands.get(name);
-    if (!command) throw new Error(`unknown command "${name}". Run \`help\` for the list of commands.`);
+    if (!command) throw unknownCommand(name);
     const lines = [`Usage: ${usage(command)}`, "", command.summary];
     if (command.details) lines.push("", command.details);
     if (command.flags?.length) {
       lines.push("", "Flags:");
       for (const flag of command.flags) {
         const short = flag.short ? `-${flag.short}, ` : "";
-        lines.push(`  ${short}--${flag.name}${flag.value ? ` ${flag.value}` : ""}  ${flag.summary}`);
+        lines.push(`  ${short}${flagUsage(flag)}  ${flag.summary}`);
       }
     }
     return lines.join("\n");

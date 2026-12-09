@@ -9,7 +9,7 @@
  *   Secret arguments (typed text) are never echoed.
  * - The whole output is capped, and the cap is reported when it applies.
  */
-import { COMMANDS, type EngineContext, type Registry } from "./commands.ts";
+import { COMMANDS, describeStep, type EngineContext, type Registry } from "./commands.ts";
 import { parseCommandLine, type ParsedCommand } from "./parse.ts";
 
 export type { EngineContext } from "./commands.ts";
@@ -55,7 +55,7 @@ export async function callTool(
   const text = typeof args?.commands === "string" ? args.commands : "";
   const { commands = COMMANDS, maxOutputChars = MAX_OUTPUT_CHARS } = options;
   const { output, failure } = await runSteps(context, commands, text);
-  return result(cap(output, failure, maxOutputChars), failure !== undefined);
+  return result(capOutput(output, failure, maxOutputChars), failure !== undefined);
 }
 
 interface Step {
@@ -79,18 +79,20 @@ async function runSteps(
       steps.push({ line, command: parseCommandLine(line, (n) => commands.get(n)) });
     } catch (error) {
       // Only the first word is shown: an unparsed line can't tell secret arguments apart.
-      const name = truncate(line.split(/\s/, 1)[0]!, MAX_LABEL_CHARS);
-      const failed = failedStep(index, lines.length, name, message(error));
-      return { output: [], failure: `${failed}\nNo steps ran.` };
+      const name = ellipsize(line.split(/\s/, 1)[0]!, MAX_LABEL_CHARS);
+      const failure = `✗ line ${index + 1} of ${lines.length} is malformed: ${name}\n` +
+        `${ellipsize(message(error), MAX_ERROR_CHARS)}\nNo steps ran.`;
+      return { output: [], failure };
     }
   }
 
   const output: string[] = [];
   for (const [index, step] of steps.entries()) {
-    const label = stepLabel(step.command, commands);
+    const spec = commands.get(step.command.name)!;
+    const label = ellipsize(describeStep(step.command, spec), MAX_LABEL_CHARS);
     let stepOutput: string | void;
     try {
-      stepOutput = await commands.get(step.command.name)!.run({ engine, commands }, step.command);
+      stepOutput = await spec.run({ engine, commands }, step.command);
     } catch (error) {
       const notRun = steps.length - index - 1;
       const tail = notRun > 0 ? `\n${notRun} later step${notRun === 1 ? "" : "s"} did not run.` : "";
@@ -104,30 +106,11 @@ async function runSteps(
 
 function failedStep(index: number, total: number, label: string, error: string): string {
   const head = total === 1 ? `✗ ${label}` : `✗ step ${index + 1} of ${total} failed: ${label}`;
-  return `${head}\n${truncate(error, MAX_ERROR_CHARS)}`;
-}
-
-/** The command as written, with secret arguments hidden, cut to one short line. */
-function stepLabel(command: ParsedCommand, commands: Registry): string {
-  const specs = commands.get(command.name)?.args ?? [];
-  const words = [command.name];
-  command.args.forEach((arg, index) => {
-    const spec = specs[Math.min(index, specs.length - 1)];
-    words.push(spec?.secret ? '"***"' : quote(arg));
-  });
-  for (const [flag, value] of Object.entries(command.flags)) {
-    words.push(value === true ? `--${flag}` : `--${flag} ${quote(value)}`);
-  }
-  return truncate(words.join(" "), MAX_LABEL_CHARS);
-}
-
-function quote(word: string): string {
-  if (word !== "" && !/[\s"'\\]/.test(word)) return word;
-  return `"${word.replace(/[\\"]/g, (c) => `\\${c}`)}"`;
+  return `${head}\n${ellipsize(error, MAX_ERROR_CHARS)}`;
 }
 
 /** Joins the output, cutting the steps' part so that the failure and the note always fit. */
-function cap(output: string[], failure: string | undefined, max: number): string {
+function capOutput(output: string[], failure: string | undefined, max: number): string {
   const tail = failure === undefined ? [] : [failure];
   const full = [...output, ...tail].join("\n");
   if (full.length <= max) return full;
@@ -136,12 +119,12 @@ function cap(output: string[], failure: string | undefined, max: number): string
   const note = (hidden: number) =>
     `[output cut at ${max.toLocaleString("en-US")} characters: ${hidden.toLocaleString("en-US")} more not shown]`;
   const reserved = note(shown.length).length + (failure ? failure.length + 1 : 0) + 1;
-  const kept = cut(shown, Math.max(0, max - reserved));
+  const kept = cutAtLineBreak(shown, Math.max(0, max - reserved));
   return [kept, note(shown.length - kept.length), ...tail].filter((p) => p !== "").join("\n");
 }
 
 /** The start of `text`, at most `max` characters, ending at a line break if one is near. */
-function cut(text: string, max: number): string {
+function cutAtLineBreak(text: string, max: number): string {
   if (text.length <= max) return text;
   let end = max;
   const lineEnd = text.lastIndexOf("\n", max);
@@ -151,8 +134,8 @@ function cut(text: string, max: number): string {
   return text.slice(0, end);
 }
 
-function truncate(text: string, max: number): string {
-  return text.length <= max ? text : `${cut(text, max - 1)}…`;
+function ellipsize(text: string, max: number): string {
+  return text.length <= max ? text : `${cutAtLineBreak(text, max - 1)}…`;
 }
 
 function message(error: unknown): string {

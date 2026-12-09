@@ -43,7 +43,7 @@ describe("several steps per call", () => {
 
     expect(reply.isError).toBe(true);
     expect(reply.text).toBe(
-      '✗ step 2 of 2 failed: teleport\nunknown command "teleport". Run `help` for the list of commands.\nNo steps ran.',
+      '✗ line 2 of 2 is malformed: teleport\nunknown command "teleport". Run `help` for the list of commands.\nNo steps ran.',
     );
   });
 

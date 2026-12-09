@@ -1,0 +1,3 @@
+# A call is checked whole before any step runs
+
+A `browser` call carries several command lines. The Daemon parses and checks every line (command names, arguments, flags) before it runs the first step. If any line is malformed, no step runs and the reply names that line. Once steps run, the first step that fails stops the call. This is stricter than "stop at the first error": a typo on line 5 no longer leaves lines 1 to 4 done on the page, so an agent never has to work out how far a half-run call got because of a mistake it could have caught up front. Errors that depend on the page (a stale Ref, missing consent) can only show up at run time, so they still stop the call partway.

@@ -38,6 +38,8 @@ export interface FlagSpec {
   short?: string;
   /** A placeholder such as `<n>`. A flag with one takes a value. */
   value?: string;
+  /** The step's output never shows this flag's value (typed text, for example). */
+  secret?: boolean;
   summary: string;
 }
 
@@ -46,6 +48,11 @@ export interface CommandShape {
   name: string;
   args?: readonly ArgSpec[];
   flags?: readonly FlagSpec[];
+  /**
+   * Checks the parsed arguments, before any step of the call runs.
+   * Throws a `ParseError` to reject the line.
+   */
+  check?(command: ParsedCommand, lookup: (name: string) => CommandShape | undefined): void;
 }
 
 export interface ParsedCommand {
@@ -137,7 +144,7 @@ export function parseCommandLine(
   if (!first) throw new ParseError("empty command. Run `help` for the list of commands.");
   const command = lookup(first.text);
   if (!command) {
-    throw new ParseError(`unknown command "${first.text}". Run \`help\` for the list of commands.`);
+    throw unknownCommand(first.text);
   }
 
   const usage = ` Run \`help ${command.name}\` for usage.`;
@@ -171,8 +178,13 @@ export function parseCommandLine(
     } else {
       spec = specs.find((f) => f.short !== undefined && f.short === token.text.slice(1));
     }
-    if (!spec) fail(`unknown flag ${token.text.split("=")[0]}`);
-    const flag = spec!;
+    if (!spec) {
+      // A word starting with "-" may be typed text that missed its quotes: don't echo it
+      // for a command that takes secrets.
+      if (hasSecrets(command)) return fail('unknown flag. Quote an argument that starts with "-"');
+      return fail(`unknown flag ${token.text.split("=")[0]}`);
+    }
+    const flag = spec;
     if (flag.name in flags) fail(`--${flag.name} given twice`);
 
     if (flag.value === undefined) {
@@ -182,8 +194,8 @@ export function parseCommandLine(
       flags[flag.name] = inline;
     } else {
       const next = rest[i + 1];
-      if (!next || isFlag(next)) fail(`--${flag.name} needs a value ${flag.value}`);
-      flags[flag.name] = next!.text;
+      if (!next || isFlag(next)) return fail(`--${flag.name} needs a value ${flag.value}`);
+      flags[flag.name] = next.text;
       i++;
     }
   }
@@ -197,7 +209,17 @@ export function parseCommandLine(
     // The extra words aren't echoed: they may be typed text that missed its quotes.
     fail(`too many arguments: expected at most ${argSpecs.length}`);
   }
-  return { name: command.name, args, flags };
+  const parsed = { name: command.name, args, flags };
+  command.check?.(parsed, lookup);
+  return parsed;
+}
+
+export function unknownCommand(name: string): ParseError {
+  return new ParseError(`unknown command "${name}". Run \`help\` for the list of commands.`);
+}
+
+function hasSecrets(command: CommandShape): boolean {
+  return [...(command.args ?? []), ...(command.flags ?? [])].some((part) => part.secret);
 }
 
 function isFlag(token: Token): boolean {

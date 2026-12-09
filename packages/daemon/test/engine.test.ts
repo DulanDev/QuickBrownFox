@@ -38,6 +38,7 @@ function fixture() {
       flags: [
         { name: "submit", summary: "Submit the form afterwards." },
         { name: "delay", short: "d", value: "<ms>", summary: "Wait between keys." },
+        { name: "note", value: "<text>", secret: true, summary: "Also type this." },
       ],
       async run() {
         ran.push("fill");
@@ -100,7 +101,7 @@ describe("the step runner", () => {
     expect(ran).toEqual([]);
     expect(reply.isError).toBe(true);
     expect(reply.text).toBe(
-      "✗ step 2 of 3 failed: fill\nfill: missing <text>. Run `help fill` for usage.\nNo steps ran.",
+      "✗ line 2 of 3 is malformed: fill\nfill: missing <text>. Run `help fill` for usage.\nNo steps ran.",
     );
   });
 
@@ -119,11 +120,14 @@ describe("the step runner", () => {
   it("never echoes secret arguments, even on a malformed line", async () => {
     const { browser } = fixture();
 
-    const ok = await browser('fill e5 "hunter two" --submit -d 5');
-    const bad = await browser("fill e5 hunter two");
+    const ok = await browser('fill e5 "hunter two" --submit -d 5 --note "pass word"');
+    const tooMany = await browser("fill e5 hunter two");
+    const dashed = await browser("fill e5 -hunter2");
 
-    expect(ok.text).toBe('✓ fill e5 "***" --submit --delay 5');
-    expect(bad.text).not.toMatch(/hunter|two/);
+    expect(ok.text).toBe('✓ fill e5 "***" --submit --delay 5 --note "***"');
+    expect(tooMany.text).not.toMatch(/hunter|two/);
+    expect(dashed.text).not.toMatch(/hunter/);
+    expect(dashed.text).toMatch(/fill: unknown flag\. Quote an argument that starts with "-"/);
   });
 
   it("quotes arguments with spaces in the step line", async () => {
@@ -154,7 +158,7 @@ describe("help", () => {
     expect(reply.text).toBe(
       [
         "✓ help fill",
-        "Usage: fill <target> <text> [--submit] [--delay <ms>]",
+        "Usage: fill <target> <text> [--submit] [--delay <ms>] [--note <text>]",
         "",
         "Fill a field.",
         "",
@@ -163,16 +167,20 @@ describe("help", () => {
         "Flags:",
         "  --submit  Submit the form afterwards.",
         "  -d, --delay <ms>  Wait between keys.",
+        "  --note <text>  Also type this.",
       ].join("\n"),
     );
   });
 
-  it("suggests help for an unknown command", async () => {
-    const { browser } = fixture();
-    const reply = await browser("help teleport");
+  it("rejects an unknown command before any step runs", async () => {
+    const { ran, browser } = fixture();
+    const reply = await browser("noop\nhelp teleport");
+    expect(ran).toEqual([]);
     expect(reply).toEqual({
       isError: true,
-      text: '✗ help teleport\nunknown command "teleport". Run `help` for the list of commands.',
+      text:
+        '✗ line 2 of 2 is malformed: help\nunknown command "teleport". Run `help` for the list of commands.\n' +
+        "No steps ran.",
     });
   });
 
