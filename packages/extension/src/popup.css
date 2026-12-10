@@ -130,3 +130,10 @@ button {
 .audit li[data-ok="false"] .what {
   color: var(--warn);
 }
+
+/* A Site, not a code: plain text. */
+input.site {
+  font-size: inherit;
+  letter-spacing: normal;
+  font-variant-numeric: normal;
+}

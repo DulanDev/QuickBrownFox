@@ -73,6 +73,10 @@ browser.runtime.onMessage.addListener((message: PopupRequest, sender) => {
       return consent.deny(String(message.site)).then(() => consent.view());
     case "revoke":
       return consent.revoke(String(message.site)).then(() => consent.view());
+    case "block":
+      return consent.block(String(message.input ?? ""));
+    case "unblock":
+      return consent.unblock(String(message.site)).then(() => consent.view());
     case "audit":
       return audit.latest(AUDIT_SHOWN);
     default:

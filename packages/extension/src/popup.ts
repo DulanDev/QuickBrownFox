@@ -1,12 +1,12 @@
 /**
  * The popup: shows the connection and Pairing state, takes the Pairing code,
  * and un-pairs. It lists agents' requests to read a Site, with Allow Read and
- * Deny, the Sites agents may read, each with Revoke, and the newest entries
- * of the audit log. All state lives in
+ * Deny, the Sites agents may read, each with Revoke, the Blocked sites, each
+ * with Unblock, and the newest entries of the audit log. All state lives in
  * the background page; this only shows it.
  */
 import { describeResult, type AuditView } from "./audit-view.ts";
-import type { ConsentView } from "./consent.ts";
+import type { BlockResult, ConsentView } from "./consent.ts";
 import type { LinkStatus, PairResult } from "./daemon-link.ts";
 import type { PopupNotice, PopupRequest } from "./popup-messages.ts";
 
@@ -22,6 +22,11 @@ const requests = $<HTMLElement>("requests");
 const pendingList = $<HTMLUListElement>("pending");
 const grantsList = $<HTMLUListElement>("grants");
 const noGrants = $<HTMLParagraphElement>("no-grants");
+const blockedList = $<HTMLUListElement>("blocked");
+const noBlocked = $<HTMLParagraphElement>("no-blocked");
+const blockForm = $<HTMLFormElement>("block-form");
+const blockInput = $<HTMLInputElement>("block-input");
+const blockMessage = $<HTMLParagraphElement>("block-message");
 const auditSummary = $<HTMLParagraphElement>("audit-summary");
 const auditList = $<HTMLOListElement>("audit");
 
@@ -96,7 +101,25 @@ function renderConsent(view: ConsentView): void {
       item(site, [{ label: "Revoke", name: `Revoke ${site}`, onClick: () => change({ type: "revoke", site }) }]),
     ),
   );
+  noBlocked.hidden = view.blocked.length > 0;
+  blockedList.replaceChildren(
+    ...view.blocked.map((site) =>
+      item(site, [{ label: "Unblock", name: `Unblock ${site}`, onClick: () => change({ type: "unblock", site }) }]),
+    ),
+  );
 }
+
+blockForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const result = await ask<BlockResult>({ type: "block", input: blockInput.value });
+  blockMessage.textContent = result.ok ? `Blocked ${result.site}.` : result.reason;
+  if (result.ok) {
+    blockInput.value = "";
+    renderConsent(await ask<ConsentView>({ type: "consent" }));
+  } else {
+    blockInput.select();
+  }
+});
 
 const time = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
 const day = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });

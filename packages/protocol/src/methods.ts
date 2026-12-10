@@ -102,6 +102,8 @@ export const ErrorCodes = {
   tabClosed: "TAB_CLOSED",
   /** The user has not given the consent this needs for the page's Site. */
   noConsent: "NO_CONSENT",
+  /** The user has blocked the page's Site: consent for it can never be granted. */
+  blocked: "BLOCKED",
   /** The page failed to load. */
   navigationFailed: "NAVIGATION_FAILED",
   /** There is no page to go back or forward to. */

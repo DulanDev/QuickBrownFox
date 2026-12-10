@@ -152,7 +152,7 @@ const goto: CommandSpec = {
   details:
     "The first goto opens a background tab in this Session's agent tab group; later ones reuse it.\n" +
     "A URL without a scheme gets https:// (http:// for localhost). about: pages, extension pages\n" +
-    "and the add-ons store are refused.",
+    "and the add-ons store are refused, and so are Sites the user blocked: don't ask the user about those.",
   args: [{ name: "url", required: true }],
   async run({ engine }, { args: [url] }) {
     const page = await callTab<TabInfo>(engine, ExtensionMethods.navigate, {

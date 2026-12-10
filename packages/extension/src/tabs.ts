@@ -46,11 +46,12 @@ export class AgentTabs {
     enforce(await this.check(session, { action: "navigate", url }));
     // Reuse the current tab only while it is still one of this Session's agent tabs: once the
     // user drags it out of the group, or the extension restarts, goto opens a new one.
+    // Leaving a page is not acting on it, so an agent tab on a Blocked site is reused too.
     const existing = tabId === undefined ? undefined : await getTab(tabId);
-    const reusable = existing && (await this.check(session, { action: "act", tab: existing })).allow;
+    const reusable = existing && isAgentTab(await this.sessionFacts(session), tabFacts(existing));
     const tab = reusable ? existing : await this.openAgentTab(session);
     await loadAfter(tab.id!, () => browser.tabs.update(tab.id!, { url }));
-    return readTabInfo(tab.id!);
+    return this.landedOn(session, tab.id!);
   }
 
   async history({ session, tabId, action }: HistoryParams): Promise<TabInfo> {
@@ -73,6 +74,15 @@ export class AgentTabs {
       }
       throw error;
     }
+    return this.landedOn(session, tabId);
+  }
+
+  /**
+   * The page a navigation ended on, if the policy lets the agent read its URL and title.
+   * A redirect, or a step back or forward, may land on a Site the user blocked.
+   */
+  private async landedOn(session: SessionRef, tabId: number): Promise<TabInfo> {
+    enforce(await this.check(session, { action: "read-tab-info", tab: await requireTab(tabId) }));
     return readTabInfo(tabId);
   }
 
@@ -140,7 +150,10 @@ export class AgentTabs {
       await this.consent.state(),
       "tab" in request ? { ...request, session: facts, tab: tabFacts(request.tab) } : request,
     );
-    if (!decision.allow && decision.site !== undefined) await this.consent.request(decision.site, session.app);
+    // Only a Site the user could allow becomes a request: never a Blocked one.
+    if (!decision.allow && decision.code === ErrorCodes.noConsent && decision.site !== undefined) {
+      await this.consent.request(decision.site, session.app);
+    }
     return decision;
   }
 
