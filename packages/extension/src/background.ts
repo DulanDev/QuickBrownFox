@@ -23,6 +23,7 @@ const agentCalls: RpcHandlers = {
   [ExtensionMethods.history]: (params) => tabs.history(params),
   [ExtensionMethods.tabInfo]: (params) => tabs.tabInfo(params),
   [ExtensionMethods.text]: (params) => tabs.text(params),
+  [ExtensionMethods.snapshot]: (params) => tabs.snapshot(params),
   [ExtensionMethods.tabList]: (params) => tabs.list(params),
 };
 

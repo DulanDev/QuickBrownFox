@@ -11,7 +11,9 @@ import {
   type HistoryParams,
   type ListedTab,
   type NavigateParams,
+  isSnapshotDepth,
   type SessionRef,
+  type SnapshotParams,
   type TabInfo,
   type TabInfoParams,
   type TabListParams,
@@ -25,6 +27,8 @@ import { decide, isAgentTab, type Decision, type PolicyRequest, type SessionFact
 
 /** The most page text one `page.text` call returns. */
 export const MAX_TEXT_CHARS = 20_000;
+/** The most Snapshot text one `page.snapshot` call returns. */
+export const MAX_SNAPSHOT_CHARS = 20_000;
 
 /** How long `back` and `forward` wait for a navigation to start before saying there is none. */
 const HISTORY_START_MS = 2_000;
@@ -126,18 +130,38 @@ export class AgentTabs {
 
   /** The page's visible text, under Read consent for its Site, cut at MAX_TEXT_CHARS. */
   async text({ session, tabId }: TabParams): Promise<TextResult> {
+    const result = await this.readPage(session, tabId, `(document.body ?? document.documentElement)?.innerText ?? ""`);
+    return capText(result, MAX_TEXT_CHARS);
+  }
+
+  /**
+   * A Snapshot of the page's top frame, under Read consent for its Site, cut at
+   * MAX_SNAPSHOT_CHARS. The engine and its Ref registry live in the page.
+   */
+  async snapshot({ session, tabId, interactive, depth }: SnapshotParams): Promise<TextResult> {
+    const options = { interactive: interactive === true, ...(isSnapshotDepth(depth) ? { depth } : {}) };
+    const result = await this.readPage(session, tabId, `(typeof qbfSnapshot === "function" ? qbfSnapshot(${JSON.stringify(options)}) : null)`, "/snapshot.js");
+    return capText(result, MAX_SNAPSHOT_CHARS);
+  }
+
+  /**
+   * Runs `expression` in the tab's top frame under Read consent for its Site,
+   * after injecting `file` if given, and returns the string it gives.
+   * Reads only the document the policy allowed: if the tab moved on since,
+   * it refuses rather than read the new page.
+   */
+  private async readPage(session: SessionRef, tabId: number, expression: string, file?: string): Promise<string> {
     const tab = await requireTab(tabId);
     enforce(await this.check(session, { action: "read", tab }));
-    // Read the document the policy allowed: if the tab moved on since, refuse rather than read the new page.
+    if (file !== undefined) await browser.tabs.executeScript(tabId, { file, runAt: "document_idle" });
     const [result] = await browser.tabs.executeScript(tabId, {
-      code: `location.href === ${JSON.stringify(tab.url)} ? (document.body ?? document.documentElement)?.innerText ?? "" : null`,
+      code: `location.href === ${JSON.stringify(tab.url)} ? ${expression} : null`,
       runAt: "document_idle",
     });
     if (typeof result !== "string") {
       throw new RpcError(ErrorCodes.navigationFailed, "the page changed while it was being read. Try again.");
     }
-    const text = result.length > MAX_TEXT_CHARS ? cutText(result, MAX_TEXT_CHARS) : result;
-    return { text, cut: result.length - text.length };
+    return result;
   }
 
   /**
@@ -227,6 +251,12 @@ async function requireTab(tabId: number): Promise<browser.tabs.Tab> {
 async function readTabInfo(tabId: number): Promise<TabInfo> {
   const tab = await requireTab(tabId);
   return { tabId, url: tab.url ?? "", title: tab.title ?? "" };
+}
+
+/** `text`, cut at `max` characters if longer, and how much was cut. */
+function capText(text: string, max: number): TextResult {
+  const kept = text.length > max ? cutText(text, max) : text;
+  return { text: kept, cut: text.length - kept.length };
 }
 
 /** The start of `text`, ending at a line break if one is near, and never inside a surrogate pair. */

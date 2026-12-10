@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Sign up</title>
+  </head>
+  <body>
+    <header>
+      <nav aria-label="Main">
+        <ul>
+          <li><a href="/">Home</a></li>
+          <li><a href="/snapshot/other.html">Other page</a></li>
+        </ul>
+      </nav>
+    </header>
+    <main>
+      <h1>Sign up</h1>
+      <p>Tell us about yourself.</p>
+      <form aria-label="Sign up">
+        <label>Name <input name="name" value="Ada Lovelace" /></label>
+        <label>Email <input type="email" name="email" placeholder="you@example.com" /></label>
+        <label>Password <input type="password" name="password" value="hunter2-secret" /></label>
+        <fieldset>
+          <legend>Plan</legend>
+          <label><input type="radio" name="plan" value="free" /> Free</label>
+          <label><input type="radio" name="plan" value="pro" checked /> Pro</label>
+        </fieldset>
+        <label for="colour">Colour</label>
+        <select id="colour">
+          <option>Red</option>
+          <option selected>Blue</option>
+        </select>
+        <label><input type="checkbox" checked /> Send me news</label>
+        <label>About you <textarea>Likes engines</textarea></label>
+        <div hidden><button type="button">Hidden button</button></div>
+        <button type="submit">Create account</button>
+        <button type="button" disabled>Cancel</button>
+      </form>
+      <section id="more"></section>
+    </main>
+    <script>
+      // `#more` adds a button, without loading a new document.
+      addEventListener("hashchange", () => {
+        const button = document.createElement("button");
+        button.textContent = "Added later";
+        document.getElementById("more").append(button);
+      });
+    </script>
+  </body>
+</html>

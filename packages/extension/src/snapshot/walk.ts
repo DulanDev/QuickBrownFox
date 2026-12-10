@@ -1,0 +1,196 @@
+/**
+ * The page walk: builds the Snapshot outline of a document's accessible
+ * elements, using `dom-accessibility-api` for roles and accessible names.
+ * Runs in the page, in a content script.
+ *
+ * Hidden content (`display: none`, `visibility: hidden`, `aria-hidden`) is
+ * left out. Elements without a meaningful role give way to their children.
+ * Iframes and shadow roots are not walked yet.
+ */
+import { computeAccessibleName, getRole, isDisabled } from "dom-accessibility-api";
+import type { OutlineChild, OutlineNode } from "./outline.ts";
+
+/** Roles of elements an agent can act on: each gets a Ref. */
+const INTERACTIVE_ROLES = new Set([
+  "button",
+  "checkbox",
+  "combobox",
+  "link",
+  "listbox",
+  "menuitem",
+  "menuitemcheckbox",
+  "menuitemradio",
+  "option",
+  "radio",
+  "searchbox",
+  "slider",
+  "spinbutton",
+  "switch",
+  "tab",
+  "textbox",
+  "treeitem",
+]);
+
+/** Roles that add nothing to the outline: their children take their place. */
+const TRANSPARENT_ROLES = new Set(["generic", "none", "presentation", "document"]);
+
+/** Roles that hold a value, shown after the line rather than as children. */
+const VALUE_ROLES = new Set(["textbox", "searchbox", "combobox", "spinbutton", "slider"]);
+
+/** Elements whose contents are never page content. */
+const SKIPPED = new Set(["script", "style", "noscript", "template", "head", "iframe", "frame", "object", "embed"]);
+
+/** Outline the document's body. */
+export function walkDocument(doc: Document): OutlineChild[] {
+  const root = doc.body ?? doc.documentElement;
+  return root ? walkChildren(root, true) : [];
+}
+
+/**
+ * The outline of an element's children. `withText` is false where text is
+ * hidden, or where it only repeats a name already given (a label's text).
+ */
+function walkChildren(parent: Element, withText: boolean): OutlineChild[] {
+  const children: OutlineChild[] = [];
+  for (const child of parent.childNodes) {
+    if (child.nodeType === Node.TEXT_NODE) {
+      if (withText) addText(children, child.textContent ?? "");
+    } else if (child.nodeType === Node.ELEMENT_NODE) {
+      for (const item of walkElement(child as Element, withText)) {
+        if (typeof item === "string") addText(children, item);
+        else children.push(item);
+      }
+    }
+  }
+  return children;
+}
+
+/** Add text, joining it to the text before it, with runs of white space made one space. */
+function addText(children: OutlineChild[], text: string): void {
+  const squeezed = text.replace(/\s+/g, " ");
+  if (squeezed === "" || (squeezed === " " && children.length === 0)) return;
+  const last = children.length - 1;
+  if (typeof children[last] === "string") children[last] = (children[last] + squeezed).replace(/ {2,}/g, " ");
+  else if (squeezed.trim() !== "") children.push(squeezed);
+}
+
+/** The outline of one element: a node, or its children when it adds nothing itself. */
+function walkElement(element: Element, withText: boolean): OutlineChild[] {
+  if (SKIPPED.has(element.localName)) return [];
+  if (element.getAttribute("aria-hidden") === "true") return [];
+  const style = element.ownerDocument.defaultView?.getComputedStyle(element);
+  if (!style || style.display === "none") return [];
+  if (element instanceof HTMLInputElement && element.type === "hidden") return [];
+  // A `visibility: hidden` element is not shown, but a child of it may be.
+  const visible = style.visibility !== "hidden" && style.visibility !== "collapse";
+
+  const role = roleOf(element);
+  if (!visible || role === undefined) {
+    // A label's text is the name of its field, and a legend's the name of its fieldset: shown there.
+    const namesSomething = (element instanceof HTMLLabelElement && element.control !== null) || element.localName === "legend";
+    const children = walkChildren(element, visible && withText && !namesSomething);
+    // A block element's text does not run into the text around it.
+    if (visible && style.display !== "inline" && children.length > 0) return [" ", ...children, " "];
+    return children;
+  }
+  return [nodeFor(element, role)];
+}
+
+/** The element's role, or undefined if it adds nothing to the outline. */
+function roleOf(element: Element): string | undefined {
+  if (element instanceof HTMLElement && element.isContentEditable) {
+    // Only the editor's root counts; what is inside is its value.
+    return element.parentElement?.isContentEditable ? undefined : "textbox";
+  }
+  // A legend names its fieldset, so it is text of no role of its own.
+  if (element.localName === "legend") return undefined;
+  let role = getRole(element) ?? fallbackRole(element);
+  // A form or a section is a landmark only when it has a name.
+  if ((role === "form" || role === "region") && computeAccessibleName(element) === "") role = null;
+  if (role === null || TRANSPARENT_ROLES.has(role)) {
+    // Something the page made focusable is something an agent can act on.
+    return element.hasAttribute("tabindex") && (element as HTMLElement).tabIndex >= 0 ? "generic" : undefined;
+  }
+  return role;
+}
+
+/** Roles `dom-accessibility-api` leaves out but an agent needs. */
+function fallbackRole(element: Element): string | null {
+  if (element.localName === "p") return "paragraph";
+  if (element instanceof HTMLInputElement) {
+    // password, date, time, … are typed into; file and color open a picker.
+    return element.type === "file" || element.type === "color" ? "button" : "textbox";
+  }
+  return null;
+}
+
+/** The node for an element with a role: its name, states, value and children. */
+function nodeFor(element: Element, role: string): OutlineNode {
+  const interactive = INTERACTIVE_ROLES.has(role) || role === "generic";
+  const node: OutlineNode = {
+    role,
+    name: computeAccessibleName(element).replace(/\s+/g, " ").trim(),
+    props: propsOf(element, role),
+    interactive,
+    element,
+    children: [],
+  };
+  const value = VALUE_ROLES.has(role) ? valueOf(element) : undefined;
+  if (value !== undefined) node.value = value;
+
+  // A field's contents are its value. A select's options are listed, so an agent can see the choices.
+  if (value !== undefined && !(element instanceof HTMLSelectElement)) return node;
+  if (role === "checkbox" || role === "radio" || role === "switch") return node;
+  const children = walkChildren(element, true);
+  // Text that only repeats the name says nothing new.
+  const text = children.every((c) => typeof c === "string") ? children.join("").trim() : undefined;
+  node.children = text !== undefined && (text === "" || text === node.name) ? [] : children;
+  return node;
+}
+
+/** The states and properties shown in brackets after the name. */
+function propsOf(element: Element, role: string): string[] {
+  const props: string[] = [];
+  const aria = (name: string) => element.getAttribute(`aria-${name}`);
+  if (role === "checkbox" || role === "radio" || role === "switch" || role === "menuitemcheckbox" || role === "menuitemradio") {
+    const checked =
+      element instanceof HTMLInputElement
+        ? element.indeterminate
+          ? "mixed"
+          : String(element.checked)
+        : (aria("checked") ?? "false");
+    if (checked === "true") props.push("checked");
+    else if (checked === "mixed") props.push("checked=mixed");
+  }
+  if (role === "heading") {
+    const level = Number(aria("level")) || Number(/^h([1-6])$/.exec(element.localName)?.[1]) || 2;
+    props.push(`level=${level}`);
+  }
+  if (role === "option" || role === "tab" || role === "treeitem") {
+    const selected = element instanceof HTMLOptionElement ? element.selected : aria("selected") === "true";
+    if (selected) props.push("selected");
+  }
+  if (aria("expanded") === "true") props.push("expanded");
+  if (aria("pressed") === "true") props.push("pressed");
+  if (isDisabled(element)) props.push("disabled");
+  return props;
+}
+
+/** A field's value. A password's value is never read. */
+function valueOf(element: Element): string | undefined {
+  if (element instanceof HTMLInputElement) {
+    if (element.type === "password") return undefined;
+    return element.value === "" ? undefined : element.value;
+  }
+  if (element instanceof HTMLTextAreaElement) return element.value === "" ? undefined : element.value;
+  if (element instanceof HTMLSelectElement) {
+    const chosen = [...element.selectedOptions].map((o) => o.label.trim());
+    return chosen.length === 0 ? undefined : chosen.join(", ");
+  }
+  if (element instanceof HTMLElement && element.isContentEditable) {
+    const text = element.innerText.trim();
+    return text === "" ? undefined : text;
+  }
+  const now = element.getAttribute("aria-valuenow") ?? undefined;
+  return element.getAttribute("aria-valuetext") ?? now;
+}
