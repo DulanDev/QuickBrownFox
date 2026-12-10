@@ -52,6 +52,25 @@ describe("goto", () => {
 
     expect(reply.text).toBe(`✓ goto ${url}\nSlow page\n${url}\n✓ get title\nSlow page\n✓ get url\n${url}`);
   });
+
+  it("opens a new agent tab once the user has taken the old one out of the group", async () => {
+    const { app, firefox, harness } = await pairedApp();
+    const a = harness.fixtureUrl("/nav/a.html");
+    const b = harness.fixtureUrl("/nav/b.html");
+    await app.browser(`goto ${a}`);
+    await firefox.ungroupTab(a);
+
+    // The taken tab is the user's now: the agent can't act on it...
+    const back = await app.browser("reload");
+    expect(back.text).toMatch(/^✗ reload\nthis tab is not one of this Session's agent tabs/);
+    // ...but it can carry on in a new agent tab.
+    const reply = await app.browser(`goto ${b}`);
+
+    expect(reply.isError).toBe(false);
+    const tabs = await firefox.tabs();
+    expect(tabs.find((t) => t.url === a)).not.toHaveProperty("group");
+    expect(tabs.filter((t) => t.group === "Test App").map((t) => t.url)).toEqual([b]);
+  });
 });
 
 describe("back, forward and reload", () => {

@@ -1,15 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { decide as decideWith, siteOf, type PolicyRequest, type PolicyState } from "../src/policy.ts";
+import { decide, type PolicyState } from "../src/policy.ts";
 
 const noGrants: PolicyState = { grants: [] };
-const decide = (request: PolicyRequest) => decideWith(noGrants, request);
 const readGrant = (...sites: string[]): PolicyState => ({ grants: sites.map((site) => ({ site, level: "read" })) });
 
 const agentSession = { groupId: 7 };
-const agentTab = { url: "https://example.com/", groupId: 7 };
+const agentTab = (url = "https://example.com/") => ({ url, groupId: 7 });
+const userTab = (url = "https://example.com/") => ({ url });
 
-const navigate = (url: string, extra: Partial<Extract<PolicyRequest, { action: "navigate" }>> = {}) =>
-  decide({ action: "navigate", session: agentSession, url, ...extra });
+const navigate = (url: string) => decide(noGrants, { action: "navigate", url });
+const read = (state: PolicyState, url: string) => decide(state, { action: "read", tab: { url } });
 
 describe("navigate", () => {
   it.each(["https://example.com/", "http://127.0.0.1:8080/a?b#c", "HTTPS://EXAMPLE.COM"])("allows %s", (url) => {
@@ -34,72 +34,57 @@ describe("navigate", () => {
     expect(decision.allow || decision.message).toContain(reason);
   });
 
-  it("allows a subdomain of a protected host's parent that is not itself protected", () => {
+  it("allows a host next to a protected one that is not itself protected", () => {
     expect(navigate("https://blog.mozilla.org/")).toEqual({ allow: true });
   });
 
   it("refuses something that is not a URL", () => {
     expect(navigate("not a url")).toMatchObject({ allow: false, code: "REFUSED" });
   });
-
-  it("allows loading in the Session's own agent tab", () => {
-    expect(navigate("https://example.org/", { tab: agentTab })).toEqual({ allow: true });
-  });
-
-  it("refuses loading in a tab outside the Session's agent tab group", () => {
-    expect(navigate("https://example.org/", { tab: { url: "https://example.com/" } })).toMatchObject({
-      allow: false,
-      code: "NOT_AGENT_TAB",
-    });
-    expect(navigate("https://example.org/", { tab: { url: "https://example.com/", groupId: 8 } })).toMatchObject({
-      allow: false,
-      code: "NOT_AGENT_TAB",
-    });
-  });
 });
 
 describe("act", () => {
-  it("allows the Session's own agent tab", () => {
-    expect(decide({ action: "act", session: agentSession, tab: agentTab })).toEqual({ allow: true });
+  const act = (session: { groupId?: number }, tab: { url: string; groupId?: number }) =>
+    decide(noGrants, { action: "act", session, tab });
+
+  it("allows the Session's own agent tab, including its blank new tab", () => {
+    expect(act(agentSession, agentTab())).toEqual({ allow: true });
+    expect(act(agentSession, agentTab("about:blank"))).toEqual({ allow: true });
   });
 
-  it("refuses another Session's agent tab, and any tab when the Session has no group", () => {
-    expect(decide({ action: "act", session: { groupId: 8 }, tab: agentTab })).toMatchObject({ code: "NOT_AGENT_TAB" });
-    expect(decide({ action: "act", session: {}, tab: { url: "https://example.com/" } })).toMatchObject({
-      code: "NOT_AGENT_TAB",
-    });
+  it("refuses a user tab, another Session's agent tab, and any tab when the Session has no group", () => {
+    expect(act(agentSession, userTab())).toMatchObject({ code: "NOT_AGENT_TAB" });
+    expect(act({ groupId: 8 }, agentTab())).toMatchObject({ code: "NOT_AGENT_TAB" });
+    expect(act({}, userTab())).toMatchObject({ code: "NOT_AGENT_TAB" });
+  });
+
+  it("refuses an agent tab that ended up on a protected or internal page", () => {
+    expect(act(agentSession, agentTab("https://addons.mozilla.org/"))).toMatchObject({ code: "REFUSED" });
+    expect(act(agentSession, agentTab("about:config"))).toMatchObject({ code: "REFUSED" });
   });
 });
 
-describe("siteOf", () => {
-  it.each([
-    ["https://example.com/", "example.com"],
-    ["https://www.example.com/a", "example.com"],
-    ["http://a.b.example.com:8080/", "example.com"],
-    ["https://WWW.Example.COM./", "example.com"],
-    ["https://news.bbc.co.uk/", "bbc.co.uk"],
-    ["https://alice.github.io/repo", "alice.github.io"],
-    ["https://gist.github.com/", "github.com"],
-    ["http://127.0.0.1:3000/", "127.0.0.1"],
-    ["http://[::1]:3000/", "[::1]"],
-    ["http://localhost:3000/", "localhost"],
-    ["http://www.qbf.test/", "qbf.test"],
-  ])("%s is on %s", (url, site) => {
-    expect(siteOf(url)).toBe(site);
+describe("read-tab-info", () => {
+  const tabInfo = (state: PolicyState, tab: { url: string; groupId?: number }) =>
+    decide(state, { action: "read-tab-info", session: agentSession, tab });
+
+  it("allows the Session's own agent tab without consent", () => {
+    expect(tabInfo(noGrants, agentTab())).toEqual({ allow: true });
+    expect(tabInfo(noGrants, agentTab("about:blank"))).toEqual({ allow: true });
   });
 
-  it.each(["about:blank", "moz-extension://abc/popup.html", "file:///etc/hosts", "not a url"])(
-    "%s is on no Site",
-    (url) => {
-      expect(siteOf(url)).toBeUndefined();
-    },
-  );
+  it("needs Read consent for any other tab", () => {
+    expect(tabInfo(noGrants, userTab("https://www.example.com/"))).toMatchObject({
+      code: "NO_CONSENT",
+      site: "example.com",
+    });
+    expect(tabInfo(readGrant("example.com"), userTab("https://www.example.com/"))).toEqual({ allow: true });
+    expect(tabInfo(noGrants, { url: "https://example.com/", groupId: 8 })).toMatchObject({ code: "NO_CONSENT" });
+    expect(tabInfo(readGrant("example.com"), userTab("about:preferences"))).toMatchObject({ code: "REFUSED" });
+  });
 });
 
 describe("read", () => {
-  const read = (state: PolicyState, url: string, groupId?: number) =>
-    decideWith(state, { action: "read", session: agentSession, tab: { url, ...(groupId ? { groupId } : {}) } });
-
   it("refuses a Site without Read consent, naming the Site", () => {
     const decision = read(noGrants, "https://www.example.com/page");
     expect(decision).toMatchObject({ allow: false, code: "NO_CONSENT", site: "example.com" });
@@ -107,27 +92,34 @@ describe("read", () => {
     expect(decision.allow || decision.message).toMatch(/Allow Read/);
   });
 
-  it.each(["https://example.com/", "https://www.example.com/", "https://a.b.example.com/x"])(
-    "consent for example.com covers %s",
-    (url) => {
-      expect(read(readGrant("example.com"), url)).toEqual({ allow: true });
-    },
-  );
+  it.each([
+    // A grant for a Site covers the Site and every subdomain.
+    ["example.com", "https://example.com/"],
+    ["example.com", "https://www.example.com/"],
+    ["example.com", "http://a.b.example.com:8080/x"],
+    ["example.com", "https://WWW.Example.COM./"],
+    // Under a public suffix, the registrable domain is the Site.
+    ["bbc.co.uk", "https://news.bbc.co.uk/"],
+    ["alice.github.io", "https://alice.github.io/repo"],
+    ["github.com", "https://gist.github.com/"],
+    // A host with no registrable domain is its own Site.
+    ["127.0.0.1", "http://127.0.0.1:3000/"],
+    ["[::1]", "http://[::1]:3000/"],
+    ["localhost", "http://localhost:3000/"],
+    ["qbf.test", "http://www.qbf.test/"],
+  ])("consent for %s covers %s", (site, url) => {
+    expect(read(readGrant(site), url)).toEqual({ allow: true });
+  });
 
-  it.each(["https://example.org/", "https://notexample.com/", "https://example.com.evil.net/"])(
-    "consent for example.com does not cover %s",
-    (url) => {
-      expect(read(readGrant("example.com"), url)).toMatchObject({ allow: false, code: "NO_CONSENT" });
-    },
-  );
-
-  it("treats each registrable domain under a public suffix as its own Site", () => {
-    expect(read(readGrant("bbc.co.uk"), "https://www.bbc.co.uk/")).toEqual({ allow: true });
-    expect(read(readGrant("bbc.co.uk"), "https://itv.co.uk/")).toMatchObject({ code: "NO_CONSENT", site: "itv.co.uk" });
-    expect(read(readGrant("alice.github.io"), "https://bob.github.io/")).toMatchObject({
-      code: "NO_CONSENT",
-      site: "bob.github.io",
-    });
+  it.each([
+    ["example.com", "https://example.org/", "example.org"],
+    ["example.com", "https://notexample.com/", "notexample.com"],
+    ["example.com", "https://example.com.evil.net/", "evil.net"],
+    ["bbc.co.uk", "https://itv.co.uk/", "itv.co.uk"],
+    ["alice.github.io", "https://bob.github.io/", "bob.github.io"],
+    ["127.0.0.1", "http://127.0.0.2/", "127.0.0.2"],
+  ])("consent for %s does not cover %s, which is on %s", (site, url, other) => {
+    expect(read(readGrant(site), url)).toMatchObject({ allow: false, code: "NO_CONSENT", site: other });
   });
 
   it("never treats a grant for a public suffix as covering the Sites under it", () => {
@@ -135,14 +127,10 @@ describe("read", () => {
     expect(read(readGrant("github.io"), "https://alice.github.io/")).toMatchObject({ code: "NO_CONSENT" });
   });
 
-  it("needs consent in the Session's own agent tabs too", () => {
-    expect(read(noGrants, "https://example.com/", 7)).toMatchObject({ code: "NO_CONSENT" });
-    expect(read(readGrant("example.com"), "https://example.com/", 7)).toEqual({ allow: true });
-  });
-
   it("refuses pages that are on no Site, and protected pages, whatever the grants", () => {
     expect(read(readGrant("example.com"), "about:blank")).toMatchObject({ code: "REFUSED" });
     expect(read(readGrant("example.com"), "moz-extension://abc/popup.html")).toMatchObject({ code: "REFUSED" });
+    expect(read(readGrant("example.com"), "file:///etc/hosts")).toMatchObject({ code: "REFUSED" });
     expect(read(readGrant("mozilla.org"), "https://addons.mozilla.org/")).toMatchObject({ code: "REFUSED" });
   });
 });

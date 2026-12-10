@@ -65,6 +65,8 @@ export interface Firefox {
   openPopup(): Promise<Popup>;
   /** Every tab in every window, as the tab strip shows them. */
   tabs(): Promise<BrowserTab[]>;
+  /** Take the tab showing `url` out of its tab group, as a user who drags it out does. */
+  ungroupTab(url: string): Promise<void>;
   /** The text on the QuickBrownFox toolbar button's badge, "" when it shows none. */
   badgeText(): Promise<string>;
   exit(): Promise<void>;
@@ -169,6 +171,15 @@ export async function startHarness(): Promise<Harness> {
       let exited = false;
       const firefox: Firefox = {
         openPopup: () => openPopup(marionette),
+        ungroupTab: (url) =>
+          marionette.script<void>(
+            `for (const win of Services.wm.getEnumerator("navigator:browser")) {
+               const tab = win.gBrowser.tabs.find((t) => t.linkedBrowser.currentURI.spec === arguments[0]);
+               if (tab) return win.gBrowser.ungroupTab(tab);
+             }
+             throw new Error("no tab shows " + arguments[0]);`,
+            url,
+          ),
         badgeText: () =>
           marionette.script<string>(
             `const node = CustomizableUI.getWidget(arguments[0])?.forWindow(window)?.node;

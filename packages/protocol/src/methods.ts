@@ -72,6 +72,8 @@ export const ErrorCodes = {
   navigationFailed: "NAVIGATION_FAILED",
   /** There is no page to go back or forward to. */
   noHistory: "NO_HISTORY",
+  /** It took too long. */
+  timeout: "TIMEOUT",
 } as const;
 
 /** Methods the Daemon answers for a thin forwarder. */

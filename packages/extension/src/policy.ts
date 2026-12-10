@@ -34,17 +34,21 @@ export interface SessionFacts {
 }
 
 export type PolicyRequest =
-  /** Load `url` in an agent tab: `tab` is the tab it will load in, if one exists already. */
-  | { action: "navigate"; session: SessionFacts; url: string; tab?: TabFacts }
+  /** Load `url` in an agent tab. */
+  | { action: "navigate"; url: string }
   /** Go back, forward or reload: acting on the tab. */
   | { action: "act"; session: SessionFacts; tab: TabFacts }
+  /** Read a tab's URL and title. */
+  | { action: "read-tab-info"; session: SessionFacts; tab: TabFacts }
   /** Read the page's content: its text, for now. */
-  | { action: "read"; session: SessionFacts; tab: TabFacts };
+  | { action: "read"; tab: TabFacts };
+
+export type ErrorCode = (typeof ErrorCodes)[keyof typeof ErrorCodes];
 
 export type Decision =
   | { allow: true }
   /** `site` is set when the user could allow it: on a NO_CONSENT refusal. */
-  | { allow: false; code: string; message: string; site?: string };
+  | { allow: false; code: ErrorCode; message: string; site?: string };
 
 const ALLOW: Decision = { allow: true };
 
@@ -74,7 +78,7 @@ const PROTECTED_HOSTS = new Set([
  * are Sites). A host with no registrable domain (an IP address, `localhost`)
  * is its own Site. A page that is not http(s) is on no Site.
  */
-export function siteOf(url: string): string | undefined {
+function siteOf(url: string): string | undefined {
   let parsed: URL;
   try {
     parsed = new URL(url);
@@ -82,35 +86,42 @@ export function siteOf(url: string): string | undefined {
     return undefined;
   }
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return undefined;
-  const host = parsed.hostname.replace(/\.$/, "").toLowerCase();
+  const host = hostOf(parsed);
   if (host === "") return undefined;
   return getDomain(host, { allowPrivateDomains: true }) ?? host;
 }
 
+/** The host name without a trailing dot, in lower case. */
+function hostOf(url: URL): string {
+  return url.hostname.replace(/\.$/, "").toLowerCase();
+}
+
 export function decide(state: PolicyState, request: PolicyRequest): Decision {
   switch (request.action) {
-    case "navigate": {
-      const refusal = refuseUrl(request.url);
-      if (refusal) return refusal;
-      if (request.tab) return requireAgentTab(request.session, request.tab);
-      return ALLOW;
+    case "navigate":
+      return refuseUrl(request.url) ?? ALLOW;
+    case "act": {
+      const notAgent = requireAgentTab(request.session, request.tab);
+      if (!notAgent.allow) return notAgent;
+      // A redirect or a script may have taken the agent tab somewhere QuickBrownFox never acts.
+      if (request.tab.url === "about:blank") return ALLOW;
+      return refuseUrl(request.tab.url) ?? ALLOW;
     }
-    case "act":
-      return requireAgentTab(request.session, request.tab);
+    case "read-tab-info":
+      // An agent tab's URL and title are the agent's own; another tab's need Read consent.
+      if (requireAgentTab(request.session, request.tab).allow) return ALLOW;
+      return requireReadConsent(state, request.tab.url);
     case "read":
-      return requireConsent(state, request.tab.url, "read");
+      return requireReadConsent(state, request.tab.url);
   }
 }
 
 /** Reading needs the user's Read consent for the page's Site. */
-function requireConsent(state: PolicyState, url: string, level: Grant["level"]): Decision {
-  const site = siteOf(url);
-  if (site === undefined) {
-    return refuse(ErrorCodes.refused, "refused: QuickBrownFox reads only http and https pages.");
-  }
+function requireReadConsent(state: PolicyState, url: string): Decision {
   const refusal = refuseUrl(url);
   if (refusal) return refusal;
-  if (state.grants.some((g) => g.site === site && g.level === level)) return ALLOW;
+  const site = siteOf(url)!;
+  if (state.grants.some((g) => g.site === site && g.level === "read")) return ALLOW;
   return {
     allow: false,
     code: ErrorCodes.noConsent,
@@ -140,10 +151,10 @@ function refuseUrl(url: string): Decision | undefined {
     default:
       return refuse(ErrorCodes.refused, `refused: QuickBrownFox opens only http and https pages, not ${parsed.protocol} ones.`);
   }
-  if (PROTECTED_HOSTS.has(parsed.hostname.replace(/\.$/, "").toLowerCase())) {
+  if (PROTECTED_HOSTS.has(hostOf(parsed))) {
     return refuse(
       ErrorCodes.refused,
-      `refused: QuickBrownFox never opens ${parsed.hostname}. Firefox protects the add-ons store and Mozilla's account pages.`,
+      `refused: QuickBrownFox never opens ${parsed.hostname}. The add-ons store and Mozilla's account pages are protected.`,
     );
   }
   return undefined;
@@ -154,10 +165,10 @@ function requireAgentTab(session: SessionFacts, tab: TabFacts): Decision {
   if (session.groupId !== undefined && tab.groupId === session.groupId) return ALLOW;
   return refuse(
     ErrorCodes.notAgentTab,
-    "this tab is not one of this Session's agent tabs, so QuickBrownFox will not act on it. Run `goto <url>` to open an agent tab.",
+    "this tab is not one of this Session's agent tabs, so QuickBrownFox will not act on it. Run `goto <url>` to open a new agent tab.",
   );
 }
 
-function refuse(code: string, message: string): Decision {
+function refuse(code: ErrorCode, message: string): Decision {
   return { allow: false, code, message };
 }

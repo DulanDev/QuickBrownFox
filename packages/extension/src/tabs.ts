@@ -16,13 +16,18 @@ import {
   type TextResult,
 } from "@quickbrownfox/protocol";
 import type { Consent } from "./consent.ts";
-import { decide, type Decision, type SessionFacts, type TabFacts } from "./policy.ts";
+import { decide, type Decision, type PolicyRequest, type SessionFacts, type TabFacts } from "./policy.ts";
 
 /** The most page text one `page.text` call returns. */
 export const MAX_TEXT_CHARS = 20_000;
 
 /** How long `back` and `forward` wait for a navigation to start before saying there is none. */
 const HISTORY_START_MS = 2_000;
+
+/** A policy request, with the tab as the WebExtension API gives it; `check` fills in the facts. */
+type PolicyCheck =
+  | Extract<PolicyRequest, { action: "navigate" }>
+  | { action: Exclude<PolicyRequest["action"], "navigate">; tab: browser.tabs.Tab };
 
 export class AgentTabs {
   /** Each Session's agent tab group. Sessions live only as long as the Daemon's link. */
@@ -31,65 +36,49 @@ export class AgentTabs {
   constructor(private readonly consent: Consent) {}
 
   async navigate({ session, tabId, url }: NavigateParams): Promise<TabInfo> {
+    enforce(await this.check(session, { action: "navigate", url }));
+    // Reuse the current tab only while it is still one of this Session's agent tabs: once the
+    // user drags it out of the group, or the extension restarts, goto opens a new one.
     const existing = tabId === undefined ? undefined : await getTab(tabId);
-    enforce(
-      decide(await this.consent.state(), {
-        action: "navigate",
-        session: await this.sessionFacts(session),
-        url,
-        ...(existing ? { tab: tabFacts(existing) } : {}),
-      }),
-    );
-    const tab = existing ?? (await this.openAgentTab(session));
-    const loaded = waitForLoad(tab.id!);
-    try {
-      await browser.tabs.update(tab.id!, { url });
-    } catch (error) {
-      loaded.cancel();
-      throw error;
-    }
-    await loaded.done;
-    return info(tab.id!);
+    const reusable = existing && (await this.check(session, { action: "act", tab: existing })).allow;
+    const tab = reusable ? existing : await this.openAgentTab(session);
+    await loadAfter(tab.id!, () => browser.tabs.update(tab.id!, { url }));
+    return readTabInfo(tab.id!);
   }
 
   async history({ session, tabId, action }: HistoryParams): Promise<TabInfo> {
     const tab = await requireTab(tabId);
-    enforce(decide(await this.consent.state(), { action: "act", session: await this.sessionFacts(session), tab: tabFacts(tab) }));
-    const loaded = waitForLoad(tabId, action === "reload" ? undefined : HISTORY_START_MS);
+    enforce(await this.check(session, { action: "act", tab }));
     try {
-      if (action === "back") await browser.tabs.goBack(tabId);
-      else if (action === "forward") await browser.tabs.goForward(tabId);
-      else await browser.tabs.reload(tabId);
-    } catch (error) {
-      loaded.cancel();
-      throw error;
-    }
-    try {
-      await loaded.done;
+      await loadAfter(
+        tabId,
+        () =>
+          action === "back"
+            ? browser.tabs.goBack(tabId)
+            : action === "forward"
+              ? browser.tabs.goForward(tabId)
+              : browser.tabs.reload(tabId),
+        action === "reload" ? undefined : HISTORY_START_MS,
+      );
     } catch (error) {
       if (error instanceof NotStarted) {
         throw new RpcError(ErrorCodes.noHistory, `there is no page to go ${action} to.`);
       }
       throw error;
     }
-    return info(tabId);
+    return readTabInfo(tabId);
   }
 
-  async tabInfo({ tabId }: TabParams): Promise<TabInfo> {
-    await requireTab(tabId);
-    return info(tabId);
+  async tabInfo({ session, tabId }: TabParams): Promise<TabInfo> {
+    const tab = await requireTab(tabId);
+    enforce(await this.check(session, { action: "read-tab-info", tab }));
+    return readTabInfo(tabId);
   }
 
   /** The page's visible text, under Read consent for its Site, cut at MAX_TEXT_CHARS. */
   async text({ session, tabId }: TabParams): Promise<TextResult> {
     const tab = await requireTab(tabId);
-    const decision = decide(await this.consent.state(), {
-      action: "read",
-      session: await this.sessionFacts(session),
-      tab: tabFacts(tab),
-    });
-    if (!decision.allow && decision.site !== undefined) await this.consent.request(decision.site, session.app);
-    enforce(decision);
+    enforce(await this.check(session, { action: "read", tab }));
     // Read the document the policy allowed: if the tab moved on since, refuse rather than read the new page.
     const [result] = await browser.tabs.executeScript(tabId, {
       code: `location.href === ${JSON.stringify(tab.url)} ? (document.body ?? document.documentElement)?.innerText ?? "" : null`,
@@ -100,6 +89,20 @@ export class AgentTabs {
     }
     const text = result.length > MAX_TEXT_CHARS ? cutText(result, MAX_TEXT_CHARS) : result;
     return { text, cut: result.length - text.length };
+  }
+
+  /**
+   * Ask the policy, from the current consent and the Session's agent tab group.
+   * A refusal for want of consent is shown to the user as a request.
+   */
+  private async check(session: SessionRef, request: PolicyCheck): Promise<Decision> {
+    const facts = await this.sessionFacts(session);
+    const decision = decide(
+      await this.consent.state(),
+      "tab" in request ? { ...request, session: facts, tab: tabFacts(request.tab) } : request,
+    );
+    if (!decision.allow && decision.site !== undefined) await this.consent.request(decision.site, session.app);
+    return decision;
   }
 
   private async sessionFacts(session: SessionRef): Promise<SessionFacts> {
@@ -158,7 +161,7 @@ async function requireTab(tabId: number): Promise<browser.tabs.Tab> {
   return tab;
 }
 
-async function info(tabId: number): Promise<TabInfo> {
+async function readTabInfo(tabId: number): Promise<TabInfo> {
   const tab = await requireTab(tabId);
   return { tabId, url: tab.url ?? "", title: tab.title ?? "" };
 }
@@ -173,6 +176,18 @@ function cutText(text: string, max: number): string {
 }
 
 class NotStarted extends Error {}
+
+/** Start a navigation with `start` and wait for the page it loads. */
+async function loadAfter(tabId: number, start: () => Promise<unknown>, startWithinMs?: number): Promise<void> {
+  const loaded = waitForLoad(tabId, startWithinMs);
+  try {
+    await start();
+  } catch (error) {
+    loaded.cancel();
+    throw error;
+  }
+  await loaded.done;
+}
 
 /** NS_BINDING_ABORTED, as webNavigation reports it. */
 const ABORTED = ["Error code 2152398850", "NS_BINDING_ABORTED"];
@@ -191,19 +206,20 @@ function waitForLoad(tabId: number, startWithinMs?: number): { done: Promise<voi
   });
   done.catch(() => {});
 
-  const mine = (d: { tabId: number; frameId: number }) => d.tabId === tabId && d.frameId === 0;
-  // A new agent tab starts on about:blank; its own load is not the one we wait for.
-  const real = (d: { url: string }) => d.url !== "about:blank";
+  // Only this tab's top frame counts. A new agent tab starts on about:blank,
+  // and that page's own load is not the one we wait for.
+  const isOurLoad = (d: { tabId: number; frameId: number; url: string }) =>
+    d.tabId === tabId && d.frameId === 0 && d.url !== "about:blank";
   const onStart = (d: { tabId: number; frameId: number; url: string }) => {
-    if (mine(d) && real(d)) clearTimeout(startTimer);
+    if (isOurLoad(d)) clearTimeout(startTimer);
   };
   const onDone = (d: { tabId: number; frameId: number; url: string }) => {
-    if (mine(d) && real(d)) finish();
+    if (isOurLoad(d)) finish();
   };
   const onError = (d: { tabId: number; frameId: number; url: string; error?: string }) => {
     // An aborted load is often restarted at once, for example in another content
     // process. If it really stopped, the load timeout reports it.
-    if (mine(d) && real(d) && !ABORTED.includes(d.error ?? "")) {
+    if (isOurLoad(d) && !ABORTED.includes(d.error ?? "")) {
       finish(new RpcError(ErrorCodes.navigationFailed, `the page failed to load (${d.error ?? "unknown error"}): ${d.url}`));
     }
   };
@@ -215,7 +231,7 @@ function waitForLoad(tabId: number, startWithinMs?: number): { done: Promise<voi
     () =>
       finish(
         new RpcError(
-          "TIMEOUT",
+          ErrorCodes.timeout,
           `the page did not finish loading within ${PAGE_LOAD_TIMEOUT_MS / 1000} s. It may still be loading.`,
         ),
       ),

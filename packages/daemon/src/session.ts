@@ -13,4 +13,10 @@ export class Session {
   constructor(app: string) {
     this.ref = { id: `s-${randomBytes(8).toString("hex")}`, app };
   }
+
+  /** The current tab, or an error telling the agent to open one. */
+  requireTab(): number {
+    if (this.currentTab === undefined) throw new Error("this Session has no tab yet. Run `goto <url>` first.");
+    return this.currentTab;
+  }
 }

@@ -166,7 +166,7 @@ const historyCommand = (action: HistoryAction, summary: string): CommandSpec => 
   name: action,
   summary,
   async run({ engine }) {
-    const page = await callTab<TabInfo>(engine, ExtensionMethods.history, { tabId: currentTab(engine), action });
+    const page = await callTab<TabInfo>(engine, ExtensionMethods.history, { tabId: engine.session.requireTab(), action });
     return describePage(page);
   },
 });
@@ -189,11 +189,11 @@ const get: CommandSpec = {
   },
   async run({ engine }, { args: [what] }) {
     if (what === "text") {
-      const { text, cut } = await callTab<TextResult>(engine, ExtensionMethods.text, { tabId: currentTab(engine) });
+      const { text, cut } = await callTab<TextResult>(engine, ExtensionMethods.text, { tabId: engine.session.requireTab() });
       if (cut === 0) return text;
       return `${text}\n[text cut at ${text.length.toLocaleString("en-US")} characters: ${cut.toLocaleString("en-US")} more not shown]`;
     }
-    const page = await callTab<TabInfo>(engine, ExtensionMethods.tabInfo, { tabId: currentTab(engine) });
+    const page = await callTab<TabInfo>(engine, ExtensionMethods.tabInfo, { tabId: engine.session.requireTab() });
     return what === "url" ? page.url : page.title;
   },
 };
@@ -203,14 +203,7 @@ function describePage(page: TabInfo): string {
   return `${page.title || "(no title)"}\n${page.url}`;
 }
 
-function currentTab(engine: EngineContext): number {
-  if (engine.session.currentTab === undefined) {
-    throw new Error("this Session has no tab yet. Run `goto <url>` first.");
-  }
-  return engine.session.currentTab;
-}
-
-/** Call a tab method on the extension, on behalf of the Session. */
+/** Call a method on the extension that acts on a tab or page, on behalf of the Session. */
 async function callTab<T>(engine: EngineContext, method: string, params: Record<string, unknown>): Promise<T> {
   const extension = engine.extension();
   if (!extension) throw notConnected(engine);
@@ -218,7 +211,10 @@ async function callTab<T>(engine: EngineContext, method: string, params: Record<
     return await extension.call<T>(method, { session: engine.session.ref, ...params });
   } catch (error) {
     if (error instanceof RpcError && error.code === "NOT_CONNECTED") throw notConnected(engine);
-    if (error instanceof RpcError && error.code === ErrorCodes.tabClosed) engine.session.currentTab = undefined;
+    // The tab is gone or no longer this Session's: the next goto opens a new one.
+    if (error instanceof RpcError && (error.code === ErrorCodes.tabClosed || error.code === ErrorCodes.notAgentTab)) {
+      engine.session.currentTab = undefined;
+    }
     throw error;
   }
 }
