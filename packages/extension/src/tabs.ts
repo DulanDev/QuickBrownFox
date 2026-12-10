@@ -21,7 +21,7 @@ import {
 } from "@quickbrownfox/protocol";
 import type { Consent } from "./consent.ts";
 import { groupTitle } from "./group-title.ts";
-import { decide, type Decision, type PolicyRequest, type SessionFacts, type TabFacts } from "./policy.ts";
+import { decide, isAgentTab, type Decision, type PolicyRequest, type SessionFacts, type TabFacts } from "./policy.ts";
 
 /** The most page text one `page.text` call returns. */
 export const MAX_TEXT_CHARS = 20_000;
@@ -88,18 +88,27 @@ export class AgentTabs {
    * is left out. Listing asks the user for nothing.
    */
   async list({ session, tabId }: TabListParams): Promise<TabListResult> {
-    const all = tabId === undefined ? await browser.tabs.query({}) : [await getTab(tabId)].filter((t) => t !== undefined);
+    const candidates =
+      tabId === undefined ? await browser.tabs.query({}) : [await getTab(tabId)].filter((t) => t !== undefined);
+    // Asks `decide` directly, not through `check`: a refusal here must not become a consent request.
     const state = await this.consent.state();
-    const facts = await this.sessionFacts(session);
+    const sessionFacts = await this.sessionFacts(session);
+    const frontWindow = (await browser.windows.getLastFocused()).id;
     const tabs: ListedTab[] = [];
-    for (const tab of all) {
-      const seen = tabFacts(tab);
-      const decision = decide(state, { action: "read-tab-info", session: facts, tab: seen });
+    for (const tab of candidates) {
+      const facts = tabFacts(tab);
+      const decision = decide(state, { action: "read-tab-info", session: sessionFacts, tab: facts });
       if (decision.allow) {
-        const agent = facts.groupId !== undefined && seen.groupId === facts.groupId;
-        tabs.push({ tabId: tab.id!, agent, url: tab.url ?? "", title: tab.title ?? "" });
+        tabs.push({
+          kind: "full",
+          tabId: tab.id!,
+          agent: isAgentTab(sessionFacts, facts),
+          inFront: tab.active && tab.windowId === frontWindow,
+          url: tab.url ?? "",
+          title: tab.title ?? "",
+        });
       } else if (decision.site !== undefined) {
-        tabs.push({ tabId: tab.id!, site: decision.site });
+        tabs.push({ kind: "site", tabId: tab.id!, site: decision.site });
       }
     }
     return { tabs };

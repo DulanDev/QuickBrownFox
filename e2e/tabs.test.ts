@@ -80,7 +80,7 @@ describe("tab select", () => {
       text: `✓ get url\n${article}\n✓ get title\nArticle\n✓ get text\nThe quick brown fox\n\njumps over the lazy dog.`,
       isError: false,
     });
-    expect((await app.browser("tab list")).text).toContain(`\n* tab ${id}: Article — ${article}`);
+    expect((await app.browser("tab list")).text).toContain(`\n* tab ${id} (in front): Article — ${article}`);
   });
 
   it("never activates the tab or brings it to the front", async () => {
@@ -125,6 +125,8 @@ describe("tab select", () => {
     const reload = await app.browser(`tab select ${id}\nreload`);
     expect(reload.isError).toBe(true);
     expect(reload.text).toMatch(/✗ step 2 of 2 failed: reload\nthis tab is not one of this Session's agent tabs/);
+    // The refusal leaves the tab selected: reading it still asks for its Site's consent.
+    expect((await app.browser("get url")).text).toMatch(/^✗ get url\nno Read consent for qbf\.test\./);
 
     await app.browser(`tab select ${id}\ngoto ${a}`);
     const tabs = await firefox.tabs();
@@ -136,7 +138,7 @@ describe("tab select", () => {
     const { app } = await pairedApp();
     const reply = await app.browser("tab select 99999");
     expect(reply.isError).toBe(true);
-    expect(reply.text).toMatch(/^✗ tab select 99999\nthere is no tab 99999\. Run `tab list` to see the tabs\.$/);
+    expect(reply.text).toMatch(/^✗ tab select 99999\nthere is no tab 99999, or it is on a page QuickBrownFox never reads\. Run `tab list` to see the tabs\.$/);
   });
 
   it("checks its argument is a tab id", async () => {

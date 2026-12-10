@@ -206,10 +206,11 @@ const tab: CommandSpec = {
   name: "tab",
   summary: "List the tabs, or select the one later commands act on.",
   details:
-    "tab list         every tab, with its id. * marks the current tab, (agent) this Session's agent tabs.\n" +
-    "                 A user tab shows its title and URL only if its Site has the user's Read consent;\n" +
-    "                 otherwise it shows \"(no consent)\" and its Site.\n" +
-    "tab select <id>  make that tab the current one. It stays in the background. A user tab can be\n" +
+    "tab list         every tab, with its id. * marks the current tab, (agent) this Session's agent tabs,\n" +
+    "                 (in front) the tab the user is looking at. A user tab shows its title and URL only\n" +
+    "                 if its Site has the user's Read consent; otherwise \"(no consent)\" and its Site.\n" +
+    "                 Tabs on pages QuickBrownFox never reads, such as about: pages, are left out.\n" +
+    "tab select <id>  make that tab the current one. It is not brought to the front. A user tab can be\n" +
     "                 read under Read consent but never acted on: goto then opens a new agent tab.",
   args: [{ name: "action", required: true }, { name: "id" }],
   check({ args: [action, id] }) {
@@ -229,7 +230,9 @@ const tab: CommandSpec = {
     const tabId = Number(id);
     const { tabs } = await callTab<TabListResult>(engine, ExtensionMethods.tabList, { tabId });
     const [selected] = tabs;
-    if (!selected) throw new Error(`there is no tab ${tabId}. Run \`tab list\` to see the tabs.`);
+    if (!selected) {
+      throw new Error(`there is no tab ${tabId}, or it is on a page QuickBrownFox never reads. Run \`tab list\` to see the tabs.`);
+    }
     engine.session.currentTab = tabId;
     return describeTab(selected);
   },
@@ -237,8 +240,9 @@ const tab: CommandSpec = {
 
 /** One tab as `tab list` shows it. */
 function describeTab(tab: ListedTab): string {
-  if ("site" in tab) return `tab ${tab.tabId}: (no consent) ${tab.site}`;
-  return `tab ${tab.tabId}${tab.agent ? " (agent)" : ""}: ${tab.title || "(no title)"} — ${tab.url}`;
+  if (tab.kind === "site") return `tab ${tab.tabId}: (no consent) ${tab.site}`;
+  const marks = [...(tab.agent ? ["agent"] : []), ...(tab.inFront ? ["in front"] : [])];
+  return `tab ${tab.tabId}${marks.length ? ` (${marks.join(", ")})` : ""}: ${tab.title || "(no title)"} — ${tab.url}`;
 }
 
 /** The page after a navigation: its title, then its URL. */
@@ -254,10 +258,9 @@ async function callTab<T>(engine: EngineContext, method: string, params: Record<
     return await extension.call<T>(method, { session: engine.session.ref, ...params });
   } catch (error) {
     if (error instanceof RpcError && error.code === "NOT_CONNECTED") throw notConnected(engine);
-    // The tab is gone or no longer this Session's: the next goto opens a new one.
-    if (error instanceof RpcError && (error.code === ErrorCodes.tabClosed || error.code === ErrorCodes.notAgentTab)) {
-      engine.session.currentTab = undefined;
-    }
+    // The tab is gone: the next goto opens a new one. A tab that is not an agent tab stays
+    // selected, to be read; goto declines to reuse it by itself.
+    if (error instanceof RpcError && error.code === ErrorCodes.tabClosed) engine.session.currentTab = undefined;
     throw error;
   }
 }

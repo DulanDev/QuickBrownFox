@@ -70,8 +70,17 @@ export interface TabListParams {
  * tabs or its Site has Read consent, otherwise only its Site.
  */
 export type ListedTab =
-  | { tabId: number; agent: boolean; url: string; title: string }
-  | { tabId: number; site: string };
+  | {
+      kind: "full";
+      tabId: number;
+      /** One of the Session's own agent tabs. */
+      agent: boolean;
+      /** The tab the user is looking at: the selected tab of the window they used last. */
+      inFront: boolean;
+      url: string;
+      title: string;
+    }
+  | { kind: "site"; tabId: number; site: string };
 
 export interface TabListResult {
   tabs: ListedTab[];
