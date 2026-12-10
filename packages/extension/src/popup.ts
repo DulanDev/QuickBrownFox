@@ -1,12 +1,12 @@
 /**
  * The popup: shows the connection and Pairing state, takes the Pairing code,
  * and un-pairs. It lists agents' requests to read a Site, with Allow Read and
- * Deny, the Sites agents may read, each with Revoke, the Blocked sites, each
+ * Deny, the Read any site switch, the Sites agents may read, each with Revoke, the Blocked sites, each
  * with Unblock, and the newest entries of the audit log. All state lives in
  * the background page; this only shows it.
  */
 import { describeResult, type AuditView } from "./audit-view.ts";
-import type { BlockResult, ConsentView } from "./consent.ts";
+import type { BlockResult, ConsentView, ReadAnySite } from "./consent.ts";
 import type { LinkStatus, PairResult } from "./daemon-link.ts";
 import type { PopupNotice, PopupRequest } from "./popup-messages.ts";
 
@@ -24,6 +24,9 @@ const grantsList = $<HTMLUListElement>("grants");
 const noGrants = $<HTMLParagraphElement>("no-grants");
 const blockedList = $<HTMLUListElement>("blocked");
 const noBlocked = $<HTMLParagraphElement>("no-blocked");
+const readAnyState = $<HTMLParagraphElement>("read-any-state");
+const readAnyOff = $<HTMLDivElement>("read-any-off");
+const readAnyStop = $<HTMLButtonElement>("read-any-stop");
 const blockForm = $<HTMLFormElement>("block-form");
 const blockInput = $<HTMLInputElement>("block-input");
 const blockMessage = $<HTMLParagraphElement>("block-message");
@@ -85,7 +88,31 @@ function item(text: string, buttons: { label: string; name: string; onClick: () 
 
 const change = (request: PopupRequest) => void ask<ConsentView>(request).then(renderConsent);
 
+const READ_ANY_TEXT: Record<ReadAnySite, string> = {
+  off: "Off. Agents ask before reading each new site. Turn it on to let agents work without you: they then read every site except your Blocked sites, so block your bank and email first.",
+  "until-firefox-closes": "On until Firefox closes. Agents read every site except your Blocked sites, without asking.",
+  always: "On. Agents read every site except your Blocked sites, without asking.",
+};
+
+function renderReadAnySite(mode: ReadAnySite): void {
+  readAnyState.dataset.state = mode === "off" ? "off" : "warn";
+  readAnyState.textContent = READ_ANY_TEXT[mode];
+  readAnyOff.hidden = mode !== "off";
+  readAnyStop.hidden = mode === "off";
+  for (const button of [...readAnyOff.querySelectorAll("button"), readAnyStop]) button.disabled = false;
+}
+
+const setReadAnySite = (button: HTMLButtonElement, mode: ReadAnySite) =>
+  button.addEventListener("click", () => {
+    button.disabled = true;
+    change({ type: "read-any-site", mode });
+  });
+setReadAnySite($("read-any-session"), "until-firefox-closes");
+setReadAnySite($("read-any-always"), "always");
+setReadAnySite(readAnyStop, "off");
+
 function renderConsent(view: ConsentView): void {
+  renderReadAnySite(view.readAnySite);
   requests.hidden = view.pending.length === 0;
   pendingList.replaceChildren(
     ...view.pending.map(({ site, apps }) =>

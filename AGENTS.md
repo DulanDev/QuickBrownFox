@@ -29,7 +29,7 @@ The extension applies these whatever the daemon asks:
 
 - It talks only to the Daemon it was paired with. Pairing finishes only through the code the user types into its popup, and after Pairing it refuses any message that is not correctly signed.
 - It acts only on `http(s)` pages, plus `about:blank` for new agent tabs. It never acts on `about:` pages, `moz-extension:` pages or the add-ons store.
-- Reading and interacting with a site need the user's per-site consent, at two levels: Read and Interact.
+- Reading and interacting with a site need the user's per-site consent, at two levels: Read and Interact. The user may instead turn on Read any site in the popup, which never covers Blocked sites (see `docs/adr/0005-read-any-site.md`). Only the user widens consent, in the popup: nothing an agent or the Daemon sends can.
 - Agents interact only in agent tabs. They may read the user's own tabs, but never act on them (see `docs/adr/0002-agents-interact-only-in-agent-tabs.md`).
 - The Stop button halts every session.
 - Every call is written to the audit log with the session that made it.

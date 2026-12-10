@@ -47,6 +47,10 @@ _Avoid_: domain, host, origin
 **Read consent**:
 The user's per-Site permission for agents to read pages on that Site: text, snapshots, screenshots, and the titles and URLs of user tabs. It lasts until revoked.
 
+**Read any site**:
+The user's switch that gives Read consent for every Site except Blocked sites, until Firefox closes or always (ADR 0005).
+_Avoid_: global consent, allow all
+
 **Interact consent**:
 The user's per-site permission for agents to act on pages on that site: click, type, fill and so on. It implies Read consent. It lasts until revoked, or only for one Session if the user chooses so.
 _Avoid_: write consent, action permission

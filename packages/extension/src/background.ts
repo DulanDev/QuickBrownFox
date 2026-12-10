@@ -5,7 +5,7 @@
  */
 import { DEFAULT_EXTENSION_PORT, ExtensionMethods, type PingResult, type RpcHandlers } from "@quickbrownfox/protocol";
 import { AuditLog } from "./audit.ts";
-import { Consent, type ConsentView } from "./consent.ts";
+import { Consent, READ_ANY_SITE_MODES, type ConsentView, type ReadAnySite } from "./consent.ts";
 import { DaemonLink, type LinkStatus } from "./daemon-link.ts";
 import { AgentTabs } from "./tabs.ts";
 import type { PopupNotice, PopupRequest } from "./popup-messages.ts";
@@ -78,6 +78,9 @@ browser.runtime.onMessage.addListener((message: PopupRequest, sender) => {
       return consent.block(String(message.input ?? ""));
     case "unblock":
       return consent.unblock(String(message.site)).then(() => consent.view());
+    case "read-any-site":
+      if (!READ_ANY_SITE_MODES.includes(message.mode as ReadAnySite)) return undefined;
+      return consent.setReadAnySite(message.mode).then(() => consent.view());
     case "audit":
       return audit.latest(AUDIT_SHOWN);
     default:

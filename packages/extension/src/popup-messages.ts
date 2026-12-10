@@ -1,4 +1,4 @@
-import type { ConsentView } from "./consent.ts";
+import type { ConsentView, ReadAnySite } from "./consent.ts";
 import type { LinkStatus } from "./daemon-link.ts";
 
 /** What the popup asks the background page. */
@@ -12,6 +12,7 @@ export type PopupRequest =
   | { type: "revoke"; site: string }
   | { type: "block"; input: string }
   | { type: "unblock"; site: string }
+  | { type: "read-any-site"; mode: ReadAnySite }
   | { type: "audit" };
 
 /** What the background page tells an open popup. */

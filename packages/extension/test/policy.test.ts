@@ -206,6 +206,40 @@ describe("Blocked sites", () => {
   });
 });
 
+describe("Read any site", () => {
+  const anySite = (...blocked: string[]): PolicyState => ({ grants: [], blocked, readAnySite: true });
+
+  it("allows reading any Site without a grant", () => {
+    expect(read(anySite(), "https://news.example.com/a")).toEqual({ allow: true });
+    expect(read(anySite(), "http://127.0.0.1:8080/")).toEqual({ allow: true });
+  });
+
+  it("allows a user tab's URL and title on any Site", () => {
+    expect(decide(anySite(), { action: "read-tab-info", session: agentSession, tab: userTab("https://example.org/") })).toEqual({
+      allow: true,
+    });
+  });
+
+  it("still refuses Blocked sites, without asking for consent", () => {
+    const decision = read(anySite("example.com"), "https://mail.example.com/");
+    expect(decision).toMatchObject({ allow: false, code: "BLOCKED", site: "example.com" });
+    expect(decide(anySite("example.com"), { action: "read-tab-info", session: agentSession, tab: userTab("https://example.com/") })).toMatchObject({
+      allow: false,
+      code: "BLOCKED",
+    });
+  });
+
+  it("still refuses pages QuickBrownFox never opens", () => {
+    expect(read(anySite(), "about:config")).toMatchObject({ allow: false, code: "REFUSED" });
+    expect(read(anySite(), "https://addons.mozilla.org/")).toMatchObject({ allow: false, code: "REFUSED" });
+  });
+
+  it("is off unless set: a Site without a grant still needs consent", () => {
+    expect(read({ grants: [], blocked: [], readAnySite: false }, "https://example.com/")).toMatchObject({ code: "NO_CONSENT" });
+    expect(read(noGrants, "https://example.com/")).toMatchObject({ code: "NO_CONSENT" });
+  });
+});
+
 describe("siteOfInput: what the user types to block a Site", () => {
   it.each([
     ["https://mail.example.com/x?y=1", "example.com"],
