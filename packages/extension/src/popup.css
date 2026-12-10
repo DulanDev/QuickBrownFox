@@ -107,3 +107,26 @@ button {
 .list button {
   padding: 2px 8px;
 }
+
+.audit {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.audit li {
+  padding: 4px 0;
+  border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+  overflow-wrap: anywhere;
+}
+
+.audit .meta {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.audit li[data-ok="false"] .what {
+  color: var(--warn);
+}

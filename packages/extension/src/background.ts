@@ -4,6 +4,7 @@
  * WebSocket alive.
  */
 import { DEFAULT_EXTENSION_PORT, ExtensionMethods, type PingResult, type RpcHandlers } from "@quickbrownfox/protocol";
+import { AuditLog } from "./audit.ts";
 import { Consent, type ConsentView } from "./consent.ts";
 import { DaemonLink, type LinkStatus } from "./daemon-link.ts";
 import { AgentTabs } from "./tabs.ts";
@@ -14,12 +15,19 @@ const notifyPopup = (notice: PopupNotice) => browser.runtime.sendMessage(notice)
 
 const consent = new Consent((view: ConsentView) => notifyPopup({ type: "consent-changed", consent: view }));
 const tabs = new AgentTabs(consent);
+const audit = new AuditLog(() => notifyPopup({ type: "audit-changed" }));
 
-const handlers: RpcHandlers = {
+/** The agent calls, each recorded in the audit log. */
+const agentCalls: RpcHandlers = {
   [ExtensionMethods.navigate]: (params) => tabs.navigate(params),
   [ExtensionMethods.history]: (params) => tabs.history(params),
   [ExtensionMethods.tabInfo]: (params) => tabs.tabInfo(params),
   [ExtensionMethods.text]: (params) => tabs.text(params),
+};
+
+const handlers: RpcHandlers = {
+  ...Object.fromEntries(Object.entries(agentCalls).map(([method, handler]) => [method, audit.audited(method, handler)])),
+  // The Daemon's own liveness check: no agent makes it, so it is not logged.
   [ExtensionMethods.ping]: async (): Promise<PingResult> => ({
     extensionVersion: browser.runtime.getManifest().version,
     browserVersion: (await browser.runtime.getBrowserInfo()).version,
@@ -41,6 +49,9 @@ async function daemonPort(): Promise<number> {
 
 const link = new DaemonLink(handlers, daemonPort, (status: LinkStatus) => notifyPopup({ type: "status-changed", status }));
 
+/** How many of the newest audit entries the popup lists. */
+const AUDIT_SHOWN = 100;
+
 const POPUP_URL = browser.runtime.getURL("popup.html");
 
 browser.runtime.onMessage.addListener((message: PopupRequest, sender) => {
@@ -61,6 +72,8 @@ browser.runtime.onMessage.addListener((message: PopupRequest, sender) => {
       return consent.deny(String(message.site)).then(() => consent.view());
     case "revoke":
       return consent.revoke(String(message.site)).then(() => consent.view());
+    case "audit":
+      return audit.latest(AUDIT_SHOWN);
     default:
       return undefined;
   }
