@@ -57,6 +57,20 @@
       <p id="no-grants" class="muted">None yet. When an agent asks to read a site, it shows up here for you to allow.</p>
     </section>
 
+    <section aria-labelledby="blocked-heading">
+      <h2 id="blocked-heading">Blocked sites</h2>
+      <ul id="blocked" class="list"></ul>
+      <p id="no-blocked" class="muted">None. Agents can never read, open or act on a site you block here.</p>
+      <form id="block-form">
+        <label for="block-input">Block a site</label>
+        <div class="row">
+          <input id="block-input" class="site" name="site" autocomplete="off" placeholder="example.com" />
+          <button type="submit">Block</button>
+        </div>
+      </form>
+      <p id="block-message" role="status"></p>
+    </section>
+
     <section aria-labelledby="audit-heading">
       <h2 id="audit-heading">Audit log</h2>
       <p id="audit-summary" class="muted"></p>

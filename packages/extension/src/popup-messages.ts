@@ -10,6 +10,8 @@ export type PopupRequest =
   | { type: "allow-read"; site: string }
   | { type: "deny"; site: string }
   | { type: "revoke"; site: string }
+  | { type: "block"; input: string }
+  | { type: "unblock"; site: string }
   | { type: "audit" };
 
 /** What the background page tells an open popup. */

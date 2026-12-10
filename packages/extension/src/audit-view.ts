@@ -25,7 +25,7 @@ export interface AuditView {
 }
 
 /** Error codes that mean the extension refused the call, rather than failed at it. */
-const REFUSALS: readonly ErrorCode[] = [ErrorCodes.refused, ErrorCodes.noConsent, ErrorCodes.notAgentTab];
+const REFUSALS: readonly ErrorCode[] = [ErrorCodes.refused, ErrorCodes.noConsent, ErrorCodes.blocked, ErrorCodes.notAgentTab];
 
 /**
  * An entry's result in words: `ok`, `refused: why` or `failed: why`. Some

@@ -6,7 +6,7 @@
  * tab group) and acts only on an `allow`.
  */
 import { ErrorCodes } from "@quickbrownfox/protocol";
-import { getDomain } from "tldts";
+import { getDomain, parse } from "tldts";
 
 /** A consent the user gave. Interact consent comes in a later phase. */
 export interface Grant {
@@ -18,6 +18,8 @@ export interface Grant {
 /** What the user has decided, as the policy needs it. */
 export interface PolicyState {
   grants: readonly Grant[];
+  /** The Blocked sites, as `siteOf` gives them. */
+  blocked: readonly string[];
 }
 
 /** A tab as the policy sees it. */
@@ -47,7 +49,10 @@ export type ErrorCode = (typeof ErrorCodes)[keyof typeof ErrorCodes];
 
 export type Decision =
   | { allow: true }
-  /** `site` is set when the user could allow it: on a NO_CONSENT refusal. */
+  /**
+   * `site` is set when the refusal is about the page's Site: NO_CONSENT, which
+   * the user could allow, and BLOCKED, which they never will.
+   */
   | { allow: false; code: ErrorCode; message: string; site?: string };
 
 const ALLOW: Decision = { allow: true };
@@ -91,6 +96,25 @@ export function siteOf(url: string): string | undefined {
   return getDomain(host, { allowPrivateDomains: true }) ?? host;
 }
 
+/**
+ * The Site the user means by what they typed: a URL, or a bare host with or
+ * without a port. Input with no Site (blank, an `about:` page, a public
+ * suffix such as `co.uk`) gives a message saying why instead.
+ */
+export function siteOfInput(input: string): { site: string } | { error: string } {
+  const typed = input.trim();
+  if (typed === "") return { error: "Type a site to block, such as example.com." };
+  // A scheme with "//" is a URL. Any other "word:" start is one too (about:, data:), unless it is a host and port.
+  const isUrl = /^[a-z][a-z\d+.-]*:\/\//i.test(typed) || /^[a-z][a-z\d+.-]*:(?!\d+(\/|$))/i.test(typed);
+  const site = siteOf(isUrl ? typed : `http://${typed}`);
+  if (site === undefined || /\s/.test(typed)) return { error: `"${typed}" is not a site. Type a site such as example.com, or a web address.` };
+  const parsed = parse(site, { allowPrivateDomains: true });
+  if (parsed.domain === null && !parsed.isIp && (parsed.isIcann || parsed.isPrivate)) {
+    return { error: `${site} is shared by many sites. Type one site under it, such as example.${site}.` };
+  }
+  return { site };
+}
+
 /** The host name without a trailing dot, in lower case. */
 function hostOf(url: URL): string {
   return url.hostname.replace(/\.$/, "").toLowerCase();
@@ -99,17 +123,20 @@ function hostOf(url: URL): string {
 export function decide(state: PolicyState, request: PolicyRequest): Decision {
   switch (request.action) {
     case "navigate":
-      return refuseUrl(request.url) ?? ALLOW;
+      return refusePage(state, request.url) ?? ALLOW;
     case "act": {
       const notAgent = requireAgentTab(request.session, request.tab);
       if (!notAgent.allow) return notAgent;
       // A redirect or a script may have taken the agent tab somewhere QuickBrownFox never acts.
       if (request.tab.url === "about:blank") return ALLOW;
-      return refuseUrl(request.tab.url) ?? ALLOW;
+      return refusePage(state, request.tab.url) ?? ALLOW;
     }
     case "read-tab-info":
-      // An agent tab's URL and title are the agent's own; another tab's need Read consent.
-      if (requireAgentTab(request.session, request.tab).allow) return ALLOW;
+      // An agent tab's URL and title are the agent's own, unless the user has since blocked its Site;
+      // another tab's need Read consent.
+      if (requireAgentTab(request.session, request.tab).allow) {
+        return request.tab.url === "about:blank" ? ALLOW : (refuseBlocked(state, request.tab.url) ?? ALLOW);
+      }
       return requireReadConsent(state, request.tab.url);
     case "read":
       return requireReadConsent(state, request.tab.url);
@@ -118,7 +145,7 @@ export function decide(state: PolicyState, request: PolicyRequest): Decision {
 
 /** Reading needs the user's Read consent for the page's Site. */
 function requireReadConsent(state: PolicyState, url: string): Decision {
-  const refusal = refuseUrl(url);
+  const refusal = refusePage(state, url);
   if (refusal) return refusal;
   const site = siteOf(url)!;
   if (state.grants.some((g) => g.site === site && g.level === "read")) return ALLOW;
@@ -129,6 +156,23 @@ function requireReadConsent(state: PolicyState, url: string): Decision {
     message:
       `no Read consent for ${site}. Ask the user to allow it: they click the QuickBrownFox button ` +
       `in the Firefox toolbar and choose Allow Read for ${site}. Then try again.`,
+  };
+}
+
+/** A refusal if QuickBrownFox never opens `url`, or the user has blocked its Site. */
+function refusePage(state: PolicyState, url: string): Decision | undefined {
+  return refuseUrl(url) ?? refuseBlocked(state, url);
+}
+
+/** A refusal if the user has blocked the Site of `url`. Checked before consent, so it never asks for any. */
+function refuseBlocked(state: PolicyState, url: string): Decision | undefined {
+  const site = siteOf(url);
+  if (site === undefined || !state.blocked.includes(site)) return undefined;
+  return {
+    allow: false,
+    code: ErrorCodes.blocked,
+    site,
+    message: `${site} is blocked by the user. QuickBrownFox never reads, opens or acts on it.`,
   };
 }
 

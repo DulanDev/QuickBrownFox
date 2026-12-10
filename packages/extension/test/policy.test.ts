@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { decide, type PolicyState } from "../src/policy.ts";
+import { decide, siteOfInput, type PolicyState } from "../src/policy.ts";
 
-const noGrants: PolicyState = { grants: [] };
-const readGrant = (...sites: string[]): PolicyState => ({ grants: sites.map((site) => ({ site, level: "read" })) });
+const noGrants: PolicyState = { grants: [], blocked: [] };
+const readGrant = (...sites: string[]): PolicyState => ({ grants: sites.map((site) => ({ site, level: "read" })), blocked: [] });
 
 const agentSession = { groupId: 7 };
 const agentTab = (url = "https://example.com/") => ({ url, groupId: 7 });
@@ -144,5 +144,97 @@ describe("read", () => {
     expect(read(readGrant("example.com"), "moz-extension://abc/popup.html")).toMatchObject({ code: "REFUSED" });
     expect(read(readGrant("example.com"), "file:///etc/hosts")).toMatchObject({ code: "REFUSED" });
     expect(read(readGrant("mozilla.org"), "https://addons.mozilla.org/")).toMatchObject({ code: "REFUSED" });
+  });
+});
+
+describe("Blocked sites", () => {
+  const blocked = (sites: string[], grants: string[] = []): PolicyState => ({
+    grants: grants.map((site) => ({ site, level: "read" })),
+    blocked: sites,
+  });
+  const isBlocked = (decision: ReturnType<typeof decide>, site: string) => {
+    expect(decision).toMatchObject({ allow: false, code: "BLOCKED", site });
+    expect(decision.allow || decision.message).toBe(
+      `${site} is blocked by the user. QuickBrownFox never reads, opens or acts on it.`,
+    );
+  };
+
+  it("refuses to navigate to a Blocked site or any of its subdomains", () => {
+    isBlocked(decide(blocked(["example.com"]), { action: "navigate", url: "https://example.com/" }), "example.com");
+    isBlocked(decide(blocked(["example.com"]), { action: "navigate", url: "https://mail.example.com/x" }), "example.com");
+  });
+
+  it("refuses to read a Blocked site even with a Read grant, before the consent check", () => {
+    isBlocked(decide(blocked(["example.com"], ["example.com"]), { action: "read", tab: userTab("https://www.example.com/") }), "example.com");
+    isBlocked(decide(blocked(["example.com"]), { action: "read", tab: userTab("https://www.example.com/") }), "example.com");
+  });
+
+  it("refuses to read a user tab's URL and title on a Blocked site", () => {
+    isBlocked(
+      decide(blocked(["example.com"], ["example.com"]), { action: "read-tab-info", session: agentSession, tab: userTab() }),
+      "example.com",
+    );
+  });
+
+  it("refuses to read or act on an agent tab that is on a Blocked site", () => {
+    isBlocked(decide(blocked(["example.com"]), { action: "read-tab-info", session: agentSession, tab: agentTab() }), "example.com");
+    isBlocked(decide(blocked(["example.com"]), { action: "act", session: agentSession, tab: agentTab() }), "example.com");
+    expect(decide(blocked(["example.com"]), { action: "act", session: agentSession, tab: agentTab("about:blank") })).toEqual({
+      allow: true,
+    });
+  });
+
+  it("still refuses a user tab as not an agent tab first, so acting never reveals the block", () => {
+    expect(decide(blocked(["example.com"]), { action: "act", session: agentSession, tab: userTab() })).toMatchObject({
+      code: "NOT_AGENT_TAB",
+    });
+  });
+
+  it.each([
+    ["example.com", "https://notexample.com/"],
+    ["example.com", "https://example.com.evil.net/"],
+    ["alice.github.io", "https://bob.github.io/"],
+  ])("blocking %s leaves %s alone", (site, url) => {
+    expect(decide(blocked([site]), { action: "navigate", url })).toEqual({ allow: true });
+    expect(decide(blocked([site]), { action: "read", tab: userTab(url) })).toMatchObject({ code: "NO_CONSENT" });
+  });
+
+  it("keeps refusing internal and protected pages as before", () => {
+    expect(decide(blocked(["mozilla.org"]), { action: "navigate", url: "https://addons.mozilla.org/" })).toMatchObject({
+      code: "REFUSED",
+    });
+  });
+});
+
+describe("siteOfInput: what the user types to block a Site", () => {
+  it.each([
+    ["https://mail.example.com/x?y=1", "example.com"],
+    ["example.com", "example.com"],
+    ["  WWW.Example.COM.  ", "example.com"],
+    ["news.bbc.co.uk", "bbc.co.uk"],
+    ["alice.github.io/repo", "alice.github.io"],
+    ["localhost:3000", "localhost"],
+    ["127.0.0.1:8080/a", "127.0.0.1"],
+    ["[::1]:3000", "[::1]"],
+    ["http://user:pass@a.b.example.com:8080/", "example.com"],
+  ])("reduces %j to %s", (input, site) => {
+    expect(siteOfInput(input)).toEqual({ site });
+  });
+
+  it.each([
+    ["", /Type a site to block/],
+    ["   ", /Type a site to block/],
+    ["about:config", /"about:config" is not a site/],
+    ["moz-extension://abc/popup.html", /is not a site/],
+    ["file:///etc/hosts", /is not a site/],
+    ["javascript:alert(1)", /is not a site/],
+    ["example com", /is not a site/],
+    ["co.uk", /co\.uk is shared by many sites/],
+    ["github.io", /github\.io is shared by many sites/],
+    ["com", /com is shared by many sites/],
+  ])("rejects %j, saying why", (input, reason) => {
+    const result = siteOfInput(input);
+    expect(result).not.toHaveProperty("site");
+    expect("error" in result && result.error).toMatch(reason);
   });
 });
