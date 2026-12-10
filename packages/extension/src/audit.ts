@@ -47,6 +47,8 @@ export function describeCall(method: string, params: unknown): string {
       return p.what === "url" || p.what === "title" ? `get ${p.what}` : "get url and title";
     case ExtensionMethods.text:
       return "get text";
+    case ExtensionMethods.tabList:
+      return typeof p.tabId === "number" ? `tab select ${p.tabId}` : "tab list";
     default:
       return method;
   }
