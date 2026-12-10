@@ -11,6 +11,7 @@ import { spawn } from "node:child_process";
 import { mkdirSync, openSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { WebSocket } from "ws";
+import { APP_HEADER, encodeAppName, PROBE_HEADER } from "./app-header.ts";
 import { daemonLogPath, homeDir, readDaemonInfo, type DaemonInfo } from "./home.ts";
 import { peerOver } from "./link.ts";
 import { VERSION } from "./version.ts";
@@ -83,7 +84,7 @@ function startDaemon(): void {
 
 async function isDaemonUp(info: DaemonInfo): Promise<boolean> {
   try {
-    const ws = await openSocket(info, "probe");
+    const ws = await openSocket(info, { [PROBE_HEADER]: "1" });
     ws.close();
     return true;
   } catch {
@@ -92,15 +93,15 @@ async function isDaemonUp(info: DaemonInfo): Promise<boolean> {
 }
 
 async function connect(info: DaemonInfo, app: string, onClose: () => void): Promise<RpcPeer> {
-  const ws = await openSocket(info, app);
+  const ws = await openSocket(info, { [APP_HEADER]: encodeAppName(app) });
   ws.on("close", onClose);
   return peerOver(ws, {}, { closedMessage: "lost the link to the QuickBrownFox Daemon" });
 }
 
-function openSocket(info: DaemonInfo, app: string): Promise<WebSocket> {
+function openSocket(info: DaemonInfo, headers: Record<string, string>): Promise<WebSocket> {
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(`ws://127.0.0.1:${info.port}`, {
-      headers: { authorization: `Bearer ${info.token}`, "x-quickbrownfox-app": app },
+      headers: { authorization: `Bearer ${info.token}`, ...headers },
     });
     ws.once("open", () => resolve(ws));
     ws.once("error", reject);
