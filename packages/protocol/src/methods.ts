@@ -10,6 +10,8 @@ export const ExtensionMethods = {
   tabInfo: "tab.info",
   /** A page's visible text, capped. Needs Read consent for its Site. */
   text: "page.text",
+  /** Every tab an agent may know of, user tabs without Read consent cut to their Site. With `tabId`, that tab only. */
+  tabList: "tab.list",
 } as const;
 
 export interface PingResult {
@@ -55,6 +57,24 @@ export interface TabInfo {
   tabId: number;
   url: string;
   title: string;
+}
+
+export interface TabListParams {
+  session: SessionRef;
+  /** List only this tab: the Daemon checks a tab exists this way before selecting it. */
+  tabId?: number;
+}
+
+/**
+ * A tab as `tab.list` shows it: in full when it is one of the Session's agent
+ * tabs or its Site has Read consent, otherwise only its Site.
+ */
+export type ListedTab =
+  | { tabId: number; agent: boolean; url: string; title: string }
+  | { tabId: number; site: string };
+
+export interface TabListResult {
+  tabs: ListedTab[];
 }
 
 export interface TextResult {

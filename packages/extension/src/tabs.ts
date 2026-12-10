@@ -9,10 +9,13 @@ import {
   PAGE_LOAD_TIMEOUT_MS,
   RpcError,
   type HistoryParams,
+  type ListedTab,
   type NavigateParams,
   type SessionRef,
   type TabInfo,
   type TabInfoParams,
+  type TabListParams,
+  type TabListResult,
   type TabParams,
   type TextResult,
 } from "@quickbrownfox/protocol";
@@ -77,6 +80,29 @@ export class AgentTabs {
     const tab = await requireTab(tabId);
     enforce(await this.check(session, { action: "read-tab-info", tab }));
     return readTabInfo(tabId);
+  }
+
+  /**
+   * Every tab an agent may know of, in tab strip order. A user tab without Read
+   * consent shows only its Site, and one on a page QuickBrownFox never reads
+   * is left out. Listing asks the user for nothing.
+   */
+  async list({ session, tabId }: TabListParams): Promise<TabListResult> {
+    const all = tabId === undefined ? await browser.tabs.query({}) : [await getTab(tabId)].filter((t) => t !== undefined);
+    const state = await this.consent.state();
+    const facts = await this.sessionFacts(session);
+    const tabs: ListedTab[] = [];
+    for (const tab of all) {
+      const seen = tabFacts(tab);
+      const decision = decide(state, { action: "read-tab-info", session: facts, tab: seen });
+      if (decision.allow) {
+        const agent = facts.groupId !== undefined && seen.groupId === facts.groupId;
+        tabs.push({ tabId: tab.id!, agent, url: tab.url ?? "", title: tab.title ?? "" });
+      } else if (decision.site !== undefined) {
+        tabs.push({ tabId: tab.id!, site: decision.site });
+      }
+    }
+    return { tabs };
   }
 
   /** The page's visible text, under Read consent for its Site, cut at MAX_TEXT_CHARS. */

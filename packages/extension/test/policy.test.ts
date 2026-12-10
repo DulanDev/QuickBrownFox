@@ -82,6 +82,18 @@ describe("read-tab-info", () => {
     expect(tabInfo(noGrants, { url: "https://example.com/", groupId: 8 })).toMatchObject({ code: "NO_CONSENT" });
     expect(tabInfo(readGrant("example.com"), userTab("about:preferences"))).toMatchObject({ code: "REFUSED" });
   });
+
+  // `tab list` shows a refused user tab by the Site the refusal names, and leaves out one that names none.
+  it("names the Site of a user tab the user could allow, and no Site for one QuickBrownFox never reads", () => {
+    expect(tabInfo(noGrants, userTab("http://a.b.example.co.uk:8080/x"))).toEqual(
+      expect.objectContaining({ allow: false, code: "NO_CONSENT", site: "example.co.uk" }),
+    );
+    for (const url of ["about:newtab", "moz-extension://abc/popup.html", "https://addons.mozilla.org/"]) {
+      const decision = tabInfo(readGrant("mozilla.org"), userTab(url));
+      expect(decision).toMatchObject({ allow: false, code: "REFUSED" });
+      expect(decision).not.toHaveProperty("site");
+    }
+  });
 });
 
 describe("read", () => {

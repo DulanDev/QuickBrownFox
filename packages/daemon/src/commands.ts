@@ -8,9 +8,11 @@ import {
   ExtensionMethods,
   RpcError,
   type HistoryAction,
+  type ListedTab,
   type PingResult,
   type RpcPeer,
   type TabInfo,
+  type TabListResult,
   type TextResult,
 } from "@quickbrownfox/protocol";
 import { ParseError, unknownCommand, type CommandShape, type FlagSpec, type ParsedCommand } from "./parse.ts";
@@ -198,6 +200,47 @@ const get: CommandSpec = {
   },
 };
 
+const TAB_ACTIONS = ["list", "select"] as const;
+
+const tab: CommandSpec = {
+  name: "tab",
+  summary: "List the tabs, or select the one later commands act on.",
+  details:
+    "tab list         every tab, with its id. * marks the current tab, (agent) this Session's agent tabs.\n" +
+    "                 A user tab shows its title and URL only if its Site has the user's Read consent;\n" +
+    "                 otherwise it shows \"(no consent)\" and its Site.\n" +
+    "tab select <id>  make that tab the current one. It stays in the background. A user tab can be\n" +
+    "                 read under Read consent but never acted on: goto then opens a new agent tab.",
+  args: [{ name: "action", required: true }, { name: "id" }],
+  check({ args: [action, id] }) {
+    if (!(TAB_ACTIONS as readonly string[]).includes(action!)) {
+      throw new ParseError(`tab: unknown action "${action}", expected one of: ${TAB_ACTIONS.join(", ")}. Run \`help tab\` for usage.`);
+    }
+    if (action === "list" && id !== undefined) throw new ParseError("tab list: takes no argument. Run `help tab` for usage.");
+    if (action === "select" && id === undefined) throw new ParseError("tab select: missing <id>. Run `tab list` for the ids.");
+    if (action === "select" && !/^\d+$/.test(id!)) throw new ParseError(`tab select: "${id}" is not a tab id. Run \`tab list\` for the ids.`);
+  },
+  async run({ engine }, { args: [action, id] }) {
+    if (action === "list") {
+      const { tabs } = await callTab<TabListResult>(engine, ExtensionMethods.tabList, {});
+      if (tabs.length === 0) return "no tabs";
+      return tabs.map((t) => `${t.tabId === engine.session.currentTab ? "* " : "  "}${describeTab(t)}`).join("\n");
+    }
+    const tabId = Number(id);
+    const { tabs } = await callTab<TabListResult>(engine, ExtensionMethods.tabList, { tabId });
+    const [selected] = tabs;
+    if (!selected) throw new Error(`there is no tab ${tabId}. Run \`tab list\` to see the tabs.`);
+    engine.session.currentTab = tabId;
+    return describeTab(selected);
+  },
+};
+
+/** One tab as `tab list` shows it. */
+function describeTab(tab: ListedTab): string {
+  if ("site" in tab) return `tab ${tab.tabId}: (no consent) ${tab.site}`;
+  return `tab ${tab.tabId}${tab.agent ? " (agent)" : ""}: ${tab.title || "(no title)"} — ${tab.url}`;
+}
+
 /** The page after a navigation: its title, then its URL. */
 function describePage(page: TabInfo): string {
   return `${page.title || "(no title)"}\n${page.url}`;
@@ -243,4 +286,5 @@ export const COMMANDS: Registry = createRegistry([
   historyCommand("forward", "Go forward in the current tab and wait for the page to load."),
   historyCommand("reload", "Reload the current tab and wait for the page to load."),
   get,
+  tab,
 ]);
