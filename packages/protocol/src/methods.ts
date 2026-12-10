@@ -8,6 +8,8 @@ export const ExtensionMethods = {
   history: "tab.history",
   /** A tab's URL and title. */
   tabInfo: "tab.info",
+  /** A page's visible text, capped. Needs Read consent for its Site. */
+  text: "page.text",
 } as const;
 
 export interface PingResult {
@@ -50,6 +52,12 @@ export interface TabInfo {
   title: string;
 }
 
+export interface TextResult {
+  text: string;
+  /** How many characters were cut from the end, 0 if none. */
+  cut: number;
+}
+
 /** Error codes the extension's policy and primitives use. */
 export const ErrorCodes = {
   /** The extension never does this, whatever the Daemon asks. */
@@ -58,6 +66,8 @@ export const ErrorCodes = {
   notAgentTab: "NOT_AGENT_TAB",
   /** The tab is gone. */
   tabClosed: "TAB_CLOSED",
+  /** The user has not given the consent this needs for the page's Site. */
+  noConsent: "NO_CONSENT",
   /** The page failed to load. */
   navigationFailed: "NAVIGATION_FAILED",
   /** There is no page to go back or forward to. */

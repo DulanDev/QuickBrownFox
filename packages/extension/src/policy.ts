@@ -6,6 +6,19 @@
  * tab group) and acts only on an `allow`.
  */
 import { ErrorCodes } from "@quickbrownfox/protocol";
+import { getDomain } from "tldts";
+
+/** A consent the user gave. Interact consent comes in a later phase. */
+export interface Grant {
+  /** The Site, as `siteOf` gives it. */
+  site: string;
+  level: "read";
+}
+
+/** What the user has decided, as the policy needs it. */
+export interface PolicyState {
+  grants: readonly Grant[];
+}
 
 /** A tab as the policy sees it. */
 export interface TabFacts {
@@ -24,9 +37,14 @@ export type PolicyRequest =
   /** Load `url` in an agent tab: `tab` is the tab it will load in, if one exists already. */
   | { action: "navigate"; session: SessionFacts; url: string; tab?: TabFacts }
   /** Go back, forward or reload: acting on the tab. */
-  | { action: "act"; session: SessionFacts; tab: TabFacts };
+  | { action: "act"; session: SessionFacts; tab: TabFacts }
+  /** Read the page's content: its text, for now. */
+  | { action: "read"; session: SessionFacts; tab: TabFacts };
 
-export type Decision = { allow: true } | { allow: false; code: string; message: string };
+export type Decision =
+  | { allow: true }
+  /** `site` is set when the user could allow it: on a NO_CONSENT refusal. */
+  | { allow: false; code: string; message: string; site?: string };
 
 const ALLOW: Decision = { allow: true };
 
@@ -50,7 +68,26 @@ const PROTECTED_HOSTS = new Set([
   "sync.services.mozilla.com",
 ]);
 
-export function decide(request: PolicyRequest): Decision {
+/**
+ * The Site of a URL: its registrable domain, which covers all its subdomains,
+ * as the Public Suffix List defines it (so `bbc.co.uk` and `alice.github.io`
+ * are Sites). A host with no registrable domain (an IP address, `localhost`)
+ * is its own Site. A page that is not http(s) is on no Site.
+ */
+export function siteOf(url: string): string | undefined {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return undefined;
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return undefined;
+  const host = parsed.hostname.replace(/\.$/, "").toLowerCase();
+  if (host === "") return undefined;
+  return getDomain(host, { allowPrivateDomains: true }) ?? host;
+}
+
+export function decide(state: PolicyState, request: PolicyRequest): Decision {
   switch (request.action) {
     case "navigate": {
       const refusal = refuseUrl(request.url);
@@ -60,7 +97,28 @@ export function decide(request: PolicyRequest): Decision {
     }
     case "act":
       return requireAgentTab(request.session, request.tab);
+    case "read":
+      return requireConsent(state, request.tab.url, "read");
   }
+}
+
+/** Reading needs the user's Read consent for the page's Site. */
+function requireConsent(state: PolicyState, url: string, level: Grant["level"]): Decision {
+  const site = siteOf(url);
+  if (site === undefined) {
+    return refuse(ErrorCodes.refused, "refused: QuickBrownFox reads only http and https pages.");
+  }
+  const refusal = refuseUrl(url);
+  if (refusal) return refusal;
+  if (state.grants.some((g) => g.site === site && g.level === level)) return ALLOW;
+  return {
+    allow: false,
+    code: ErrorCodes.noConsent,
+    site,
+    message:
+      `no Read consent for ${site}. Ask the user to allow it: they click the QuickBrownFox button ` +
+      `in the Firefox toolbar and choose Allow Read for ${site}. Then try again.`,
+  };
 }
 
 /** A refusal if QuickBrownFox never opens `url`. */

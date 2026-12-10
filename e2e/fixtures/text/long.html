@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en">
+  <head><meta charset="utf-8"><title>Long page</title></head>
+  <body>
+    <main id="main"></main>
+    <script>
+      // 2,000 numbered lines of about 50 characters: far more than one call returns.
+      const lines = [];
+      for (let i = 1; i <= 2000; i++) lines.push(`<p>Line ${String(i).padStart(4, "0")} of the long page, with some padding.</p>`);
+      document.getElementById("main").innerHTML = lines.join("");
+    </script>
+  </body>
+</html>

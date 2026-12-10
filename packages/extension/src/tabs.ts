@@ -13,8 +13,13 @@ import {
   type SessionRef,
   type TabInfo,
   type TabParams,
+  type TextResult,
 } from "@quickbrownfox/protocol";
+import type { Consent } from "./consent.ts";
 import { decide, type Decision, type SessionFacts, type TabFacts } from "./policy.ts";
+
+/** The most page text one `page.text` call returns. */
+export const MAX_TEXT_CHARS = 20_000;
 
 /** How long `back` and `forward` wait for a navigation to start before saying there is none. */
 const HISTORY_START_MS = 2_000;
@@ -23,10 +28,12 @@ export class AgentTabs {
   /** Each Session's agent tab group. Sessions live only as long as the Daemon's link. */
   private readonly groups = new Map<string, number>();
 
+  constructor(private readonly consent: Consent) {}
+
   async navigate({ session, tabId, url }: NavigateParams): Promise<TabInfo> {
     const existing = tabId === undefined ? undefined : await getTab(tabId);
     enforce(
-      decide({
+      decide(await this.consent.state(), {
         action: "navigate",
         session: await this.sessionFacts(session),
         url,
@@ -47,7 +54,7 @@ export class AgentTabs {
 
   async history({ session, tabId, action }: HistoryParams): Promise<TabInfo> {
     const tab = await requireTab(tabId);
-    enforce(decide({ action: "act", session: await this.sessionFacts(session), tab: tabFacts(tab) }));
+    enforce(decide(await this.consent.state(), { action: "act", session: await this.sessionFacts(session), tab: tabFacts(tab) }));
     const loaded = waitForLoad(tabId, action === "reload" ? undefined : HISTORY_START_MS);
     try {
       if (action === "back") await browser.tabs.goBack(tabId);
@@ -71,6 +78,28 @@ export class AgentTabs {
   async tabInfo({ tabId }: TabParams): Promise<TabInfo> {
     await requireTab(tabId);
     return info(tabId);
+  }
+
+  /** The page's visible text, under Read consent for its Site, cut at MAX_TEXT_CHARS. */
+  async text({ session, tabId }: TabParams): Promise<TextResult> {
+    const tab = await requireTab(tabId);
+    const decision = decide(await this.consent.state(), {
+      action: "read",
+      session: await this.sessionFacts(session),
+      tab: tabFacts(tab),
+    });
+    if (!decision.allow && decision.site !== undefined) await this.consent.request(decision.site, session.app);
+    enforce(decision);
+    // Read the document the policy allowed: if the tab moved on since, refuse rather than read the new page.
+    const [result] = await browser.tabs.executeScript(tabId, {
+      code: `location.href === ${JSON.stringify(tab.url)} ? (document.body ?? document.documentElement)?.innerText ?? "" : null`,
+      runAt: "document_idle",
+    });
+    if (typeof result !== "string") {
+      throw new RpcError(ErrorCodes.navigationFailed, "the page changed while it was being read. Try again.");
+    }
+    const text = result.length > MAX_TEXT_CHARS ? cutText(result, MAX_TEXT_CHARS) : result;
+    return { text, cut: result.length - text.length };
   }
 
   private async sessionFacts(session: SessionRef): Promise<SessionFacts> {
@@ -132,6 +161,15 @@ async function requireTab(tabId: number): Promise<browser.tabs.Tab> {
 async function info(tabId: number): Promise<TabInfo> {
   const tab = await requireTab(tabId);
   return { tabId, url: tab.url ?? "", title: tab.title ?? "" };
+}
+
+/** The start of `text`, ending at a line break if one is near, and never inside a surrogate pair. */
+function cutText(text: string, max: number): string {
+  let end = max;
+  const lineEnd = text.lastIndexOf("\n", max);
+  if (lineEnd > max / 2) end = lineEnd;
+  if (/[\uD800-\uDBFF]/.test(text[end - 1] ?? "")) end--;
+  return text.slice(0, end);
 }
 
 class NotStarted extends Error {}

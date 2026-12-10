@@ -17,7 +17,7 @@ import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import webExt from "web-ext";
 import { Marionette } from "./marionette.ts";
-import { openPopup, type Popup } from "./popup.ts";
+import { openPopup, WIDGET_ID, type Popup } from "./popup.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const CLI = join(root, "packages/daemon/dist/cli.js");
@@ -65,6 +65,8 @@ export interface Firefox {
   openPopup(): Promise<Popup>;
   /** Every tab in every window, as the tab strip shows them. */
   tabs(): Promise<BrowserTab[]>;
+  /** The text on the QuickBrownFox toolbar button's badge, "" when it shows none. */
+  badgeText(): Promise<string>;
   exit(): Promise<void>;
 }
 
@@ -76,10 +78,18 @@ export interface LaunchOptions {
   profileDir?: string;
 }
 
+/**
+ * Host names that Firefox resolves to this computer, so tests can use
+ * several Sites and subdomains. They all serve the fixtures.
+ */
+export const TEST_HOSTS = ["qbf.test", "www.qbf.test", "a.b.qbf.test", "other.test", "notqbf.test"] as const;
+
 export interface Harness {
   home: string;
   extensionPort: number;
   fixtureUrl(path?: string): string;
+  /** A fixture page's URL on one of the TEST_HOSTS. */
+  siteUrl(host: (typeof TEST_HOSTS)[number], path?: string): string;
   connectApp(name: string): Promise<App>;
   launchFirefox(options?: LaunchOptions): Promise<Firefox>;
   /** A new empty folder, removed when the harness closes. */
@@ -107,6 +117,7 @@ export async function startHarness(): Promise<Harness> {
     extensionPort,
 
     fixtureUrl: (path = "/") => new URL(path, fixtures.url).href,
+    siteUrl: (host, path = "/") => new URL(path, `http://${host}:${new URL(fixtures.url).port}/`).href,
 
     async connectApp(name) {
       const transport = new StdioClientTransport({
@@ -138,6 +149,8 @@ export async function startHarness(): Promise<Harness> {
           ...(options.profileDir ? { firefoxProfile: options.profileDir, keepProfileChanges: true } : {}),
           pref: {
             "marionette.port": marionettePort,
+            // The test Sites resolve to this computer, where the fixture server listens.
+            "network.dns.localDomains": TEST_HOSTS.join(","),
             // Run extension pages in the parent process, so the chrome window can reach the popup.
             "extensions.webextensions.remote": false,
             // web-ext installs a temporary add-on, which Firefox uninstalls on exit. Keep its
@@ -156,6 +169,13 @@ export async function startHarness(): Promise<Harness> {
       let exited = false;
       const firefox: Firefox = {
         openPopup: () => openPopup(marionette),
+        badgeText: () =>
+          marionette.script<string>(
+            `const node = CustomizableUI.getWidget(arguments[0])?.forWindow(window)?.node;
+             if (!node) throw new Error("the QuickBrownFox button is not in the toolbar");
+             return node.querySelector(".toolbarbutton-badge")?.textContent ?? "";`,
+            WIDGET_ID,
+          ),
         tabs: () =>
           marionette.script<BrowserTab[]>(
             `const tabs = [];

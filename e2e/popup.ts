@@ -14,7 +14,7 @@
 import type { Marionette } from "./marionette.ts";
 
 /** The toolbar widget id Firefox makes for the extension's button. */
-const WIDGET_ID = "quickbrownfox_quickbrownfox-browser-action";
+export const WIDGET_ID = "quickbrownfox_quickbrownfox-browser-action";
 
 export interface Popup {
   /** The text the popup shows, as a user sees it. */
@@ -22,7 +22,7 @@ export interface Popup {
   waitForText(pattern: RegExp, timeoutMs?: number): Promise<string>;
   /** Click the field labelled `label` and type `value` over what it holds. */
   fill(label: string, value: string): Promise<void>;
-  /** Click the visible button named `name`. */
+  /** Click the visible button named `name`: its text, or its accessible label. */
   click(name: string): Promise<void>;
 }
 
@@ -112,7 +112,7 @@ export async function openPopup(marionette: Marionette, timeoutMs = 10_000): Pro
       await marionette.script(
         `${IN_POPUP}
          const button = [...doc.querySelectorAll("button")].find(
-           (b) => b.textContent.trim() === arguments[0] && b.checkVisibility(),
+           (b) => (b.getAttribute("aria-label") ?? b.textContent.trim()) === arguments[0] && b.checkVisibility(),
          );
          if (!button) throw new Error("no visible button named " + arguments[0]);
          clickAt(button);`,

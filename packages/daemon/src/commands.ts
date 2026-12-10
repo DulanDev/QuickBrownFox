@@ -11,6 +11,7 @@ import {
   type PingResult,
   type RpcPeer,
   type TabInfo,
+  type TextResult,
 } from "@quickbrownfox/protocol";
 import { ParseError, unknownCommand, type CommandShape, type FlagSpec, type ParsedCommand } from "./parse.ts";
 import type { Session } from "./session.ts";
@@ -170,12 +171,16 @@ const historyCommand = (action: HistoryAction, summary: string): CommandSpec => 
   },
 });
 
-const GET_WHAT = ["url", "title"] as const;
+const GET_WHAT = ["url", "title", "text"] as const;
 
 const get: CommandSpec = {
   name: "get",
-  summary: "Read the current tab's url or title.",
-  details: "get url    the current tab's URL\nget title  the current tab's title",
+  summary: "Read the current tab's url, title or text.",
+  details:
+    "get url    the current tab's URL\n" +
+    "get title  the current tab's title\n" +
+    "get text   the page's visible text, cut at 20,000 characters. Needs the user's Read consent\n" +
+    "           for the page's Site; without it the step fails and says what to ask the user.",
   args: [{ name: "what", required: true }],
   check({ args: [what] }) {
     if (!(GET_WHAT as readonly string[]).includes(what!)) {
@@ -183,6 +188,11 @@ const get: CommandSpec = {
     }
   },
   async run({ engine }, { args: [what] }) {
+    if (what === "text") {
+      const { text, cut } = await callTab<TextResult>(engine, ExtensionMethods.text, { tabId: currentTab(engine) });
+      if (cut === 0) return text;
+      return `${text}\n[text cut at ${text.length.toLocaleString("en-US")} characters: ${cut.toLocaleString("en-US")} more not shown]`;
+    }
     const page = await callTab<TabInfo>(engine, ExtensionMethods.tabInfo, { tabId: currentTab(engine) });
     return what === "url" ? page.url : page.title;
   },

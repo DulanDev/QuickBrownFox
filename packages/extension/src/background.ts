@@ -4,16 +4,22 @@
  * WebSocket alive.
  */
 import { DEFAULT_EXTENSION_PORT, ExtensionMethods, type PingResult, type RpcHandlers } from "@quickbrownfox/protocol";
+import { Consent, type ConsentView } from "./consent.ts";
 import { DaemonLink, type LinkStatus } from "./daemon-link.ts";
 import { AgentTabs } from "./tabs.ts";
-import type { PopupRequest } from "./popup-messages.ts";
+import type { PopupNotice, PopupRequest } from "./popup-messages.ts";
 
-const tabs = new AgentTabs();
+/** Tell an open popup; with none open there is nobody to tell. */
+const notifyPopup = (notice: PopupNotice) => browser.runtime.sendMessage(notice).catch(() => {});
+
+const consent = new Consent((view: ConsentView) => notifyPopup({ type: "consent-changed", consent: view }));
+const tabs = new AgentTabs(consent);
 
 const handlers: RpcHandlers = {
   [ExtensionMethods.navigate]: (params) => tabs.navigate(params),
   [ExtensionMethods.history]: (params) => tabs.history(params),
   [ExtensionMethods.tabInfo]: (params) => tabs.tabInfo(params),
+  [ExtensionMethods.text]: (params) => tabs.text(params),
   [ExtensionMethods.ping]: async (): Promise<PingResult> => ({
     extensionVersion: browser.runtime.getManifest().version,
     browserVersion: (await browser.runtime.getBrowserInfo()).version,
@@ -33,15 +39,12 @@ async function daemonPort(): Promise<number> {
   return DEFAULT_EXTENSION_PORT;
 }
 
-const link = new DaemonLink(handlers, daemonPort, (status: LinkStatus) => {
-  // Tell an open popup; with none open there is nobody to tell.
-  browser.runtime.sendMessage({ type: "status-changed", status }).catch(() => {});
-});
+const link = new DaemonLink(handlers, daemonPort, (status: LinkStatus) => notifyPopup({ type: "status-changed", status }));
 
 const POPUP_URL = browser.runtime.getURL("popup.html");
 
 browser.runtime.onMessage.addListener((message: PopupRequest, sender) => {
-  // Only our popup may pair or un-pair: never a content script or another extension.
+  // Only our popup may pair, un-pair or change consent: never a content script or another extension.
   if (sender.id !== browser.runtime.id || !sender.url?.startsWith(POPUP_URL)) return undefined;
   switch (message?.type) {
     case "status":
@@ -50,6 +53,14 @@ browser.runtime.onMessage.addListener((message: PopupRequest, sender) => {
       return link.pair(String(message.code ?? ""));
     case "unpair":
       return link.unpair().then(() => ({ ok: true }));
+    case "consent":
+      return consent.view();
+    case "allow-read":
+      return consent.allowRead(String(message.site)).then(() => consent.view());
+    case "deny":
+      return consent.deny(String(message.site)).then(() => consent.view());
+    case "revoke":
+      return consent.revoke(String(message.site)).then(() => consent.view());
     default:
       return undefined;
   }
