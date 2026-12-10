@@ -16,6 +16,7 @@ import {
   type TextResult,
 } from "@quickbrownfox/protocol";
 import type { Consent } from "./consent.ts";
+import { groupTitle } from "./group-title.ts";
 import { decide, type Decision, type PolicyRequest, type SessionFacts, type TabFacts } from "./policy.ts";
 
 /** The most page text one `page.text` call returns. */
@@ -32,6 +33,8 @@ type PolicyCheck =
 export class AgentTabs {
   /** Each Session's agent tab group. Sessions live only as long as the Daemon's link. */
   private readonly groups = new Map<string, number>();
+  /** Settles when the agent tab being opened, if any, is in its group. */
+  private opening: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly consent: Consent) {}
 
@@ -123,8 +126,18 @@ export class AgentTabs {
     }
   }
 
-  /** A new background tab in the Session's agent tab group, which is made if needed. */
-  private async openAgentTab(session: SessionRef): Promise<browser.tabs.Tab> {
+  /**
+   * A new background tab in the Session's agent tab group, which is made if needed.
+   * One at a time: two Sessions of one App must not both take the same group title,
+   * and two calls of one Session must not each make a group.
+   */
+  private openAgentTab(session: SessionRef): Promise<browser.tabs.Tab> {
+    const opened = this.opening.then(() => this.openAgentTabNow(session));
+    this.opening = opened.catch(() => {});
+    return opened;
+  }
+
+  private async openAgentTabNow(session: SessionRef): Promise<browser.tabs.Tab> {
     const groupId = await this.liveGroup(session);
     const windowId = groupId === undefined ? undefined : (await browser.tabGroups.get(groupId)).windowId;
     const tab = await browser.tabs.create({ url: "about:blank", active: false, ...(windowId ? { windowId } : {}) });
@@ -132,7 +145,8 @@ export class AgentTabs {
       await browser.tabs.group({ tabIds: [tab.id!], groupId });
     } else {
       const created = await browser.tabs.group({ tabIds: [tab.id!], createProperties: { windowId: tab.windowId } });
-      await browser.tabGroups.update(created, { title: session.app });
+      const titles = (await browser.tabGroups.query({})).map((g) => g.title ?? "");
+      await browser.tabGroups.update(created, { title: groupTitle(session.app, titles) });
       this.groups.set(session.id, created);
     }
     return browser.tabs.get(tab.id!);

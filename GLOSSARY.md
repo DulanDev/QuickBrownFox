@@ -26,7 +26,7 @@ _Avoid_: bot tab, automation tab
 Any tab the user opened themselves. An agent may read it (with Read consent) but never interact with it.
 
 **Agent tab group**:
-The tab group holding one Session's agent tabs. A new Session of the same App adopts a group that no live Session owns. Orphaned groups stay open until the user closes them.
+The tab group holding one Session's agent tabs, titled with its App's name. While a group already has that title, a new Session's group is numbered, as in "Claude Code (2)". A new Session of the same App adopts a group that no live Session owns. Orphaned groups stay open until the user closes them.
 
 ## Pages
 
