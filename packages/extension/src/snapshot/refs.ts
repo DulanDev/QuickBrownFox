@@ -4,12 +4,10 @@
  * given to another element. The registry lives in the page, so navigating to
  * a new document starts a new one.
  *
- * It holds elements weakly: a removed element can be collected, and its Ref
- * then names nothing.
+ * It holds elements weakly, so a removed element can be collected.
  */
 export class RefRegistry<E extends object = Element> {
   private readonly refs = new WeakMap<E, string>();
-  private readonly elements = new Map<string, WeakRef<E>>();
   private next = 1;
 
   /** The element's Ref, given now if it has none yet. */
@@ -18,13 +16,7 @@ export class RefRegistry<E extends object = Element> {
     if (ref === undefined) {
       ref = `e${this.next++}`;
       this.refs.set(element, ref);
-      this.elements.set(ref, new WeakRef(element));
     }
     return ref;
-  }
-
-  /** The element a Ref names, if it still exists. */
-  elementFor(ref: string): E | undefined {
-    return this.elements.get(ref)?.deref();
   }
 }

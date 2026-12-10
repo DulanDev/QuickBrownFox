@@ -85,16 +85,7 @@ export class AgentTabs {
 
   /** The page's visible text, under Read consent for its Site, cut at MAX_TEXT_CHARS. */
   async text({ session, tabId }: TabParams): Promise<TextResult> {
-    const tab = await requireTab(tabId);
-    enforce(await this.check(session, { action: "read", tab }));
-    // Read the document the policy allowed: if the tab moved on since, refuse rather than read the new page.
-    const [result] = await browser.tabs.executeScript(tabId, {
-      code: `location.href === ${JSON.stringify(tab.url)} ? (document.body ?? document.documentElement)?.innerText ?? "" : null`,
-      runAt: "document_idle",
-    });
-    if (typeof result !== "string") {
-      throw new RpcError(ErrorCodes.navigationFailed, "the page changed while it was being read. Try again.");
-    }
+    const result = await this.readPage(session, tabId, `(document.body ?? document.documentElement)?.innerText ?? ""`);
     return capText(result, MAX_TEXT_CHARS);
   }
 
@@ -103,21 +94,29 @@ export class AgentTabs {
    * MAX_SNAPSHOT_CHARS. The engine and its Ref registry live in the page.
    */
   async snapshot({ session, tabId, interactive, depth }: SnapshotParams): Promise<TextResult> {
+    const options = { interactive: interactive === true, ...(isSnapshotDepth(depth) ? { depth } : {}) };
+    const result = await this.readPage(session, tabId, `(typeof qbfSnapshot === "function" ? qbfSnapshot(${JSON.stringify(options)}) : null)`, "/snapshot.js");
+    return capText(result, MAX_SNAPSHOT_CHARS);
+  }
+
+  /**
+   * Runs `expression` in the tab's top frame under Read consent for its Site,
+   * after injecting `file` if given, and returns the string it gives.
+   * Reads only the document the policy allowed: if the tab moved on since,
+   * it refuses rather than read the new page.
+   */
+  private async readPage(session: SessionRef, tabId: number, expression: string, file?: string): Promise<string> {
     const tab = await requireTab(tabId);
     enforce(await this.check(session, { action: "read", tab }));
-    const options = { interactive: interactive === true, ...(isSnapshotDepth(depth) ? { depth } : {}) };
-    await browser.tabs.executeScript(tabId, { file: "/snapshot.js", runAt: "document_idle" });
-    // As for text: snapshot only the document the policy allowed.
+    if (file !== undefined) await browser.tabs.executeScript(tabId, { file, runAt: "document_idle" });
     const [result] = await browser.tabs.executeScript(tabId, {
-      code:
-        `typeof qbfSnapshot === "function" && location.href === ${JSON.stringify(tab.url)} ` +
-        `? qbfSnapshot(${JSON.stringify(options)}) : null`,
+      code: `location.href === ${JSON.stringify(tab.url)} ? ${expression} : null`,
       runAt: "document_idle",
     });
     if (typeof result !== "string") {
       throw new RpcError(ErrorCodes.navigationFailed, "the page changed while it was being read. Try again.");
     }
-    return capText(result, MAX_SNAPSHOT_CHARS);
+    return result;
   }
 
   /**

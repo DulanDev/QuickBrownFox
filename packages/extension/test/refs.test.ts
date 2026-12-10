@@ -16,13 +16,4 @@ describe("RefRegistry", () => {
     expect(refs.refFor(a)).toBe("e1");
     expect(refs.refFor({})).toBe("e3");
   });
-
-  it("finds the element a Ref names, and nothing for a Ref it never gave", () => {
-    const refs = new RefRegistry<object>();
-    const a = {};
-    refs.refFor(a);
-    expect(refs.elementFor("e1")).toBe(a);
-    expect(refs.elementFor("e2")).toBeUndefined();
-    expect(refs.elementFor("x")).toBeUndefined();
-  });
 });

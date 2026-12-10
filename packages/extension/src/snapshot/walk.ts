@@ -32,7 +32,7 @@ const INTERACTIVE_ROLES = new Set([
 ]);
 
 /** Roles that add nothing to the outline: their children take their place. */
-const TRANSPARENT_ROLES = new Set(["generic", "none", "presentation", "document", "legend"]);
+const TRANSPARENT_ROLES = new Set(["generic", "none", "presentation", "document"]);
 
 /** Roles that hold a value, shown after the line rather than as children. */
 const VALUE_ROLES = new Set(["textbox", "searchbox", "combobox", "spinbutton", "slider"]);
@@ -74,6 +74,7 @@ function addText(children: OutlineChild[], text: string): void {
   else if (squeezed.trim() !== "") children.push(squeezed);
 }
 
+/** The outline of one element: a node, or its children when it adds nothing itself. */
 function walkElement(element: Element, withText: boolean): OutlineChild[] {
   if (SKIPPED.has(element.localName)) return [];
   if (element.getAttribute("aria-hidden") === "true") return [];
@@ -101,6 +102,8 @@ function roleOf(element: Element): string | undefined {
     // Only the editor's root counts; what is inside is its value.
     return element.parentElement?.isContentEditable ? undefined : "textbox";
   }
+  // A legend names its fieldset, so it is text of no role of its own.
+  if (element.localName === "legend") return undefined;
   let role = getRole(element) ?? fallbackRole(element);
   // A form or a section is a landmark only when it has a name.
   if ((role === "form" || role === "region") && computeAccessibleName(element) === "") role = null;
@@ -121,6 +124,7 @@ function fallbackRole(element: Element): string | null {
   return null;
 }
 
+/** The node for an element with a role: its name, states, value and children. */
 function nodeFor(element: Element, role: string): OutlineNode {
   const interactive = INTERACTIVE_ROLES.has(role) || role === "generic";
   const node: OutlineNode = {
@@ -144,6 +148,7 @@ function nodeFor(element: Element, role: string): OutlineNode {
   return node;
 }
 
+/** The states and properties shown in brackets after the name. */
 function propsOf(element: Element, role: string): string[] {
   const props: string[] = [];
   const aria = (name: string) => element.getAttribute(`aria-${name}`);
