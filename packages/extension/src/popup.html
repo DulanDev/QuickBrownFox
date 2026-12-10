@@ -51,6 +51,16 @@
       <ul id="pending" class="list"></ul>
     </section>
 
+    <section aria-labelledby="read-any-heading">
+      <h2 id="read-any-heading">Read any site</h2>
+      <p id="read-any-state" class="state" data-state="off"></p>
+      <div id="read-any-off" class="row" hidden>
+        <button type="button" id="read-any-session" aria-label="Read any site until Firefox closes">Until Firefox closes</button>
+        <button type="button" id="read-any-always" aria-label="Read any site always">Always</button>
+      </div>
+      <button type="button" id="read-any-stop" aria-label="Turn off Read any site" hidden>Turn off</button>
+    </section>
+
     <section aria-labelledby="sites-heading">
       <h2 id="sites-heading">Sites agents may read</h2>
       <ul id="grants" class="list"></ul>

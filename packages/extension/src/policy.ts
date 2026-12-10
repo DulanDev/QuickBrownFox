@@ -20,6 +20,8 @@ export interface PolicyState {
   grants: readonly Grant[];
   /** The Blocked sites, as `siteOf` gives them. */
   blocked: readonly string[];
+  /** Read any site (ADR 0005): Read consent for every Site that is not Blocked. Off if unset. */
+  readAnySite?: boolean;
 }
 
 /** A tab as the policy sees it. */
@@ -143,10 +145,11 @@ export function decide(state: PolicyState, request: PolicyRequest): Decision {
   }
 }
 
-/** Reading needs the user's Read consent for the page's Site. */
+/** Reading needs the user's Read consent for the page's Site, or Read any site. */
 function requireReadConsent(state: PolicyState, url: string): Decision {
   const refusal = refusePage(state, url);
   if (refusal) return refusal;
+  if (state.readAnySite === true) return ALLOW;
   const site = siteOf(url)!;
   if (state.grants.some((g) => g.site === site && g.level === "read")) return ALLOW;
   return {

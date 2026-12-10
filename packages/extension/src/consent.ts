@@ -1,8 +1,9 @@
 /**
  * The user's consent: the grants they gave (kept in storage until revoked),
  * the requests agents are waiting on (shown on the toolbar badge and in the
- * popup until the user allows or denies them), and the Blocked sites, for
- * which consent can never be granted (kept in storage until unblocked).
+ * popup until the user allows or denies them), the Blocked sites, for
+ * which consent can never be granted (kept in storage until unblocked), and
+ * the Read any site switch (ADR 0005).
  */
 import { siteOfInput, type Grant, type PolicyState } from "./policy.ts";
 
@@ -12,11 +13,20 @@ export interface PendingRequest {
   apps: string[];
 }
 
+/**
+ * Read any site: off, on until Firefox closes (kept in memory only, so a new
+ * background page starts with it off), or on always (kept in storage).
+ */
+export type ReadAnySite = "off" | "until-firefox-closes" | "always";
+
+export const READ_ANY_SITE_MODES: readonly ReadAnySite[] = ["off", "until-firefox-closes", "always"];
+
 /** What the popup shows about consent. */
 export interface ConsentView {
   pending: PendingRequest[];
   grants: Grant[];
   blocked: string[];
+  readAnySite: ReadAnySite;
 }
 
 /** The outcome of blocking what the user typed: the Site it was reduced to, or why it has none. */
@@ -24,21 +34,24 @@ export type BlockResult = { ok: true; site: string } | { ok: false; reason: stri
 
 const GRANTS_KEY = "grants";
 const BLOCKED_KEY = "blocked";
+const READ_ANY_SITE_KEY = "readAnySite";
 
 export class Consent {
   private grants: Grant[] = [];
   private blocked: string[] = [];
+  private readAnySite: ReadAnySite = "off";
   private readonly pending = new Map<string, Set<string>>();
   private readonly loaded: Promise<void>;
 
   constructor(private readonly onChange: (view: ConsentView) => void) {
-    this.loaded = this.load();
+    // A saved Read any site shows on the badge from the start.
+    this.loaded = this.load().then(() => this.showBadge());
   }
 
   /** The state the policy decides from. */
   async state(): Promise<PolicyState> {
     await this.loaded;
-    return { grants: [...this.grants], blocked: [...this.blocked] };
+    return { grants: [...this.grants], blocked: [...this.blocked], readAnySite: this.readAnySite !== "off" };
   }
 
   async view(): Promise<ConsentView> {
@@ -47,7 +60,17 @@ export class Consent {
       pending: [...this.pending].map(([site, apps]) => ({ site, apps: [...apps] })),
       grants: [...this.grants],
       blocked: [...this.blocked],
+      readAnySite: this.readAnySite,
     };
+  }
+
+  /** Turn Read any site on or off. Turning it on drops the pending requests: they are allowed now. */
+  async setReadAnySite(mode: ReadAnySite): Promise<void> {
+    await this.loaded;
+    this.readAnySite = mode;
+    if (mode !== "off") this.pending.clear();
+    await this.save();
+    await this.changed();
   }
 
   /** An agent of `app` needs Read consent for `site`: show it to the user. */
@@ -112,20 +135,36 @@ export class Consent {
   }
 
   private async load(): Promise<void> {
-    const { [GRANTS_KEY]: stored, [BLOCKED_KEY]: blocked } = await browser.storage.local.get([GRANTS_KEY, BLOCKED_KEY]);
+    const {
+      [GRANTS_KEY]: stored,
+      [BLOCKED_KEY]: blocked,
+      [READ_ANY_SITE_KEY]: readAnySite,
+    } = await browser.storage.local.get([GRANTS_KEY, BLOCKED_KEY, READ_ANY_SITE_KEY]);
     this.grants = Array.isArray(stored)
       ? stored.filter((g): g is Grant => typeof g?.site === "string" && g.level === "read")
       : [];
     this.blocked = Array.isArray(blocked) ? blocked.filter((s): s is string => typeof s === "string") : [];
+    this.readAnySite = readAnySite === "always" ? "always" : "off";
   }
 
-  private save(): Promise<void> {
-    return browser.storage.local.set({ [GRANTS_KEY]: this.grants, [BLOCKED_KEY]: this.blocked });
+  private async save(): Promise<void> {
+    await browser.storage.local.set({ [GRANTS_KEY]: this.grants, [BLOCKED_KEY]: this.blocked });
+    // "Until Firefox closes" must not outlive this background page, so only "always" is stored.
+    if (this.readAnySite === "always") await browser.storage.local.set({ [READ_ANY_SITE_KEY]: "always" });
+    else await browser.storage.local.remove(READ_ANY_SITE_KEY);
   }
 
   private async changed(): Promise<void> {
-    const count = this.pending.size;
-    await browser.browserAction.setBadgeText({ text: count === 0 ? "" : String(count) });
+    await this.showBadge();
     this.onChange(await this.view());
+  }
+
+  /** The badge: the number of pending requests, else ANY while Read any site is on. */
+  private async showBadge(): Promise<void> {
+    const count = this.pending.size;
+    // A pending request needs the user more than a reminder that Read any site is on.
+    const on = this.readAnySite !== "off";
+    await browser.browserAction.setBadgeText({ text: count > 0 ? String(count) : on ? "ANY" : "" });
+    await browser.browserAction.setTitle({ title: on ? "QuickBrownFox: agents may read any site" : null });
   }
 }

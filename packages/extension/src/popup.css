@@ -48,6 +48,10 @@ p {
 .state[data-state="connecting"]::before {
   color: var(--muted);
 }
+.state[data-state="off"]::before {
+  color: var(--muted);
+}
+.state[data-state="warn"]::before,
 .state[data-state="refused"]::before {
   color: var(--warn);
 }
