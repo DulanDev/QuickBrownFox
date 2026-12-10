@@ -67,6 +67,6 @@ describe("the browser tool reaches Firefox", () => {
 
     const reply = await app.waitForBrowser("status", (r) => !r.isError);
 
-    expect(reply.text).toMatch(/^extension connected/i);
+    expect(reply.text).toMatch(/^✓ status\nextension connected/i);
   });
 });

@@ -1,79 +1,149 @@
 /**
- * The command engine: turns `browser` tool calls into extension RPC calls
- * and formats what comes back. For now it knows one command, `status`.
+ * The command engine: runs a `browser` tool call, one step per command line.
+ *
+ * - Every line is parsed before any step runs, so a malformed line never
+ *   leaves the page half-changed.
+ * - Steps run in order. The first error stops the call, and the output names
+ *   the failed step and says how many later steps did not run.
+ * - Each finished step is reported as `✓ <command>`, followed by its output.
+ *   Secret arguments (typed text) are never echoed.
+ * - The whole output is capped, and the cap is reported when it applies.
  */
-import {
-  ExtensionMethods,
-  RpcError,
-  type PingResult,
-  type RpcPeer,
-} from "@quickbrownfox/protocol";
+import { COMMANDS, describeStep, type EngineContext, type Registry } from "./commands.ts";
+import { parseCommandLine, type ParsedCommand } from "./parse.ts";
+
+export type { EngineContext } from "./commands.ts";
 
 export const BROWSER_TOOL = {
   name: "browser",
   description:
-    "Read and interact with pages in the user's Firefox. Pass a command line, such as `status`.",
+    "Read and interact with pages in the user's Firefox. Send one command per line; " +
+    "the call stops at the first error. Run `help` for the commands.",
   inputSchema: {
     type: "object",
     properties: {
-      commands: { type: "string", description: "The command to run, e.g. `status`." },
+      commands: { type: "string", description: "Command lines, e.g. `help` or `status`." },
     },
     required: ["commands"],
   },
 } as const;
+
+/** The default cap on a call's whole output, in characters. */
+export const MAX_OUTPUT_CHARS = 25_000;
+/** A failed step's error is cut to this length, so the failure always shows. */
+const MAX_ERROR_CHARS = 2_000;
+/** A step's `✓` line is cut to this length. */
+const MAX_LABEL_CHARS = 100;
 
 export interface ToolResult {
   content: { type: "text"; text: string }[];
   isError?: boolean;
 }
 
-export interface EngineContext {
-  /** The connected extension, if any. */
-  extension(): RpcPeer | undefined;
-  extensionPort: number;
+export interface EngineOptions {
+  commands?: Registry;
+  maxOutputChars?: number;
 }
 
 export async function callTool(
   context: EngineContext,
   name: string,
   args: Record<string, unknown> | undefined,
+  options: EngineOptions = {},
 ): Promise<ToolResult> {
-  if (name !== BROWSER_TOOL.name) return fail(`unknown tool ${name}`);
-  const commands = typeof args?.commands === "string" ? args.commands.trim() : "";
-  if (!commands) return fail("no command given. Pass `commands`, e.g. `status`.");
-  // Several lines in one call come with multi-step support; refuse rather than drop lines.
-  if (commands.includes("\n")) return fail("send one command per call for now.");
-  const [command] = commands.split(/\s+/);
-  try {
-    switch (command) {
-      case "status":
-        return ok(await status(context));
-      default:
-        return fail(`unknown command "${command}"`);
+  if (name !== BROWSER_TOOL.name) return result(`unknown tool ${name}`, true);
+  const text = typeof args?.commands === "string" ? args.commands : "";
+  const { commands = COMMANDS, maxOutputChars = MAX_OUTPUT_CHARS } = options;
+  const { output, failure } = await runSteps(context, commands, text);
+  return result(capOutput(output, failure, maxOutputChars), failure !== undefined);
+}
+
+interface Step {
+  line: string;
+  command: ParsedCommand;
+}
+
+async function runSteps(
+  engine: EngineContext,
+  commands: Registry,
+  text: string,
+): Promise<{ output: string[]; failure?: string }> {
+  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l !== "");
+  if (lines.length === 0) {
+    return { output: [], failure: "no command given. Pass `commands`, e.g. `help`." };
+  }
+
+  const steps: Step[] = [];
+  for (const [index, line] of lines.entries()) {
+    try {
+      steps.push({ line, command: parseCommandLine(line, (n) => commands.get(n)) });
+    } catch (error) {
+      // Only the first word is shown: an unparsed line can't tell secret arguments apart.
+      const name = ellipsize(line.split(/\s/, 1)[0]!, MAX_LABEL_CHARS);
+      const failure = `✗ line ${index + 1} of ${lines.length} is malformed: ${name}\n` +
+        `${ellipsize(message(error), MAX_ERROR_CHARS)}\nNo steps ran.`;
+      return { output: [], failure };
     }
-  } catch (error) {
-    return fail(error instanceof Error ? error.message : String(error));
   }
-}
 
-async function status(context: EngineContext): Promise<string> {
-  const extension = context.extension();
-  if (!extension) throw notConnected(context);
-  try {
-    const info = await extension.call<PingResult>(ExtensionMethods.ping);
-    return `extension connected (QuickBrownFox ${info.extensionVersion}, browser ${info.browserVersion})`;
-  } catch (error) {
-    if (error instanceof RpcError && error.code === "NOT_CONNECTED") throw notConnected(context);
-    throw error;
+  const output: string[] = [];
+  for (const [index, step] of steps.entries()) {
+    const spec = commands.get(step.command.name)!;
+    const label = ellipsize(describeStep(step.command, spec), MAX_LABEL_CHARS);
+    let stepOutput: string | void;
+    try {
+      stepOutput = await spec.run({ engine, commands }, step.command);
+    } catch (error) {
+      const notRun = steps.length - index - 1;
+      const tail = notRun > 0 ? `\n${notRun} later step${notRun === 1 ? "" : "s"} did not run.` : "";
+      return { output, failure: failedStep(index, steps.length, label, message(error)) + tail };
+    }
+    output.push(`✓ ${label}`);
+    if (stepOutput) output.push(stepOutput);
   }
+  return { output };
 }
 
-function notConnected(context: EngineContext): Error {
-  return new Error(
-    "extension not connected. Ask the user to open Firefox with the QuickBrownFox add-on " +
-      `installed and enabled. It connects to the Daemon on port ${context.extensionPort}.`,
-  );
+function failedStep(index: number, total: number, label: string, error: string): string {
+  const head = total === 1 ? `✗ ${label}` : `✗ step ${index + 1} of ${total} failed: ${label}`;
+  return `${head}\n${ellipsize(error, MAX_ERROR_CHARS)}`;
 }
 
-const ok = (text: string): ToolResult => ({ content: [{ type: "text", text }] });
-const fail = (text: string): ToolResult => ({ content: [{ type: "text", text }], isError: true });
+/** Joins the output, cutting the steps' part so that the failure and the note always fit. */
+function capOutput(output: string[], failure: string | undefined, max: number): string {
+  const tail = failure === undefined ? [] : [failure];
+  const full = [...output, ...tail].join("\n");
+  if (full.length <= max) return full;
+
+  const shown = output.join("\n");
+  const note = (hidden: number) =>
+    `[output cut at ${max.toLocaleString("en-US")} characters: ${hidden.toLocaleString("en-US")} more not shown]`;
+  const reserved = note(shown.length).length + (failure ? failure.length + 1 : 0) + 1;
+  const kept = cutAtLineBreak(shown, Math.max(0, max - reserved));
+  return [kept, note(shown.length - kept.length), ...tail].filter((p) => p !== "").join("\n");
+}
+
+/** The start of `text`, at most `max` characters, ending at a line break if one is near. */
+function cutAtLineBreak(text: string, max: number): string {
+  if (text.length <= max) return text;
+  let end = max;
+  const lineEnd = text.lastIndexOf("\n", max);
+  if (lineEnd > max / 2) end = lineEnd;
+  // Don't split a surrogate pair.
+  if (end > 0 && /[\uD800-\uDBFF]/.test(text[end - 1]!)) end--;
+  return text.slice(0, end);
+}
+
+function ellipsize(text: string, max: number): string {
+  return text.length <= max ? text : `${cutAtLineBreak(text, max - 1)}…`;
+}
+
+function message(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  return String(error);
+}
+
+const result = (text: string, isError: boolean): ToolResult => ({
+  content: [{ type: "text", text }],
+  ...(isError ? { isError } : {}),
+});
