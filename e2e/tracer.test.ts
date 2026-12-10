@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { isProcessAlive, startHarness, type Harness } from "./harness.ts";
+import { isProcessAlive, pairThroughPopup, startHarness, type Harness } from "./harness.ts";
 
 let harness: Harness | undefined;
 afterEach(async () => {
@@ -62,8 +62,9 @@ describe("the browser tool reaches Firefox", () => {
   it("reports the extension connected, after it retried while the Daemon was down", async () => {
     harness = await startHarness();
     // Firefox first: the extension finds no Daemon and keeps retrying.
-    await harness.launchFirefox();
+    const firefox = await harness.launchFirefox();
     const app = await harness.connectApp("Test App");
+    await pairThroughPopup(app, firefox);
 
     const reply = await app.waitForBrowser("status", (r) => !r.isError);
 

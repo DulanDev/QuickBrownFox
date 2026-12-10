@@ -2,12 +2,13 @@
  * The Daemon: one per user. It owns the extension link and the command engine,
  * and serves the thin forwarders of every App.
  */
-import { METHOD_TIMEOUTS, DaemonMethods, type RpcPeer } from "@quickbrownfox/protocol";
+import { METHOD_TIMEOUTS, DaemonMethods } from "@quickbrownfox/protocol";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { WebSocketServer } from "ws";
 import { BROWSER_TOOL, callTool } from "./engine.ts";
+import { ExtensionLink } from "./extension-link.ts";
 import { extensionPort as configuredExtensionPort, homeDir, removeDaemonInfo, writeDaemonInfo } from "./home.ts";
 import { peerOver } from "./link.ts";
 import { VERSION } from "./version.ts";
@@ -20,6 +21,8 @@ export async function runDaemon(): Promise<void> {
 
   // The extension's link. Only extension pages may connect: a web page can
   // open a WebSocket to loopback too, but its Origin is never moz-extension:.
+  // A local program can fake the Origin, so the link trusts only a paired,
+  // signing extension (see extension-link.ts).
   const extensionServer = new WebSocketServer({
     host: "127.0.0.1",
     port: extensionPort,
@@ -27,18 +30,8 @@ export async function runDaemon(): Promise<void> {
   });
   await listening(extensionServer, `extension port ${extensionPort}`);
 
-  let extension: RpcPeer | undefined;
-  extensionServer.on("connection", (ws) => {
-    // One extension at a time; the newest connection wins.
-    for (const other of extensionServer.clients) if (other !== ws) other.close();
-    const peer = peerOver(ws, {}, { timeouts: METHOD_TIMEOUTS, closedMessage: "extension disconnected" });
-    extension = peer;
-    log("extension connected");
-    ws.on("close", () => {
-      if (extension === peer) extension = undefined;
-      log("extension disconnected");
-    });
-  });
+  const link = await ExtensionLink.create({ log, timeouts: METHOD_TIMEOUTS });
+  extensionServer.on("connection", (ws) => link.accept(ws));
 
   // Apps' link (their thin forwarders), on a random port, guarded by the token in daemon.json.
   const expected = Buffer.from(`Bearer ${token}`);
@@ -52,7 +45,7 @@ export async function runDaemon(): Promise<void> {
   });
   await listening(appServer, "app port");
 
-  const context = { extension: () => extension, extensionPort };
+  const context = { extension: () => link.extension(), extensionPort };
   appServer.on("connection", (ws, req) => {
     const app = String(req.headers["x-quickbrownfox-app"] ?? "unknown app");
     log(`app connected: ${app}`);

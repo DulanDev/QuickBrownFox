@@ -10,6 +10,8 @@ declare module "web-ext" {
           sourceDir: string;
           firefox?: string;
           firefoxProfile?: string;
+          keepProfileChanges?: boolean;
+          pref?: Record<string, string | number | boolean>;
           args?: string[];
           noReload?: boolean;
           noInput?: boolean;

@@ -16,6 +16,8 @@ import { tmpdir } from "node:os";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import webExt from "web-ext";
+import { Marionette } from "./marionette.ts";
+import { openPopup, type Popup } from "./popup.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const CLI = join(root, "packages/daemon/dist/cli.js");
@@ -47,12 +49,29 @@ export interface DaemonInfo {
   extensionPort: number;
 }
 
+/** A running Firefox with the built extension. */
+export interface Firefox {
+  /** Click the QuickBrownFox toolbar button and return its popup. */
+  openPopup(): Promise<Popup>;
+  exit(): Promise<void>;
+}
+
+export interface LaunchOptions {
+  /**
+   * A profile folder to use and keep, so a later launch can reuse it (to
+   * restart Firefox). Without it, each launch gets a fresh temporary profile.
+   */
+  profileDir?: string;
+}
+
 export interface Harness {
   home: string;
   extensionPort: number;
   fixtureUrl(path?: string): string;
   connectApp(name: string): Promise<App>;
-  launchFirefox(): Promise<void>;
+  launchFirefox(options?: LaunchOptions): Promise<Firefox>;
+  /** A new empty folder, removed when the harness closes. */
+  tempDir(prefix: string): Promise<string>;
   daemonInfo(): Promise<DaemonInfo>;
   close(): Promise<void>;
 }
@@ -62,7 +81,7 @@ export async function startHarness(): Promise<Harness> {
   const extensionPort = await freePort();
   const fixtures = await serveFixtures();
   const apps: App[] = [];
-  const firefoxes: { exit(): Promise<void> }[] = [];
+  const firefoxes: Firefox[] = [];
   const tempDirs = [home];
 
   const env = {
@@ -91,23 +110,55 @@ export async function startHarness(): Promise<Harness> {
       return app;
     },
 
-    async launchFirefox() {
+    async launchFirefox(options = {}) {
       // The built extension, with its default Daemon port pointed at this harness.
-      const sourceDir = await mkdtemp(join(tmpdir(), "qbf-ext-"));
-      tempDirs.push(sourceDir);
+      const sourceDir = await harness.tempDir("qbf-ext-");
       await cp(EXTENSION_DIST, sourceDir, { recursive: true });
       await writeFile(join(sourceDir, "config.json"), JSON.stringify({ daemonPort: extensionPort }));
+      const marionettePort = await freePort();
+      // Lets Marionette reach the browser's chrome window, where the popup lives (see popup.ts).
+      process.env.MOZ_REMOTE_ALLOW_SYSTEM_ACCESS = "1";
       const runner = await webExt.cmd.run(
         {
           sourceDir,
           firefox: process.env.QBF_FIREFOX ?? "firefox",
-          args: process.env.QBF_HEADFUL ? [] : ["-headless"],
+          args: [...(process.env.QBF_HEADFUL ? [] : ["-headless"]), "-marionette"],
+          ...(options.profileDir ? { firefoxProfile: options.profileDir, keepProfileChanges: true } : {}),
+          pref: {
+            "marionette.port": marionettePort,
+            // Run extension pages in the parent process, so the chrome window can reach the popup.
+            "extensions.webextensions.remote": false,
+            // web-ext installs a temporary add-on, which Firefox uninstalls on exit. Keep its
+            // storage, as an installed add-on keeps it, so a restarted Firefox stays paired.
+            "extensions.webextensions.keepStorageOnUninstall": true,
+            "extensions.webextensions.keepUuidOnUninstall": true,
+          },
           noReload: true,
           noInput: true,
         },
         { shouldExitProgram: false },
       );
-      firefoxes.push(runner);
+      const marionette = await Marionette.connect(marionettePort);
+      await marionette.send("WebDriver:NewSession", { capabilities: { pageLoadStrategy: "none" } });
+      await marionette.send("Marionette:SetContext", { value: "chrome" });
+      let exited = false;
+      const firefox: Firefox = {
+        openPopup: () => openPopup(marionette),
+        async exit() {
+          if (exited) return;
+          exited = true;
+          marionette.close();
+          await runner.exit();
+        },
+      };
+      firefoxes.push(firefox);
+      return firefox;
+    },
+
+    async tempDir(prefix) {
+      const dir = await mkdtemp(join(tmpdir(), prefix));
+      tempDirs.push(dir);
+      return dir;
     },
 
     async daemonInfo() {
@@ -154,6 +205,23 @@ function mcpApp(client: Client): App {
     },
     close: () => client.close(),
   };
+}
+
+/** Pair the way a user does: take the code from the agent's error and type it into the popup. */
+export async function pairThroughPopup(app: App, firefox: Firefox): Promise<void> {
+  const code = await pairingCode(app);
+  const popup = await firefox.openPopup();
+  await popup.fill("Pairing code", code);
+  await popup.click("Pair");
+  await popup.waitForText(/^Paired\. AI apps/m);
+}
+
+/** Call the browser tool until it fails for want of Pairing, and return the code it gives. */
+export async function pairingCode(app: App): Promise<string> {
+  const reply = await app.waitForBrowser("status", (r) => /not paired/i.test(r.text));
+  const code = /\b(\d{6})\b/.exec(reply.text)?.[1];
+  if (!code) throw new Error(`no Pairing code in: ${reply.text}`);
+  return code;
 }
 
 export function isProcessAlive(pid: number): boolean {

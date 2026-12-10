@@ -55,3 +55,36 @@ export async function removeDaemonInfo(pid: number): Promise<void> {
   const info = await readDaemonInfo();
   if (info?.pid === pid) await rm(daemonInfoPath(), { force: true });
 }
+
+/** What the Daemon keeps about its Pairing with one Firefox profile. */
+export interface PairingRecord {
+  profileId: string;
+  /** The Pairing key, hex. */
+  key: string;
+}
+
+export const pairingPath = () => join(homeDir(), "pairing.json");
+
+export async function readPairing(): Promise<PairingRecord | undefined> {
+  try {
+    const record = JSON.parse(await readFile(pairingPath(), "utf8")) as Partial<PairingRecord>;
+    if (typeof record.profileId === "string" && typeof record.key === "string") {
+      return { profileId: record.profileId, key: record.key };
+    }
+  } catch {
+    // No Pairing yet, or an unreadable file: either way, not paired.
+  }
+  return undefined;
+}
+
+/** Write pairing.json atomically and readable only by this user: it holds the key. */
+export async function writePairing(record: PairingRecord): Promise<void> {
+  const path = pairingPath();
+  const tmp = `${path}.${process.pid}.tmp`;
+  await writeFile(tmp, JSON.stringify(record, null, 2), { mode: 0o600 });
+  await rename(tmp, path);
+}
+
+export async function removePairing(): Promise<void> {
+  await rm(pairingPath(), { force: true });
+}

@@ -1,0 +1,232 @@
+/**
+ * The extension's end of the link to the Daemon: connect with backoff, greet,
+ * pair with the code the user types in the popup, and sign every message once
+ * paired. See the protocol package's pairing.ts for the exchange.
+ */
+import {
+  CLOSE_BAD_SIGNATURE,
+  LinkMethods,
+  RpcPeer,
+  SignedChannel,
+  Signer,
+  channelId,
+  isLinkMessage,
+  isPairingKey,
+  randomHex,
+  type LinkMessage,
+  type RpcHandlers,
+} from "@quickbrownfox/protocol";
+
+const FIRST_RETRY_MS = 250;
+const MAX_RETRY_MS = 5_000;
+const UNPAIR_TIMEOUT_MS = 2_000;
+
+/** What the popup shows. */
+export interface LinkStatus {
+  /** Connected and greeted, refused by the Daemon, or still trying. */
+  connection: "connecting" | "connected" | "refused";
+  port: number;
+  /** This profile holds a Pairing key. */
+  paired: boolean;
+  /** Why the Daemon refused this profile, or why the Pairing needs redoing. */
+  notice?: string;
+}
+
+export type PairResult = { ok: true } | { ok: false; reason: string };
+
+interface Stored {
+  profileId: string;
+  key?: string;
+}
+
+export class DaemonLink {
+  private ws: WebSocket | undefined;
+  private mode: "greeting" | "unpaired" | "paired" = "greeting";
+  private peer: RpcPeer | undefined;
+  private signed: SignedChannel | undefined;
+  /** The id this connection signs under, once the Daemon welcomed it. */
+  private channel: string | undefined;
+  private pendingPair: ((result: PairResult) => void) | undefined;
+  private status: LinkStatus = { connection: "connecting", port: 0, paired: false };
+
+  constructor(
+    private readonly handlers: RpcHandlers,
+    private readonly port: () => Promise<number>,
+    private readonly onStatus: (status: LinkStatus) => void,
+  ) {}
+
+  start(): void {
+    void this.connect(FIRST_RETRY_MS);
+  }
+
+  getStatus(): LinkStatus {
+    return { ...this.status };
+  }
+
+  /** Send the code the user typed. Only the popup calls this. */
+  async pair(code: string): Promise<PairResult> {
+    if (this.status.connection !== "connected") {
+      return { ok: false, reason: "Not connected to the QuickBrownFox Daemon. Start your AI app, then try again." };
+    }
+    if (this.mode !== "unpaired") return { ok: false, reason: "Already paired." };
+    if (!/^\d{6}$/.test(code.trim())) return { ok: false, reason: "Type the 6-digit code your AI app gave you." };
+    this.pendingPair?.({ ok: false, reason: "Replaced by a newer attempt." });
+    return new Promise<PairResult>((resolve) => {
+      this.pendingPair = resolve;
+      this.sendPlain({ type: "pair", code: code.trim() });
+    });
+  }
+
+  /** Forget the Pairing key, here and (if it is reachable) in the Daemon. */
+  async unpair(): Promise<void> {
+    if (this.mode === "paired" && this.peer) {
+      await Promise.race([
+        this.peer.call(LinkMethods.unpair).catch(() => {}),
+        new Promise((resolve) => setTimeout(resolve, UNPAIR_TIMEOUT_MS)),
+      ]);
+    }
+    await browser.storage.local.remove("pairingKey");
+    this.update({ paired: false, notice: undefined });
+    // Start again as an unpaired link.
+    this.ws?.close(1000, "un-paired");
+  }
+
+  private async connect(retryMs: number): Promise<void> {
+    const port = await this.port();
+    const stored = await loadStored();
+    const nonce = randomHex(16);
+    const ws = new WebSocket(`ws://127.0.0.1:${port}`);
+    this.ws = ws;
+    this.mode = "greeting";
+    this.update({ port, paired: stored.key !== undefined });
+    let greeted = false;
+
+    ws.addEventListener("open", () => {
+      this.sendPlain({ type: "hello", profileId: stored.profileId, nonce, hasKey: stored.key !== undefined });
+    });
+    // Handle messages one at a time: switching to signed mode awaits crypto work.
+    let queue = Promise.resolve();
+    ws.addEventListener("message", (event) => {
+      queue = queue
+        .then(async () => {
+          if (ws.readyState !== WebSocket.OPEN) return;
+          let message: unknown;
+          try {
+            message = JSON.parse(String(event.data));
+          } catch {
+            return this.refuse(ws, "not JSON");
+          }
+          if (this.mode === "paired") return this.signed!.receive(message);
+          if (this.mode === "greeting") {
+            greeted = await this.greet(ws, message, stored, nonce);
+          } else {
+            await this.pairReply(ws, message);
+          }
+        })
+        .catch(() => ws.close(1011, "internal error"));
+    });
+    ws.addEventListener("close", () => {
+      this.peer?.close("NOT_CONNECTED", "Daemon disconnected");
+      this.peer = undefined;
+      this.signed = undefined;
+      this.pendingPair?.({ ok: false, reason: "Lost the connection to the Daemon. Try again." });
+      this.pendingPair = undefined;
+      if (this.ws !== ws) return;
+      this.ws = undefined;
+      // A refused profile keeps its notice while it retries, slowly.
+      const refused = this.status.connection === "refused";
+      if (!refused) this.update({ connection: "connecting" });
+      const delay = refused ? MAX_RETRY_MS : greeted ? FIRST_RETRY_MS : retryMs;
+      setTimeout(() => void this.connect(Math.min(delay * 2, MAX_RETRY_MS)), delay);
+    });
+  }
+
+  /** Handle the Daemon's answer to hello. Returns true once the link is up. */
+  private async greet(ws: WebSocket, message: unknown, stored: Stored, nonce: string): Promise<boolean> {
+    if (isLinkMessage(message, "refused") && typeof message.reason === "string") {
+      this.update({ connection: "refused", notice: message.reason });
+      ws.close();
+      return false;
+    }
+    if (!isLinkMessage(message, "welcome") || typeof message.nonce !== "string") {
+      this.refuse(ws, "expected welcome");
+      return false;
+    }
+    const channel = channelId(nonce, message.nonce);
+    this.channel = channel;
+    if (message.paired === true && stored.key) {
+      await this.startSigning(ws, stored.key, channel);
+      this.update({ connection: "connected", paired: true, notice: undefined });
+    } else {
+      this.mode = "unpaired";
+      this.update({
+        connection: "connected",
+        paired: false,
+        notice: stored.key
+          ? "The Daemon no longer knows this Firefox profile. Pair again with a new code."
+          : undefined,
+      });
+    }
+    return true;
+  }
+
+  private async pairReply(ws: WebSocket, message: unknown): Promise<void> {
+    const settle = (result: PairResult) => {
+      this.pendingPair?.(result);
+      this.pendingPair = undefined;
+    };
+    if (isLinkMessage(message, "pair-failed") && typeof message.reason === "string") {
+      return settle({ ok: false, reason: message.reason });
+    }
+    if (!isLinkMessage(message, "paired") || !isPairingKey(message.key) || !this.pendingPair) {
+      // An unpaired link carries nothing else, and a key nobody asked for is not trusted.
+      return this.refuse(ws, "unexpected message on an unpaired link");
+    }
+    await browser.storage.local.set({ pairingKey: message.key });
+    await this.startSigning(ws, message.key, this.channel!);
+    this.update({ paired: true, notice: undefined });
+    settle({ ok: true });
+  }
+
+  private async startSigning(ws: WebSocket, key: string, channel: string): Promise<void> {
+    const signer = await Signer.create(key, channel, "extension");
+    const signed = new SignedChannel(
+      signer,
+      (text) => ws.send(text),
+      (message) => peer.receive(message),
+      (error) => {
+        console.warn(`QuickBrownFox refused a message from the Daemon: ${error.message}`);
+        ws.close(CLOSE_BAD_SIGNATURE, "message not correctly signed");
+      },
+    );
+    const peer = new RpcPeer((message) => signed.send(message), this.handlers);
+    this.signed = signed;
+    this.peer = peer;
+    this.mode = "paired";
+  }
+
+  private refuse(ws: WebSocket, why: string): void {
+    console.warn(`QuickBrownFox refused a message from the Daemon: ${why}`);
+    ws.close(CLOSE_BAD_SIGNATURE, why);
+  }
+
+  private sendPlain(message: LinkMessage): void {
+    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(message));
+  }
+
+  private update(change: Partial<LinkStatus>): void {
+    this.status = { ...this.status, ...change };
+    this.onStatus(this.getStatus());
+  }
+}
+
+/** This profile's id (made on first run) and its Pairing key, if any. */
+async function loadStored(): Promise<Stored> {
+  const { profileId, pairingKey } = await browser.storage.local.get(["profileId", "pairingKey"]);
+  let id = typeof profileId === "string" ? profileId : undefined;
+  if (!id) {
+    id = crypto.randomUUID();
+    await browser.storage.local.set({ profileId: id });
+  }
+  return { profileId: id, key: isPairingKey(pairingKey) ? pairingKey : undefined };
+}
