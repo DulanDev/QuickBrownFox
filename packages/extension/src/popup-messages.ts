@@ -9,9 +9,11 @@ export type PopupRequest =
   | { type: "consent" }
   | { type: "allow-read"; site: string }
   | { type: "deny"; site: string }
-  | { type: "revoke"; site: string };
+  | { type: "revoke"; site: string }
+  | { type: "audit" };
 
 /** What the background page tells an open popup. */
 export type PopupNotice =
   | { type: "status-changed"; status: LinkStatus }
-  | { type: "consent-changed"; consent: ConsentView };
+  | { type: "consent-changed"; consent: ConsentView }
+  | { type: "audit-changed" };

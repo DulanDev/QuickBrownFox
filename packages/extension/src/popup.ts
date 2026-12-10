@@ -1,9 +1,11 @@
 /**
  * The popup: shows the connection and Pairing state, takes the Pairing code,
  * and un-pairs. It lists agents' requests to read a Site, with Allow Read and
- * Deny, and the Sites agents may read, each with Revoke. All state lives in
+ * Deny, the Sites agents may read, each with Revoke, and the newest entries
+ * of the audit log. All state lives in
  * the background page; this only shows it.
  */
+import { describeResult, type AuditView } from "./audit-view.ts";
 import type { ConsentView } from "./consent.ts";
 import type { LinkStatus, PairResult } from "./daemon-link.ts";
 import type { PopupNotice, PopupRequest } from "./popup-messages.ts";
@@ -20,6 +22,8 @@ const requests = $<HTMLElement>("requests");
 const pendingList = $<HTMLUListElement>("pending");
 const grantsList = $<HTMLUListElement>("grants");
 const noGrants = $<HTMLParagraphElement>("no-grants");
+const auditSummary = $<HTMLParagraphElement>("audit-summary");
+const auditList = $<HTMLOListElement>("audit");
 
 const ask = <T>(request: PopupRequest) => browser.runtime.sendMessage(request) as Promise<T>;
 
@@ -94,10 +98,47 @@ function renderConsent(view: ConsentView): void {
   );
 }
 
+const time = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
+const day = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
+
+/** When an entry was made: the time today, with the day before today. */
+function when(at: number): string {
+  const date = new Date(at);
+  const today = new Date().toDateString() === date.toDateString();
+  return today ? time.format(date) : `${day.format(date)} ${time.format(date)}`;
+}
+
+function renderAudit({ entries, total }: AuditView): void {
+  auditSummary.hidden = total > 0 && total === entries.length;
+  auditSummary.textContent =
+    total === 0
+      ? "No calls yet. Every call an agent makes shows up here, newest first."
+      : `The newest ${entries.length} of ${total.toLocaleString()} entries.`;
+  auditList.replaceChildren(
+    ...entries.map((entry) => {
+      const li = document.createElement("li");
+      li.dataset.ok = String(entry.result.ok);
+      const meta = document.createElement("div");
+      meta.className = "meta";
+      // A short form of the Session's id: enough to tell one App's Sessions apart.
+      meta.textContent = `${when(entry.time)} · ${entry.app} · Session ${entry.session.slice(0, 8)}`;
+      const what = document.createElement("div");
+      what.className = "what";
+      what.textContent = `${entry.command} · ${entry.site ?? "no Site"} · ${describeResult(entry.result)}`;
+      li.append(meta, what);
+      return li;
+    }),
+  );
+}
+
+const refreshAudit = () => void ask<AuditView>({ type: "audit" }).then(renderAudit);
+
 browser.runtime.onMessage.addListener((message: PopupNotice) => {
   if (message?.type === "status-changed") render(message.status);
   if (message?.type === "consent-changed") renderConsent(message.consent);
+  if (message?.type === "audit-changed") refreshAudit();
 });
 
 void ask<LinkStatus>({ type: "status" }).then(render);
 void ask<ConsentView>({ type: "consent" }).then(renderConsent);
+refreshAudit();

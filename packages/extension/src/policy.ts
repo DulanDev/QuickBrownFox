@@ -78,7 +78,7 @@ const PROTECTED_HOSTS = new Set([
  * are Sites). A host with no registrable domain (an IP address, `localhost`)
  * is its own Site. A page that is not http(s) is on no Site.
  */
-function siteOf(url: string): string | undefined {
+export function siteOf(url: string): string | undefined {
   let parsed: URL;
   try {
     parsed = new URL(url);

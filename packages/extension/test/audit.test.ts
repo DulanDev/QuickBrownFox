@@ -1,0 +1,97 @@
+import { ErrorCodes, RpcError } from "@quickbrownfox/protocol";
+import { describe, expect, it } from "vitest";
+import { describeResult, type AuditEntry } from "../src/audit-view.ts";
+import { MAX_AGE_MS, MAX_ENTRIES, describeCall, entryFor, trim } from "../src/audit.ts";
+
+const session = { id: "s-0123456789abcdef", app: "Test App" };
+const DAY = 24 * 60 * 60 * 1000;
+const NOW = Date.UTC(2026, 11, 10, 12);
+
+const entry = (time: number, command = "get text"): AuditEntry => ({
+  time,
+  app: "Test App",
+  session: session.id,
+  command,
+  result: { ok: true },
+});
+
+describe("describeCall", () => {
+  it.each([
+    ["tab.navigate", { session, tabId: 3, url: "https://example.com/a" }, "goto https://example.com/a"],
+    ["tab.history", { session, tabId: 3, action: "back" }, "back"],
+    ["tab.history", { session, tabId: 3, action: "reload" }, "reload"],
+    ["tab.info", { session, tabId: 3 }, "get url and title"],
+    ["page.text", { session, tabId: 3 }, "get text"],
+  ])("names %s %j as %s", (method, params, command) => {
+    expect(describeCall(method, params)).toBe(command);
+  });
+
+  it("never carries typed or filled text, whatever the call holds", () => {
+    const typed = "hunter2-secret";
+    for (const method of ["page.fill", "page.type", "tab.history", "tab.info", "page.text"]) {
+      const command = describeCall(method, { session, tabId: 3, text: typed, value: typed, action: typed });
+      expect(command).not.toContain(typed);
+    }
+  });
+});
+
+describe("entryFor", () => {
+  const call = { time: NOW, session, method: "page.text", params: { session, tabId: 3 }, site: "qbf.test" };
+
+  it("records time, App, Session, command, Site and ok", () => {
+    expect(entryFor(call)).toEqual({
+      time: NOW,
+      app: "Test App",
+      session: session.id,
+      command: "get text",
+      site: "qbf.test",
+      result: { ok: true },
+    });
+  });
+
+  it("records a refusal with its code and reason", () => {
+    const refusal = new RpcError(ErrorCodes.noConsent, "no Read consent for qbf.test.");
+    expect(entryFor(call, refusal).result).toEqual({
+      ok: false,
+      code: "NO_CONSENT",
+      reason: "no Read consent for qbf.test.",
+    });
+  });
+
+  it("leaves out the Site of a call about none", () => {
+    expect(entryFor({ ...call, site: undefined })).not.toHaveProperty("site");
+  });
+
+  it("caps a long reason", () => {
+    const { result } = entryFor(call, new Error("x".repeat(5_000)));
+    expect(result.ok === false && result.reason.length).toBeLessThanOrEqual(300);
+  });
+});
+
+describe("trim", () => {
+  it("keeps entries up to 30 days old, and drops older ones", () => {
+    const kept = trim([entry(NOW - 31 * DAY), entry(NOW - MAX_AGE_MS - 1), entry(NOW - MAX_AGE_MS), entry(NOW)], NOW);
+    expect(kept.map((e) => e.time)).toEqual([NOW - MAX_AGE_MS, NOW]);
+  });
+
+  it("keeps only the newest 10,000 entries", () => {
+    const entries = Array.from({ length: MAX_ENTRIES + 5 }, (_, i) => entry(NOW - DAY + i));
+    const kept = trim(entries, NOW);
+    expect(MAX_ENTRIES).toBe(10_000);
+    expect(kept).toHaveLength(10_000);
+    expect(kept[0]!.time).toBe(NOW - DAY + 5);
+    expect(kept.at(-1)!.time).toBe(NOW - DAY + MAX_ENTRIES + 4);
+  });
+});
+
+describe("describeResult", () => {
+  it.each([
+    [{ ok: true } as const, "ok"],
+    [{ ok: false, code: "NO_CONSENT", reason: "no Read consent for qbf.test." } as const, "refused: no Read consent for qbf.test."],
+    [{ ok: false, code: "REFUSED", reason: "refused: QuickBrownFox never opens about: pages." } as const, "refused: QuickBrownFox never opens about: pages."],
+    [{ ok: false, code: "NOT_AGENT_TAB", reason: "this tab is not one of this Session's agent tabs." } as const, "refused: this tab is not one of this Session's agent tabs."],
+    [{ ok: false, code: "TIMEOUT", reason: "the page did not finish loading." } as const, "failed: the page did not finish loading."],
+  ])("words %j as %s", (result, words) => {
+    expect(describeResult(result)).toBe(words);
+  });
+});
