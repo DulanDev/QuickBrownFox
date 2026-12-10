@@ -10,7 +10,9 @@ import {
   RpcError,
   type HistoryParams,
   type NavigateParams,
+  isSnapshotDepth,
   type SessionRef,
+  type SnapshotParams,
   type TabInfo,
   type TabInfoParams,
   type TabParams,
@@ -22,6 +24,8 @@ import { decide, type Decision, type PolicyRequest, type SessionFacts, type TabF
 
 /** The most page text one `page.text` call returns. */
 export const MAX_TEXT_CHARS = 20_000;
+/** The most Snapshot text one `page.snapshot` call returns. */
+export const MAX_SNAPSHOT_CHARS = 20_000;
 
 /** How long `back` and `forward` wait for a navigation to start before saying there is none. */
 const HISTORY_START_MS = 2_000;
@@ -91,8 +95,29 @@ export class AgentTabs {
     if (typeof result !== "string") {
       throw new RpcError(ErrorCodes.navigationFailed, "the page changed while it was being read. Try again.");
     }
-    const text = result.length > MAX_TEXT_CHARS ? cutText(result, MAX_TEXT_CHARS) : result;
-    return { text, cut: result.length - text.length };
+    return capText(result, MAX_TEXT_CHARS);
+  }
+
+  /**
+   * A Snapshot of the page's top frame, under Read consent for its Site, cut at
+   * MAX_SNAPSHOT_CHARS. The engine and its Ref registry live in the page.
+   */
+  async snapshot({ session, tabId, interactive, depth }: SnapshotParams): Promise<TextResult> {
+    const tab = await requireTab(tabId);
+    enforce(await this.check(session, { action: "read", tab }));
+    const options = { interactive: interactive === true, ...(isSnapshotDepth(depth) ? { depth } : {}) };
+    await browser.tabs.executeScript(tabId, { file: "/snapshot.js", runAt: "document_idle" });
+    // As for text: snapshot only the document the policy allowed.
+    const [result] = await browser.tabs.executeScript(tabId, {
+      code:
+        `typeof qbfSnapshot === "function" && location.href === ${JSON.stringify(tab.url)} ` +
+        `? qbfSnapshot(${JSON.stringify(options)}) : null`,
+      runAt: "document_idle",
+    });
+    if (typeof result !== "string") {
+      throw new RpcError(ErrorCodes.navigationFailed, "the page changed while it was being read. Try again.");
+    }
+    return capText(result, MAX_SNAPSHOT_CHARS);
   }
 
   /**
@@ -179,6 +204,12 @@ async function requireTab(tabId: number): Promise<browser.tabs.Tab> {
 async function readTabInfo(tabId: number): Promise<TabInfo> {
   const tab = await requireTab(tabId);
   return { tabId, url: tab.url ?? "", title: tab.title ?? "" };
+}
+
+/** `text`, cut at `max` characters if longer, and how much was cut. */
+function capText(text: string, max: number): TextResult {
+  const kept = text.length > max ? cutText(text, max) : text;
+  return { text: kept, cut: text.length - kept.length };
 }
 
 /** The start of `text`, ending at a line break if one is near, and never inside a surrogate pair. */

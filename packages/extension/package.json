@@ -12,6 +12,7 @@
     "@types/firefox-webext-browser": "^143.0.1"
   },
   "dependencies": {
+    "dom-accessibility-api": "^0.7.1",
     "tldts": "^7.6.6"
   }
 }

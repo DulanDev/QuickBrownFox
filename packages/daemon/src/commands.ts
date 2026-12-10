@@ -198,6 +198,39 @@ const get: CommandSpec = {
   },
 };
 
+const snapshot: CommandSpec = {
+  name: "snapshot",
+  summary: "Show the page's structure as an outline, with a Ref (such as e12) on each element you can act on.",
+  details:
+    'Each line is `- role "name" [state] [ref=eN]: value`, indented under its parent. An element\n' +
+    "keeps its Ref across snapshots until the tab goes to another page. Needs the user's Read consent\n" +
+    "for the page's Site. The outline is cut at 20,000 characters: use -i or --depth to see less.\n" +
+    "Iframes and shadow DOM are not included yet.",
+  flags: [
+    { name: "interactive", short: "i", summary: "only interactive elements and their labelled ancestors" },
+    { name: "depth", value: "<n>", summary: "show at most n levels of nesting" },
+  ],
+  check({ flags: { depth } }) {
+    if (depth !== undefined && !(typeof depth === "string" && /^[1-9]\d*$/.test(depth))) {
+      throw new ParseError(`snapshot: --depth takes a whole number of levels, 1 or more. Run \`help snapshot\` for usage.`);
+    }
+  },
+  async run({ engine }, { flags }) {
+    const interactive = flags.interactive === true;
+    const { text, cut } = await callTab<TextResult>(engine, ExtensionMethods.snapshot, {
+      tabId: engine.session.requireTab(),
+      interactive,
+      ...(typeof flags.depth === "string" ? { depth: Number(flags.depth) } : {}),
+    });
+    if (text === "") return interactive ? "(nothing interactive on the page)" : "(the page is empty)";
+    if (cut === 0) return text;
+    return (
+      `${text}\n[snapshot cut at ${text.length.toLocaleString("en-US")} characters: ` +
+      `${cut.toLocaleString("en-US")} more not shown. Use -i or --depth to see less]`
+    );
+  },
+};
+
 /** The page after a navigation: its title, then its URL. */
 function describePage(page: TabInfo): string {
   return `${page.title || "(no title)"}\n${page.url}`;
@@ -243,4 +276,5 @@ export const COMMANDS: Registry = createRegistry([
   historyCommand("forward", "Go forward in the current tab and wait for the page to load."),
   historyCommand("reload", "Reload the current tab and wait for the page to load."),
   get,
+  snapshot,
 ]);
