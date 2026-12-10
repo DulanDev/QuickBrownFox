@@ -139,7 +139,7 @@ describe("Blocked sites", () => {
 
     const a = harness.siteUrl("notqbf.test", "/nav/a.html");
     expect((await app.browser(`goto ${a}`)).isError).toBe(false);
-    const agentTabs = (await firefox.tabs()).filter((t) => t.group === "Test App");
+    const agentTabs = (await firefox.tabs()).filter((t) => t.group === "QBF - Test App");
     expect(agentTabs.map((t) => t.url)).toEqual([a]);
     expect(await firefox.badgeText()).toBe("");
   });

@@ -64,6 +64,24 @@ describe("act", () => {
   });
 });
 
+describe("close", () => {
+  const close = (state: PolicyState, session: { groupId?: number }, tab: { url: string; groupId?: number }) =>
+    decide(state, { action: "close", session, tab });
+
+  it("allows closing the Session's own agent tab, wherever it is, even on a Blocked or protected page", () => {
+    expect(close(noGrants, agentSession, agentTab())).toEqual({ allow: true });
+    expect(close(noGrants, agentSession, agentTab("about:blank"))).toEqual({ allow: true });
+    expect(close(noGrants, agentSession, agentTab("about:config"))).toEqual({ allow: true });
+    expect(close({ grants: [], blocked: ["example.com"] }, agentSession, agentTab())).toEqual({ allow: true });
+  });
+
+  it("refuses to close a user tab or another Session's agent tab, whatever the consent", () => {
+    expect(close(readGrant("example.com"), agentSession, userTab())).toMatchObject({ code: "NOT_AGENT_TAB" });
+    expect(close(noGrants, { groupId: 8 }, agentTab())).toMatchObject({ code: "NOT_AGENT_TAB" });
+    expect(close(noGrants, {}, userTab())).toMatchObject({ code: "NOT_AGENT_TAB" });
+  });
+});
+
 describe("read-tab-info", () => {
   const tabInfo = (state: PolicyState, tab: { url: string; groupId?: number }) =>
     decide(state, { action: "read-tab-info", session: agentSession, tab });

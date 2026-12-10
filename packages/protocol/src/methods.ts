@@ -14,6 +14,10 @@ export const ExtensionMethods = {
   snapshot: "page.snapshot",
   /** Every tab an agent may know of, user tabs without Read consent cut to their Site. With `tabId`, that tab only. */
   tabList: "tab.list",
+  /** Close one of the Session's agent tabs. */
+  tabClose: "tab.close",
+  /** The Daemon's notice that a Session has ended, so its agent tab group may be adopted. */
+  sessionEnded: "session.ended",
 } as const;
 
 export interface PingResult {
@@ -27,6 +31,10 @@ export interface SessionRef {
   id: string;
   /** The App's name, as it reported it when it connected. */
   app: string;
+}
+
+export interface SessionEndedParams {
+  session: SessionRef;
 }
 
 export interface NavigateParams {

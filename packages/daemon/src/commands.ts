@@ -233,18 +233,20 @@ const snapshot: CommandSpec = {
   },
 };
 
-const TAB_ACTIONS = ["list", "select"] as const;
+const TAB_ACTIONS = ["list", "select", "close"] as const;
 
 const tab: CommandSpec = {
   name: "tab",
-  summary: "List the tabs, or select the one later commands act on.",
+  summary: "List the tabs, select the one later commands act on, or close an agent tab.",
   details:
     "tab list         every tab, with its id. * marks the current tab, (agent) this Session's agent tabs,\n" +
     "                 (in front) the tab the user is looking at. A user tab shows its title and URL only\n" +
     "                 if its Site has the user's Read consent; otherwise \"(no consent)\" and its Site.\n" +
     "                 Tabs on pages QuickBrownFox never reads, such as about: pages, are left out.\n" +
     "tab select <id>  make that tab the current one. It is not brought to the front. A user tab can be\n" +
-    "                 read under Read consent but never acted on: goto then opens a new agent tab.",
+    "                 read under Read consent but never acted on: goto then opens a new agent tab.\n" +
+    "tab close [id]   close one of this Session's agent tabs: the current tab, or the one with that id.\n" +
+    "                 A user tab is never closed. After closing the current tab, run goto to open a new one.",
   args: [{ name: "action", required: true }, { name: "id" }],
   check({ args: [action, id] }) {
     if (!(TAB_ACTIONS as readonly string[]).includes(action!)) {
@@ -253,12 +255,19 @@ const tab: CommandSpec = {
     if (action === "list" && id !== undefined) throw new ParseError("tab list: takes no argument. Run `help tab` for usage.");
     if (action === "select" && id === undefined) throw new ParseError("tab select: missing <id>. Run `tab list` for the ids.");
     if (action === "select" && !/^\d+$/.test(id!)) throw new ParseError(`tab select: "${id}" is not a tab id. Run \`tab list\` for the ids.`);
+    if (action === "close" && id !== undefined && !/^\d+$/.test(id)) throw new ParseError(`tab close: "${id}" is not a tab id. Run \`tab list\` for the ids.`);
   },
   async run({ engine }, { args: [action, id] }) {
     if (action === "list") {
       const { tabs } = await callTab<TabListResult>(engine, ExtensionMethods.tabList, {});
       if (tabs.length === 0) return "no tabs";
       return tabs.map((t) => `${t.tabId === engine.session.currentTab ? "* " : "  "}${describeTab(t)}`).join("\n");
+    }
+    if (action === "close") {
+      const tabId = id === undefined ? engine.session.requireTab() : Number(id);
+      await callTab(engine, ExtensionMethods.tabClose, { tabId });
+      if (tabId === engine.session.currentTab) engine.session.currentTab = undefined;
+      return `closed tab ${tabId}`;
     }
     const tabId = Number(id);
     const { tabs } = await callTab<TabListResult>(engine, ExtensionMethods.tabList, { tabId });
@@ -291,9 +300,11 @@ async function callTab<T>(engine: EngineContext, method: string, params: Record<
     return await extension.call<T>(method, { session: engine.session.ref, ...params });
   } catch (error) {
     if (error instanceof RpcError && error.code === "NOT_CONNECTED") throw notConnected(engine);
-    // The tab is gone: the next goto opens a new one. A tab that is not an agent tab stays
-    // selected, to be read; goto declines to reuse it by itself.
-    if (error instanceof RpcError && error.code === ErrorCodes.tabClosed) engine.session.currentTab = undefined;
+    // The current tab is gone: the next goto opens a new one. A tab that is not an agent tab stays
+    // selected, to be read; goto declines to reuse it by itself. Another tab being gone changes nothing.
+    if (error instanceof RpcError && error.code === ErrorCodes.tabClosed && params.tabId === engine.session.currentTab) {
+      engine.session.currentTab = undefined;
+    }
     throw error;
   }
 }

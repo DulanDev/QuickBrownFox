@@ -26,7 +26,7 @@ describe("goto", () => {
     expect(reply.text).toBe(`✓ goto ${url}\nPage A\n${url}`);
     const after = await firefox.tabs();
     expect(after).toHaveLength(before.length + 1);
-    expect(after.find((t) => t.url === url)).toMatchObject({ active: false, group: "Test App", title: "Page A" });
+    expect(after.find((t) => t.url === url)).toMatchObject({ active: false, group: "QBF - Test App", title: "Page A" });
     // The user's tab is still the one in front.
     expect(after.filter((t) => t.active)).toEqual(before.filter((t) => t.active));
   });
@@ -41,7 +41,7 @@ describe("goto", () => {
     expect(reply.isError).toBe(false);
     const tabs = await firefox.tabs();
     expect(tabs).toHaveLength(count);
-    expect(tabs.filter((t) => t.group === "Test App").map((t) => t.title)).toEqual(["Page B"]);
+    expect(tabs.filter((t) => t.group === "QBF - Test App").map((t) => t.title)).toEqual(["Page B"]);
   });
 
   it("returns after the page has loaded", async () => {
@@ -69,7 +69,7 @@ describe("goto", () => {
     expect(reply.isError).toBe(false);
     const tabs = await firefox.tabs();
     expect(tabs.find((t) => t.url === a)).not.toHaveProperty("group");
-    expect(tabs.filter((t) => t.group === "Test App").map((t) => t.url)).toEqual([b]);
+    expect(tabs.filter((t) => t.group === "QBF - Test App").map((t) => t.url)).toEqual([b]);
   });
 });
 

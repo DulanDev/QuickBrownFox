@@ -29,6 +29,7 @@ describe("describeCall", () => {
     ["page.snapshot", { session, tabId: 3, interactive: "yes", depth: "2; rm" }, "snapshot"],
     ["tab.list", { session }, "tab list"],
     ["tab.list", { session, tabId: 3 }, "tab select 3"],
+    ["tab.close", { session, tabId: 3 }, "tab close 3"],
   ])("names %s %j as %s", (method, params, command) => {
     expect(describeCall(method, params)).toBe(command);
   });

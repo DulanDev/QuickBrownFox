@@ -2,7 +2,7 @@
  * The Daemon: one per user. It owns the extension link and the command engine,
  * and serves the thin forwarders of every App.
  */
-import { METHOD_TIMEOUTS, DaemonMethods } from "@quickbrownfox/protocol";
+import { DaemonMethods, ExtensionMethods, METHOD_TIMEOUTS } from "@quickbrownfox/protocol";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
@@ -66,7 +66,15 @@ export async function runDaemon(): Promise<void> {
       },
       { closedMessage: "app disconnected" },
     );
-    ws.on("close", () => log(`app disconnected: ${app} (session ${session.ref.id})`));
+    ws.on("close", () => {
+      log(`app disconnected: ${app} (session ${session.ref.id})`);
+      // Let the extension free the Session's agent tab group for the App's next Session.
+      try {
+        link.extension()?.call(ExtensionMethods.sessionEnded, { session: session.ref }).catch(() => {});
+      } catch {
+        // Not paired: the extension has no group of this Session's.
+      }
+    });
   });
 
   const { port } = appServer.address() as AddressInfo;
