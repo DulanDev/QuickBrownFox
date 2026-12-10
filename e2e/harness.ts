@@ -77,7 +77,8 @@ export interface Firefox {
 export interface LaunchOptions {
   /**
    * A profile folder to use and keep, so a later launch can reuse it (to
-   * restart Firefox). Without it, each launch gets a fresh temporary profile.
+   * restart Firefox). Without it, each launch gets a fresh profile that the
+   * harness removes when it closes.
    */
   profileDir?: string;
 }
@@ -140,6 +141,7 @@ export async function startHarness(): Promise<Harness> {
     async launchFirefox(options = {}) {
       // The built extension, with its default Daemon port pointed at this harness.
       const sourceDir = await harness.tempDir("qbf-ext-");
+      const profileDir = options.profileDir ?? (await harness.tempDir("qbf-profile-"));
       await cp(EXTENSION_DIST, sourceDir, { recursive: true });
       await writeFile(join(sourceDir, "config.json"), JSON.stringify({ daemonPort: extensionPort }));
       const marionettePort = await freePort();
@@ -150,7 +152,10 @@ export async function startHarness(): Promise<Harness> {
           sourceDir,
           firefox: process.env.QBF_FIREFOX ?? "firefox",
           args: [...(process.env.QBF_HEADFUL ? [] : ["-headless"]), "-marionette"],
-          ...(options.profileDir ? { firefoxProfile: options.profileDir, keepProfileChanges: true } : {}),
+          // Always a folder the harness owns, used in place: a profile web-ext creates
+          // itself is removed only on process exit, which never comes in a Vitest worker.
+          firefoxProfile: profileDir,
+          keepProfileChanges: true,
           pref: {
             "marionette.port": marionettePort,
             // The test Sites resolve to this computer, where the fixture server listens.
