@@ -10,5 +10,8 @@
   "devDependencies": {
     "@quickbrownfox/protocol": "workspace:*",
     "@types/firefox-webext-browser": "^143.0.1"
+  },
+  "dependencies": {
+    "tldts": "^7.6.6"
   }
 }

@@ -1,0 +1,174 @@
+/**
+ * The extension's policy: what an agent may do, decided from plain facts.
+ * It makes no WebExtension calls, so every rule can be tested on its own.
+ *
+ * The caller gathers the facts (the tab's URL and group, the Session's agent
+ * tab group) and acts only on an `allow`.
+ */
+import { ErrorCodes } from "@quickbrownfox/protocol";
+import { getDomain } from "tldts";
+
+/** A consent the user gave. Interact consent comes in a later phase. */
+export interface Grant {
+  /** The Site, as `siteOf` gives it. */
+  site: string;
+  level: "read";
+}
+
+/** What the user has decided, as the policy needs it. */
+export interface PolicyState {
+  grants: readonly Grant[];
+}
+
+/** A tab as the policy sees it. */
+export interface TabFacts {
+  url: string;
+  /** The tab group it is in, if any. */
+  groupId?: number;
+}
+
+/** The Session that asks, as the policy sees it. */
+export interface SessionFacts {
+  /** The Session's agent tab group, if it has one yet. */
+  groupId?: number;
+}
+
+export type PolicyRequest =
+  /** Load `url` in an agent tab. */
+  | { action: "navigate"; url: string }
+  /** Go back, forward or reload: acting on the tab. */
+  | { action: "act"; session: SessionFacts; tab: TabFacts }
+  /** Read a tab's URL and title. */
+  | { action: "read-tab-info"; session: SessionFacts; tab: TabFacts }
+  /** Read the page's content: its text, for now. */
+  | { action: "read"; tab: TabFacts };
+
+export type ErrorCode = (typeof ErrorCodes)[keyof typeof ErrorCodes];
+
+export type Decision =
+  | { allow: true }
+  /** `site` is set when the user could allow it: on a NO_CONSENT refusal. */
+  | { allow: false; code: ErrorCode; message: string; site?: string };
+
+const ALLOW: Decision = { allow: true };
+
+/**
+ * Hosts where Firefox itself forbids extensions to act (its
+ * `extensions.webextensions.restrictedDomains`): the add-ons store and
+ * Mozilla's account pages. QuickBrownFox never opens or acts on them.
+ */
+const PROTECTED_HOSTS = new Set([
+  "accounts-static.cdn.mozilla.net",
+  "accounts.firefox.com",
+  "addons.cdn.mozilla.net",
+  "addons.mozilla.org",
+  "api.accounts.firefox.com",
+  "content.cdn.mozilla.net",
+  "discovery.addons.mozilla.org",
+  "install.mozilla.org",
+  "oauth.accounts.firefox.com",
+  "profile.accounts.firefox.com",
+  "support.mozilla.org",
+  "sync.services.mozilla.com",
+]);
+
+/**
+ * The Site of a URL: its registrable domain, which covers all its subdomains,
+ * as the Public Suffix List defines it (so `bbc.co.uk` and `alice.github.io`
+ * are Sites). A host with no registrable domain (an IP address, `localhost`)
+ * is its own Site. A page that is not http(s) is on no Site.
+ */
+function siteOf(url: string): string | undefined {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return undefined;
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return undefined;
+  const host = hostOf(parsed);
+  if (host === "") return undefined;
+  return getDomain(host, { allowPrivateDomains: true }) ?? host;
+}
+
+/** The host name without a trailing dot, in lower case. */
+function hostOf(url: URL): string {
+  return url.hostname.replace(/\.$/, "").toLowerCase();
+}
+
+export function decide(state: PolicyState, request: PolicyRequest): Decision {
+  switch (request.action) {
+    case "navigate":
+      return refuseUrl(request.url) ?? ALLOW;
+    case "act": {
+      const notAgent = requireAgentTab(request.session, request.tab);
+      if (!notAgent.allow) return notAgent;
+      // A redirect or a script may have taken the agent tab somewhere QuickBrownFox never acts.
+      if (request.tab.url === "about:blank") return ALLOW;
+      return refuseUrl(request.tab.url) ?? ALLOW;
+    }
+    case "read-tab-info":
+      // An agent tab's URL and title are the agent's own; another tab's need Read consent.
+      if (requireAgentTab(request.session, request.tab).allow) return ALLOW;
+      return requireReadConsent(state, request.tab.url);
+    case "read":
+      return requireReadConsent(state, request.tab.url);
+  }
+}
+
+/** Reading needs the user's Read consent for the page's Site. */
+function requireReadConsent(state: PolicyState, url: string): Decision {
+  const refusal = refuseUrl(url);
+  if (refusal) return refusal;
+  const site = siteOf(url)!;
+  if (state.grants.some((g) => g.site === site && g.level === "read")) return ALLOW;
+  return {
+    allow: false,
+    code: ErrorCodes.noConsent,
+    site,
+    message:
+      `no Read consent for ${site}. Ask the user to allow it: they click the QuickBrownFox button ` +
+      `in the Firefox toolbar and choose Allow Read for ${site}. Then try again.`,
+  };
+}
+
+/** A refusal if QuickBrownFox never opens `url`. */
+function refuseUrl(url: string): Decision | undefined {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return refuse(ErrorCodes.refused, `"${url}" is not a valid URL.`);
+  }
+  switch (parsed.protocol) {
+    case "http:":
+    case "https:":
+      break;
+    case "about:":
+      return refuse(ErrorCodes.refused, "refused: QuickBrownFox never opens about: pages.");
+    case "moz-extension:":
+      return refuse(ErrorCodes.refused, "refused: QuickBrownFox never opens extension pages.");
+    default:
+      return refuse(ErrorCodes.refused, `refused: QuickBrownFox opens only http and https pages, not ${parsed.protocol} ones.`);
+  }
+  if (PROTECTED_HOSTS.has(hostOf(parsed))) {
+    return refuse(
+      ErrorCodes.refused,
+      `refused: QuickBrownFox never opens ${parsed.hostname}. The add-ons store and Mozilla's account pages are protected.`,
+    );
+  }
+  return undefined;
+}
+
+/** Agents act only in their own Session's agent tabs (ADR 0002). */
+function requireAgentTab(session: SessionFacts, tab: TabFacts): Decision {
+  if (session.groupId !== undefined && tab.groupId === session.groupId) return ALLOW;
+  return refuse(
+    ErrorCodes.notAgentTab,
+    "this tab is not one of this Session's agent tabs, so QuickBrownFox will not act on it. Run `goto <url>` to open a new agent tab.",
+  );
+}
+
+function refuse(code: ErrorCode, message: string): Decision {
+  return { allow: false, code, message };
+}

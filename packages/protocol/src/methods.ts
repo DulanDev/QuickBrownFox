@@ -2,6 +2,14 @@
 export const ExtensionMethods = {
   /** Round trip that proves the extension is alive. */
   ping: "extension.ping",
+  /** Load a URL in the Session's agent tab, opening one if needed, and wait for the page to load. */
+  navigate: "tab.navigate",
+  /** Go back, forward or reload in an agent tab, and wait for the page to load. */
+  history: "tab.history",
+  /** A tab's URL and title. */
+  tabInfo: "tab.info",
+  /** A page's visible text, capped. Needs Read consent for its Site. */
+  text: "page.text",
 } as const;
 
 export interface PingResult {
@@ -9,15 +17,80 @@ export interface PingResult {
   browserVersion: string;
 }
 
+/** Who is asking: every tab method carries it, so the extension can apply its policy and log the call. */
+export interface SessionRef {
+  /** The Session's id, unique while the Daemon runs. */
+  id: string;
+  /** The App's name, as it reported it when it connected. */
+  app: string;
+}
+
+export interface NavigateParams {
+  session: SessionRef;
+  /** The Session's current tab, if it has one. A closed tab is replaced by a new agent tab. */
+  tabId?: number;
+  url: string;
+}
+
+export type HistoryAction = "back" | "forward" | "reload";
+
+export interface HistoryParams {
+  session: SessionRef;
+  tabId: number;
+  action: HistoryAction;
+}
+
+export interface TabParams {
+  session: SessionRef;
+  tabId: number;
+}
+
+/** A tab after a navigation, or as `tab.info` reads it. */
+export interface TabInfo {
+  tabId: number;
+  url: string;
+  title: string;
+}
+
+export interface TextResult {
+  text: string;
+  /** How many characters were cut from the end, 0 if none. */
+  cut: number;
+}
+
+/** Error codes the extension's policy and primitives use. */
+export const ErrorCodes = {
+  /** The extension never does this, whatever the Daemon asks. */
+  refused: "REFUSED",
+  /** The tab is not one of the Session's agent tabs. */
+  notAgentTab: "NOT_AGENT_TAB",
+  /** The tab is gone. */
+  tabClosed: "TAB_CLOSED",
+  /** The user has not given the consent this needs for the page's Site. */
+  noConsent: "NO_CONSENT",
+  /** The page failed to load. */
+  navigationFailed: "NAVIGATION_FAILED",
+  /** There is no page to go back or forward to. */
+  noHistory: "NO_HISTORY",
+  /** It took too long. */
+  timeout: "TIMEOUT",
+} as const;
+
 /** Methods the Daemon answers for a thin forwarder. */
 export const DaemonMethods = {
   listTools: "tools.list",
   callTool: "tools.call",
 } as const;
 
+/** How long the extension waits for a page to load. */
+export const PAGE_LOAD_TIMEOUT_MS = 30_000;
+
 /** Per-method timeouts; anything not listed uses the 30 s default. */
 export const METHOD_TIMEOUTS: Record<string, number> = {
   [ExtensionMethods.ping]: 5_000,
+  // Longer than the extension's own wait, so its clearer error arrives first.
+  [ExtensionMethods.navigate]: PAGE_LOAD_TIMEOUT_MS + 5_000,
+  [ExtensionMethods.history]: PAGE_LOAD_TIMEOUT_MS + 5_000,
 };
 
 /** Loopback port the extension connects to unless the user picks another. */

@@ -17,7 +17,7 @@ import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import webExt from "web-ext";
 import { Marionette } from "./marionette.ts";
-import { openPopup, type Popup } from "./popup.ts";
+import { openPopup, WIDGET_ID, type Popup } from "./popup.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const CLI = join(root, "packages/daemon/dist/cli.js");
@@ -49,10 +49,26 @@ export interface DaemonInfo {
   extensionPort: number;
 }
 
+/** A tab as the user sees it in the tab strip. */
+export interface BrowserTab {
+  url: string;
+  title: string;
+  /** The tab the user is looking at. */
+  active: boolean;
+  /** The label of the tab group it is in, if any. */
+  group?: string;
+}
+
 /** A running Firefox with the built extension. */
 export interface Firefox {
   /** Click the QuickBrownFox toolbar button and return its popup. */
   openPopup(): Promise<Popup>;
+  /** Every tab in every window, as the tab strip shows them. */
+  tabs(): Promise<BrowserTab[]>;
+  /** Take the tab showing `url` out of its tab group, as a user who drags it out does. */
+  ungroupTab(url: string): Promise<void>;
+  /** The text on the QuickBrownFox toolbar button's badge, "" when it shows none. */
+  badgeText(): Promise<string>;
   exit(): Promise<void>;
 }
 
@@ -64,10 +80,18 @@ export interface LaunchOptions {
   profileDir?: string;
 }
 
+/**
+ * Host names that Firefox resolves to this computer, so tests can use
+ * several Sites and subdomains. They all serve the fixtures.
+ */
+export const TEST_HOSTS = ["qbf.test", "www.qbf.test", "a.b.qbf.test", "other.test", "notqbf.test"] as const;
+
 export interface Harness {
   home: string;
   extensionPort: number;
   fixtureUrl(path?: string): string;
+  /** A fixture page's URL on one of the TEST_HOSTS. */
+  siteUrl(host: (typeof TEST_HOSTS)[number], path?: string): string;
   connectApp(name: string): Promise<App>;
   launchFirefox(options?: LaunchOptions): Promise<Firefox>;
   /** A new empty folder, removed when the harness closes. */
@@ -95,6 +119,7 @@ export async function startHarness(): Promise<Harness> {
     extensionPort,
 
     fixtureUrl: (path = "/") => new URL(path, fixtures.url).href,
+    siteUrl: (host, path = "/") => new URL(path, `http://${host}:${new URL(fixtures.url).port}/`).href,
 
     async connectApp(name) {
       const transport = new StdioClientTransport({
@@ -126,6 +151,8 @@ export async function startHarness(): Promise<Harness> {
           ...(options.profileDir ? { firefoxProfile: options.profileDir, keepProfileChanges: true } : {}),
           pref: {
             "marionette.port": marionettePort,
+            // The test Sites resolve to this computer, where the fixture server listens.
+            "network.dns.localDomains": TEST_HOSTS.join(","),
             // Run extension pages in the parent process, so the chrome window can reach the popup.
             "extensions.webextensions.remote": false,
             // web-ext installs a temporary add-on, which Firefox uninstalls on exit. Keep its
@@ -144,6 +171,38 @@ export async function startHarness(): Promise<Harness> {
       let exited = false;
       const firefox: Firefox = {
         openPopup: () => openPopup(marionette),
+        ungroupTab: (url) =>
+          marionette.script<void>(
+            `for (const win of Services.wm.getEnumerator("navigator:browser")) {
+               const tab = win.gBrowser.tabs.find((t) => t.linkedBrowser.currentURI.spec === arguments[0]);
+               if (tab) return win.gBrowser.ungroupTab(tab);
+             }
+             throw new Error("no tab shows " + arguments[0]);`,
+            url,
+          ),
+        badgeText: () =>
+          marionette.script<string>(
+            `const node = CustomizableUI.getWidget(arguments[0])?.forWindow(window)?.node;
+             if (!node) throw new Error("the QuickBrownFox button is not in the toolbar");
+             return node.querySelector(".toolbarbutton-badge")?.textContent ?? "";`,
+            WIDGET_ID,
+          ),
+        tabs: () =>
+          marionette.script<BrowserTab[]>(
+            `const tabs = [];
+             for (const win of Services.wm.getEnumerator("navigator:browser")) {
+               for (const tab of win.gBrowser.tabs) {
+                 const group = tab.group?.label;
+                 tabs.push({
+                   url: tab.linkedBrowser.currentURI.spec,
+                   title: tab.label,
+                   active: tab.selected && win === Services.wm.getMostRecentWindow("navigator:browser"),
+                   ...(group !== undefined ? { group } : {}),
+                 });
+               }
+             }
+             return tabs;`,
+          ),
         async exit() {
           if (exited) return;
           exited = true;
@@ -250,6 +309,13 @@ const CONTENT_TYPES: Record<string, string> = {
 async function serveFixtures(): Promise<{ url: string; close(): Promise<void> }> {
   const server: Server = createServer(async (req, res) => {
     const path = new URL(req.url ?? "/", "http://x").pathname;
+    if (path === "/slow-image") {
+      // An image that takes a second, so a page using it finishes loading late.
+      await new Promise((r) => setTimeout(r, 1_000));
+      res.writeHead(200, { "content-type": "image/svg+xml" });
+      res.end('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>');
+      return;
+    }
     const file = normalize(join(FIXTURES, path.endsWith("/") ? `${path}index.html` : path));
     if (!file.startsWith(FIXTURES)) {
       res.writeHead(403).end();

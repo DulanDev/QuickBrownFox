@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createRegistry, type CommandSpec } from "../src/commands.ts";
+import { Session } from "../src/session.ts";
 import { BROWSER_TOOL, callTool, MAX_OUTPUT_CHARS, type EngineOptions } from "../src/engine.ts";
 
 /** Commands that record what ran, so tests can check order and stopping. */
@@ -55,7 +56,7 @@ function fixture() {
     },
   ];
   const commands = createRegistry(specs);
-  const engine = { extension: () => undefined, extensionPort: 1234 };
+  const engine = { extension: () => undefined, extensionPort: 1234, session: new Session("Test App") };
   const browser = async (text: string, options: EngineOptions = {}) => {
     const reply = await callTool(engine, BROWSER_TOOL.name, { commands: text }, { commands, ...options });
     return { text: reply.content.map((c) => c.text).join(""), isError: reply.isError === true };
@@ -185,7 +186,7 @@ describe("help", () => {
   });
 
   it("knows the real commands", async () => {
-    const reply = await callTool({ extension: () => undefined, extensionPort: 1 }, "browser", {
+    const reply = await callTool({ extension: () => undefined, extensionPort: 1, session: new Session("Test App") }, "browser", {
       commands: "help\nhelp status",
     });
     const text = reply.content[0]!.text;

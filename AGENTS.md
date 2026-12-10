@@ -46,6 +46,7 @@ The extension applies these whatever the daemon asks:
 - Drive a real Firefox with `web-ext run` and a temporary profile.
 - Use random ports and a temporary home directory, so tests never touch the user's own daemon or profile.
 - Serve your own fixture pages: forms, iframes, shadow DOM, dialogs, drag, new tabs.
+- For tests that need several Sites, use the host names in `TEST_HOSTS` (`e2e/harness.ts`), such as `qbf.test` and `www.qbf.test`. The harness points them at the fixture server through Firefox's `network.dns.localDomains` pref.
 - `pnpm typecheck` checks every package and `e2e/`. `pnpm test:unit` runs the unit tests and `pnpm test:e2e` the end-to-end tests. `pnpm test` runs both.
 - The end-to-end harness is `e2e/harness.ts`. It builds first, then starts the thin forwarder as an App would. Set `QBF_FIREFOX` to choose the Firefox binary, and `QBF_HEADFUL=1` to watch Firefox.
 - Where the user acts in the popup (typing the Pairing code, un-pairing), the harness acts as the user through **Marionette**, Firefox's built-in remote protocol, with our own small client in `e2e/marionette.ts`. `e2e/popup.ts` clicks the toolbar button, reads the popup's text, and clicks and types with trusted mouse and key events. Find fields by their label and buttons by their name, as a user would.

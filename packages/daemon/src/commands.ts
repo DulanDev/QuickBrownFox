@@ -4,12 +4,17 @@
  * To add a command, write a `CommandSpec` and add it to `COMMANDS`.
  */
 import {
+  ErrorCodes,
   ExtensionMethods,
   RpcError,
+  type HistoryAction,
   type PingResult,
   type RpcPeer,
+  type TabInfo,
+  type TextResult,
 } from "@quickbrownfox/protocol";
-import { unknownCommand, type CommandShape, type FlagSpec, type ParsedCommand } from "./parse.ts";
+import { ParseError, unknownCommand, type CommandShape, type FlagSpec, type ParsedCommand } from "./parse.ts";
+import type { Session } from "./session.ts";
 
 export interface EngineContext {
   /**
@@ -18,6 +23,8 @@ export interface EngineContext {
    */
   extension(): RpcPeer | undefined;
   extensionPort: number;
+  /** The Session making the call. */
+  session: Session;
 }
 
 export interface RunContext {
@@ -137,6 +144,90 @@ const status: CommandSpec = {
   },
 };
 
+const goto: CommandSpec = {
+  name: "goto",
+  summary: "Open a URL in this Session's agent tab and wait for it to load.",
+  details:
+    "The first goto opens a background tab in this Session's agent tab group; later ones reuse it.\n" +
+    "A URL without a scheme gets https:// (http:// for localhost). about: pages, extension pages\n" +
+    "and the add-ons store are refused.",
+  args: [{ name: "url", required: true }],
+  async run({ engine }, { args: [url] }) {
+    const page = await callTab<TabInfo>(engine, ExtensionMethods.navigate, {
+      ...(engine.session.currentTab !== undefined ? { tabId: engine.session.currentTab } : {}),
+      url: normalizeUrl(url!),
+    });
+    engine.session.currentTab = page.tabId;
+    return describePage(page);
+  },
+};
+
+const historyCommand = (action: HistoryAction, summary: string): CommandSpec => ({
+  name: action,
+  summary,
+  async run({ engine }) {
+    const page = await callTab<TabInfo>(engine, ExtensionMethods.history, { tabId: engine.session.requireTab(), action });
+    return describePage(page);
+  },
+});
+
+const GET_WHAT = ["url", "title", "text"] as const;
+
+const get: CommandSpec = {
+  name: "get",
+  summary: "Read the current tab's url, title or text.",
+  details:
+    "get url    the current tab's URL\n" +
+    "get title  the current tab's title\n" +
+    "get text   the page's visible text, cut at 20,000 characters. Needs the user's Read consent\n" +
+    "           for the page's Site; without it the step fails and says what to ask the user.",
+  args: [{ name: "what", required: true }],
+  check({ args: [what] }) {
+    if (!(GET_WHAT as readonly string[]).includes(what!)) {
+      throw new ParseError(`get: unknown value "${what}", expected one of: ${GET_WHAT.join(", ")}. Run \`help get\` for usage.`);
+    }
+  },
+  async run({ engine }, { args: [what] }) {
+    if (what === "text") {
+      const { text, cut } = await callTab<TextResult>(engine, ExtensionMethods.text, { tabId: engine.session.requireTab() });
+      if (cut === 0) return text;
+      return `${text}\n[text cut at ${text.length.toLocaleString("en-US")} characters: ${cut.toLocaleString("en-US")} more not shown]`;
+    }
+    const page = await callTab<TabInfo>(engine, ExtensionMethods.tabInfo, { tabId: engine.session.requireTab() });
+    return what === "url" ? page.url : page.title;
+  },
+};
+
+/** The page after a navigation: its title, then its URL. */
+function describePage(page: TabInfo): string {
+  return `${page.title || "(no title)"}\n${page.url}`;
+}
+
+/** Call a method on the extension that acts on a tab or page, on behalf of the Session. */
+async function callTab<T>(engine: EngineContext, method: string, params: Record<string, unknown>): Promise<T> {
+  const extension = engine.extension();
+  if (!extension) throw notConnected(engine);
+  try {
+    return await extension.call<T>(method, { session: engine.session.ref, ...params });
+  } catch (error) {
+    if (error instanceof RpcError && error.code === "NOT_CONNECTED") throw notConnected(engine);
+    // The tab is gone or no longer this Session's: the next goto opens a new one.
+    if (error instanceof RpcError && (error.code === ErrorCodes.tabClosed || error.code === ErrorCodes.notAgentTab)) {
+      engine.session.currentTab = undefined;
+    }
+    throw error;
+  }
+}
+
+/** Adds a scheme to a URL typed without one: https://, or http:// for loopback hosts. */
+export function normalizeUrl(url: string): string {
+  // A scheme, but not a host:port such as localhost:3000.
+  if (/^[a-z][a-z\d+.-]*:(?!\d)/i.test(url)) return url;
+  const host = url.split(/[/:?#]/, 1)[0]!.toLowerCase();
+  const loopback = host === "localhost" || host.endsWith(".localhost") || /^127\.\d+\.\d+\.\d+$/.test(host) || url.startsWith("[::1]");
+  return `${loopback ? "http" : "https"}://${url}`;
+}
+
 function notConnected(engine: EngineContext): Error {
   return new Error(
     "extension not connected. Ask the user to open Firefox with the QuickBrownFox add-on " +
@@ -145,4 +236,11 @@ function notConnected(engine: EngineContext): Error {
 }
 
 /** Every command the `browser` tool knows. `help` is added by `createRegistry`. */
-export const COMMANDS: Registry = createRegistry([status]);
+export const COMMANDS: Registry = createRegistry([
+  status,
+  goto,
+  historyCommand("back", "Go back in the current tab and wait for the page to load."),
+  historyCommand("forward", "Go forward in the current tab and wait for the page to load."),
+  historyCommand("reload", "Reload the current tab and wait for the page to load."),
+  get,
+]);
