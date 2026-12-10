@@ -12,7 +12,10 @@ import {
 import { unknownCommand, type CommandShape, type FlagSpec, type ParsedCommand } from "./parse.ts";
 
 export interface EngineContext {
-  /** The connected extension, if any. */
+  /**
+   * The connected, paired extension, or undefined when none is connected.
+   * Throws, with what to tell the user, when it is connected but not paired.
+   */
   extension(): RpcPeer | undefined;
   extensionPort: number;
 }

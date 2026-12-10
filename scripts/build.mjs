@@ -36,7 +36,7 @@ async function buildExtension() {
   await rm(out, { recursive: true, force: true });
   await mkdir(out, { recursive: true });
   await build({
-    entryPoints: [`${src}/background.ts`],
+    entryPoints: [`${src}/background.ts`, `${src}/popup.ts`],
     outdir: out,
     bundle: true,
     format: "iife",
@@ -46,7 +46,9 @@ async function buildExtension() {
   const manifest = JSON.parse(await readFile(`${src}/manifest.json`, "utf8"));
   manifest.version = version;
   await writeFile(`${out}/manifest.json`, JSON.stringify(manifest, null, 2));
-  await cp(`${src}/config.json`, `${out}/config.json`);
+  for (const file of ["config.json", "popup.html", "popup.css", "icon.svg"]) {
+    await cp(`${src}/${file}`, `${out}/${file}`);
+  }
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

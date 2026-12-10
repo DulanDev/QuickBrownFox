@@ -27,6 +27,7 @@ AI app ─stdio─▶ thin MCP process ─ws─▶ daemon (one per user)
 
 The extension applies these whatever the daemon asks:
 
+- It talks only to the Daemon it was paired with. Pairing finishes only through the code the user types into its popup, and after Pairing it refuses any message that is not correctly signed.
 - It acts only on `http(s)` pages, plus `about:blank` for new agent tabs. It never acts on `about:` pages, `moz-extension:` pages or the add-ons store.
 - Reading and interacting with a site need the user's per-site consent, at two levels: Read and Interact.
 - Agents interact only in agent tabs. They may read the user's own tabs, but never act on them (see `docs/adr/0002-agents-interact-only-in-agent-tabs.md`).
@@ -47,6 +48,9 @@ The extension applies these whatever the daemon asks:
 - Serve your own fixture pages: forms, iframes, shadow DOM, dialogs, drag, new tabs.
 - `pnpm typecheck` checks every package and `e2e/`. `pnpm test:unit` runs the unit tests and `pnpm test:e2e` the end-to-end tests. `pnpm test` runs both.
 - The end-to-end harness is `e2e/harness.ts`. It builds first, then starts the thin forwarder as an App would. Set `QBF_FIREFOX` to choose the Firefox binary, and `QBF_HEADFUL=1` to watch Firefox.
+- Where the user acts in the popup (typing the Pairing code, un-pairing), the harness acts as the user through **Marionette**, Firefox's built-in remote protocol, with our own small client in `e2e/marionette.ts`. `e2e/popup.ts` clicks the toolbar button, reads the popup's text, and clicks and types with trusted mouse and key events. Find fields by their label and buttons by their name, as a user would.
+  - Firefox's remote protocols can't see extension pages (bug 1755014), so the harness works from the browser's chrome window. For that it launches Firefox with `MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1` and the pref `extensions.webextensions.remote` set to false. These settings exist only in tests.
+  - Never add a test-only channel (a message, page or pref) to the shipped extension.
 
 ## Agent skills
 

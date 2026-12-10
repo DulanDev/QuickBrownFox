@@ -1,17 +1,11 @@
 /**
- * Background page: keeps the link to the Daemon open and answers its RPC calls.
- * MV2's persistent background page keeps this WebSocket alive.
+ * Background page: keeps the link to the Daemon open, answers its RPC calls,
+ * and serves the popup. MV2's persistent background page keeps the
+ * WebSocket alive.
  */
-import {
-  DEFAULT_EXTENSION_PORT,
-  ExtensionMethods,
-  RpcPeer,
-  type PingResult,
-  type RpcHandlers,
-} from "@quickbrownfox/protocol";
-
-const FIRST_RETRY_MS = 250;
-const MAX_RETRY_MS = 5_000;
+import { DEFAULT_EXTENSION_PORT, ExtensionMethods, type PingResult, type RpcHandlers } from "@quickbrownfox/protocol";
+import { DaemonLink, type LinkStatus } from "./daemon-link.ts";
+import type { PopupRequest } from "./popup-messages.ts";
 
 const handlers: RpcHandlers = {
   [ExtensionMethods.ping]: async (): Promise<PingResult> => ({
@@ -33,30 +27,26 @@ async function daemonPort(): Promise<number> {
   return DEFAULT_EXTENSION_PORT;
 }
 
-/** Connect, and reconnect with backoff whenever the Daemon is down or goes away. */
-function connect(retryMs = FIRST_RETRY_MS): void {
-  void daemonPort().then((port) => {
-    const ws = new WebSocket(`ws://127.0.0.1:${port}`);
-    let opened = false;
-    const peer = new RpcPeer((message) => ws.send(JSON.stringify(message)), handlers);
+const link = new DaemonLink(handlers, daemonPort, (status: LinkStatus) => {
+  // Tell an open popup; with none open there is nobody to tell.
+  browser.runtime.sendMessage({ type: "status-changed", status }).catch(() => {});
+});
 
-    ws.addEventListener("open", () => {
-      opened = true;
-    });
-    ws.addEventListener("message", (event) => {
-      try {
-        peer.receive(JSON.parse(String(event.data)));
-      } catch {
-        // Ignore anything that is not JSON.
-      }
-    });
-    ws.addEventListener("close", () => {
-      peer.close("NOT_CONNECTED", "Daemon disconnected");
-      // After a good connection, start the backoff again from the beginning.
-      const delay = opened ? FIRST_RETRY_MS : retryMs;
-      setTimeout(() => connect(Math.min(delay * 2, MAX_RETRY_MS)), delay);
-    });
-  });
-}
+const POPUP_URL = browser.runtime.getURL("popup.html");
 
-connect();
+browser.runtime.onMessage.addListener((message: PopupRequest, sender) => {
+  // Only our popup may pair or un-pair: never a content script or another extension.
+  if (sender.id !== browser.runtime.id || !sender.url?.startsWith(POPUP_URL)) return undefined;
+  switch (message?.type) {
+    case "status":
+      return Promise.resolve(link.getStatus());
+    case "pair":
+      return link.pair(String(message.code ?? ""));
+    case "unpair":
+      return link.unpair().then(() => ({ ok: true }));
+    default:
+      return undefined;
+  }
+});
+
+link.start();

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { startHarness, type Harness } from "./harness.ts";
+import { pairThroughPopup, startHarness, type Harness } from "./harness.ts";
 
 let harness: Harness | undefined;
 afterEach(async () => {
@@ -10,9 +10,9 @@ afterEach(async () => {
 describe("several steps per call", () => {
   it("runs the lines in order, one ✓ line per step", async () => {
     harness = await startHarness();
-    await harness.launchFirefox();
+    const firefox = await harness.launchFirefox();
     const app = await harness.connectApp("Test App");
-    await app.waitForBrowser("status", (r) => !r.isError);
+    await pairThroughPopup(app, firefox);
 
     const reply = await app.browser("status\nhelp status\nstatus");
 
