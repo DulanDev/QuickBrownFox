@@ -7,7 +7,7 @@
  * The pure parts (describing a call, keeping the log within its limits)
  * make no WebExtension calls, so they can be tested on their own.
  */
-import { ExtensionMethods, RpcError, type ErrorCode, type RpcHandler, type SessionRef } from "@quickbrownfox/protocol";
+import { ExtensionMethods, RpcError, isSnapshotDepth, type ErrorCode, type RpcHandler, type SessionRef } from "@quickbrownfox/protocol";
 import type { AuditEntry, AuditView } from "./audit-view.ts";
 import { siteOf } from "./policy.ts";
 
@@ -47,6 +47,12 @@ export function describeCall(method: string, params: unknown): string {
       return p.what === "url" || p.what === "title" ? `get ${p.what}` : "get url and title";
     case ExtensionMethods.text:
       return "get text";
+    case ExtensionMethods.snapshot: {
+      const words = ["snapshot"];
+      if (p.interactive === true) words.push("-i");
+      if (isSnapshotDepth(p.depth)) words.push(`--depth ${p.depth}`);
+      return words.join(" ");
+    }
     case ExtensionMethods.tabList:
       return typeof p.tabId === "number" ? `tab select ${p.tabId}` : "tab list";
     default:

@@ -86,6 +86,7 @@ describe("Blocked sites", () => {
     for (const what of ["text", "url", "title"]) {
       expect(await app.browser(`get ${what}`)).toEqual({ text: `✗ get ${what}\n${BLOCKED("qbf.test")}`, isError: true });
     }
+    expect(await app.browser("snapshot -i")).toEqual({ text: `✗ snapshot --interactive\n${BLOCKED("qbf.test")}`, isError: true });
 
     expect(await firefox.badgeText()).toBe("");
     const after = await (await firefox.openPopup()).text();

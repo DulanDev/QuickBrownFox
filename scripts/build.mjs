@@ -36,7 +36,12 @@ async function buildExtension() {
   await rm(out, { recursive: true, force: true });
   await mkdir(out, { recursive: true });
   await build({
-    entryPoints: [`${src}/background.ts`, `${src}/popup.ts`],
+    entryPoints: [
+      `${src}/background.ts`,
+      `${src}/popup.ts`,
+      // The Snapshot engine, injected into pages by the background page.
+      { in: `${src}/snapshot/content.ts`, out: "snapshot" },
+    ],
     outdir: out,
     bundle: true,
     format: "iife",

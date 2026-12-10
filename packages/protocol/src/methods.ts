@@ -10,6 +10,8 @@ export const ExtensionMethods = {
   tabInfo: "tab.info",
   /** A page's visible text, capped. Needs Read consent for its Site. */
   text: "page.text",
+  /** A Snapshot of the page, capped. Needs Read consent for its Site. */
+  snapshot: "page.snapshot",
   /** Every tab an agent may know of, user tabs without Read consent cut to their Site. With `tabId`, that tab only. */
   tabList: "tab.list",
 } as const;
@@ -86,6 +88,19 @@ export interface TabListResult {
   tabs: ListedTab[];
 }
 
+export interface SnapshotParams extends TabParams {
+  /** Only interactive elements and their labelled ancestors (`-i`). */
+  interactive?: boolean;
+  /** How many levels of the outline to show (`--depth`), at least 1. */
+  depth?: number;
+}
+
+/** A valid `--depth` for a Snapshot: a whole number of levels, at least 1. */
+export function isSnapshotDepth(value: unknown): value is number {
+  return Number.isInteger(value) && (value as number) >= 1;
+}
+
+/** Page text or a Snapshot, as capped by the extension. */
 export interface TextResult {
   text: string;
   /** How many characters were cut from the end, 0 if none. */
