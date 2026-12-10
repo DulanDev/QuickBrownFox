@@ -7,7 +7,7 @@
  * The pure parts (describing a call, keeping the log within its limits)
  * make no WebExtension calls, so they can be tested on their own.
  */
-import { ErrorCodes, ExtensionMethods, RpcError, type RpcHandler, type SessionRef } from "@quickbrownfox/protocol";
+import { ExtensionMethods, RpcError, type ErrorCode, type RpcHandler, type SessionRef } from "@quickbrownfox/protocol";
 import type { AuditEntry, AuditView } from "./audit-view.ts";
 import { siteOf } from "./policy.ts";
 
@@ -20,9 +20,21 @@ export const MAX_REASON_CHARS = 300;
 
 export type { AuditEntry } from "./audit-view.ts";
 
+/** A call as it arrived: what an entry is made from. */
+export interface AuditedCall {
+  time: number;
+  session: SessionRef;
+  method: string;
+  params: unknown;
+  /** The Site the call is about, if any. */
+  site: string | undefined;
+}
+
 /**
  * The command a call carries out, in the `browser` tool's words. Each method
  * names only the fields it lists here; an unknown method is named by itself.
+ * A goto keeps its whole URL: where an agent went is what the user checks the
+ * log for, and a URL is not text typed into a page.
  */
 export function describeCall(method: string, params: unknown): string {
   const p = (typeof params === "object" && params !== null ? params : {}) as Record<string, unknown>;
@@ -32,7 +44,7 @@ export function describeCall(method: string, params: unknown): string {
     case ExtensionMethods.history:
       return p.action === "back" || p.action === "forward" || p.action === "reload" ? p.action : "history";
     case ExtensionMethods.tabInfo:
-      return "get url and title";
+      return p.what === "url" || p.what === "title" ? `get ${p.what}` : "get url and title";
     case ExtensionMethods.text:
       return "get text";
     default:
@@ -41,10 +53,7 @@ export function describeCall(method: string, params: unknown): string {
 }
 
 /** The entry for a call that ended with `error`, or with none if it succeeded. */
-export function entryFor(
-  call: { time: number; session: SessionRef; method: string; params: unknown; site: string | undefined },
-  error?: unknown,
-): AuditEntry {
+export function entryFor(call: AuditedCall, error?: unknown): AuditEntry {
   return {
     time: call.time,
     app: call.session.app,
@@ -56,10 +65,20 @@ export function entryFor(
         ? { ok: true }
         : {
             ok: false,
-            code: error instanceof RpcError ? error.code : "INTERNAL",
+            code: error instanceof RpcError ? error.code : ("INTERNAL" satisfies ErrorCode),
             reason: cap(error instanceof Error ? error.message : String(error)),
           },
   };
+}
+
+/**
+ * `entries` with `entry` added in time order. Calls from several Sessions
+ * overlap, so a call can finish after a later one started.
+ */
+export function insert(entries: readonly AuditEntry[], entry: AuditEntry): AuditEntry[] {
+  let at = entries.length;
+  while (at > 0 && entries[at - 1]!.time > entry.time) at--;
+  return [...entries.slice(0, at), entry, ...entries.slice(at)];
 }
 
 /** The entries still kept at `now`: none older than MAX_AGE_MS, and only the newest MAX_ENTRIES. */
@@ -78,21 +97,26 @@ const STORAGE_KEY = "auditLog";
 export class AuditLog {
   private entries: AuditEntry[] = [];
   private readonly loaded: Promise<void>;
+  /** A save is waiting to run: later entries join it rather than queue their own. */
+  private saveQueued = false;
   private saving: Promise<void> = Promise.resolve();
 
   constructor(private readonly onChange: () => void) {
     this.loaded = this.load();
   }
 
-  /** `handler`, with each of its calls recorded. `siteOf` finds the Site a call is about. */
+  /** `handler`, with each of its calls recorded. */
   audited(method: string, handler: RpcHandler): RpcHandler {
     return async (params: { session?: SessionRef; url?: unknown; tabId?: unknown }) => {
-      const session = params?.session;
-      // Every agent call carries its Session; a call without one is refused, and still logged.
-      const caller = isSessionRef(session) ? session : { id: "?", app: "?" };
-      const call = { time: Date.now(), session: caller, method, params, site: await siteOfCall(params) };
+      const call: AuditedCall = {
+        time: Date.now(),
+        // A call without a Session fails in its handler, and is still logged.
+        session: isSessionRef(params?.session) ? params.session : { id: "?", app: "?" },
+        method,
+        params,
+        site: await siteOfCall(params),
+      };
       try {
-        if (caller !== session) throw new RpcError(ErrorCodes.refused, "refused: the call names no Session.");
         const result = await handler(params);
         this.add(entryFor(call));
         return result;
@@ -111,9 +135,18 @@ export class AuditLog {
   }
 
   private add(entry: AuditEntry): void {
+    void this.loaded.then(() => {
+      this.entries = trim(insert(this.entries, entry), Date.now());
+      this.save();
+    });
+  }
+
+  /** Write the log, once for any number of entries added while the last write ran. */
+  private save(): void {
+    if (this.saveQueued) return;
+    this.saveQueued = true;
     this.saving = this.saving.then(async () => {
-      await this.loaded;
-      this.entries = trim([...this.entries, entry], Date.now());
+      this.saveQueued = false;
       try {
         await browser.storage.local.set({ [STORAGE_KEY]: this.entries });
       } catch (error) {
@@ -123,9 +156,15 @@ export class AuditLog {
     });
   }
 
+  /** Read the stored log. If it can't be read, start a new one rather than stop logging. */
   private async load(): Promise<void> {
-    const { [STORAGE_KEY]: stored } = await browser.storage.local.get(STORAGE_KEY);
-    this.entries = Array.isArray(stored) ? trim(stored.filter(isEntry), Date.now()) : [];
+    try {
+      const { [STORAGE_KEY]: stored } = await browser.storage.local.get(STORAGE_KEY);
+      const entries = Array.isArray(stored) ? stored.filter(isEntry) : [];
+      this.entries = trim(entries.sort((a, b) => a.time - b.time), Date.now());
+    } catch (error) {
+      console.warn(`QuickBrownFox could not read the audit log: ${String(error)}`);
+    }
   }
 }
 

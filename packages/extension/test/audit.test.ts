@@ -1,7 +1,7 @@
 import { ErrorCodes, RpcError } from "@quickbrownfox/protocol";
 import { describe, expect, it } from "vitest";
 import { describeResult, type AuditEntry } from "../src/audit-view.ts";
-import { MAX_AGE_MS, MAX_ENTRIES, describeCall, entryFor, trim } from "../src/audit.ts";
+import { MAX_AGE_MS, MAX_ENTRIES, MAX_REASON_CHARS, describeCall, entryFor, insert, trim } from "../src/audit.ts";
 
 const session = { id: "s-0123456789abcdef", app: "Test App" };
 const DAY = 24 * 60 * 60 * 1000;
@@ -20,6 +20,8 @@ describe("describeCall", () => {
     ["tab.navigate", { session, tabId: 3, url: "https://example.com/a" }, "goto https://example.com/a"],
     ["tab.history", { session, tabId: 3, action: "back" }, "back"],
     ["tab.history", { session, tabId: 3, action: "reload" }, "reload"],
+    ["tab.info", { session, tabId: 3, what: "url" }, "get url"],
+    ["tab.info", { session, tabId: 3, what: "title" }, "get title"],
     ["tab.info", { session, tabId: 3 }, "get url and title"],
     ["page.text", { session, tabId: 3 }, "get text"],
   ])("names %s %j as %s", (method, params, command) => {
@@ -64,7 +66,16 @@ describe("entryFor", () => {
 
   it("caps a long reason", () => {
     const { result } = entryFor(call, new Error("x".repeat(5_000)));
-    expect(result.ok === false && result.reason.length).toBeLessThanOrEqual(300);
+    expect(result.ok === false && result.reason.length).toBeLessThanOrEqual(MAX_REASON_CHARS);
+  });
+});
+
+describe("insert", () => {
+  it("keeps entries in time order when a call finishes after a later one started", () => {
+    const log = [entry(1), entry(3), entry(5)];
+    expect(insert(log, entry(4)).map((e) => e.time)).toEqual([1, 3, 4, 5]);
+    expect(insert(log, entry(6)).map((e) => e.time)).toEqual([1, 3, 5, 6]);
+    expect(insert(log, entry(0)).map((e) => e.time)).toEqual([0, 1, 3, 5]);
   });
 });
 
@@ -75,9 +86,9 @@ describe("trim", () => {
   });
 
   it("keeps only the newest 10,000 entries", () => {
+    expect(MAX_ENTRIES).toBe(10_000);
     const entries = Array.from({ length: MAX_ENTRIES + 5 }, (_, i) => entry(NOW - DAY + i));
     const kept = trim(entries, NOW);
-    expect(MAX_ENTRIES).toBe(10_000);
     expect(kept).toHaveLength(10_000);
     expect(kept[0]!.time).toBe(NOW - DAY + 5);
     expect(kept.at(-1)!.time).toBe(NOW - DAY + MAX_ENTRIES + 4);

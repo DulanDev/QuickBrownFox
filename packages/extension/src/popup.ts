@@ -108,6 +108,9 @@ function when(at: number): string {
   return today ? time.format(date) : `${day.format(date)} ${time.format(date)}`;
 }
 
+/** The first characters of a Session's id ("s-" and 6 hex digits): enough to tell one App's Sessions apart. */
+const shortSession = (id: string) => id.slice(0, 8);
+
 function renderAudit({ entries, total }: AuditView): void {
   auditSummary.hidden = total > 0 && total === entries.length;
   auditSummary.textContent =
@@ -120,8 +123,7 @@ function renderAudit({ entries, total }: AuditView): void {
       li.dataset.ok = String(entry.result.ok);
       const meta = document.createElement("div");
       meta.className = "meta";
-      // A short form of the Session's id: enough to tell one App's Sessions apart.
-      meta.textContent = `${when(entry.time)} · ${entry.app} · Session ${entry.session.slice(0, 8)}`;
+      meta.textContent = `${when(entry.time)} · ${entry.app} · Session ${shortSession(entry.session)}`;
       const what = document.createElement("div");
       what.className = "what";
       what.textContent = `${entry.command} · ${entry.site ?? "no Site"} · ${describeResult(entry.result)}`;

@@ -193,7 +193,7 @@ const get: CommandSpec = {
       if (cut === 0) return text;
       return `${text}\n[text cut at ${text.length.toLocaleString("en-US")} characters: ${cut.toLocaleString("en-US")} more not shown]`;
     }
-    const page = await callTab<TabInfo>(engine, ExtensionMethods.tabInfo, { tabId: engine.session.requireTab() });
+    const page = await callTab<TabInfo>(engine, ExtensionMethods.tabInfo, { tabId: engine.session.requireTab(), what });
     return what === "url" ? page.url : page.title;
   },
 };

@@ -45,6 +45,11 @@ export interface TabParams {
   tabId: number;
 }
 
+export interface TabInfoParams extends TabParams {
+  /** Which the agent asked for, so the audit log names the right command. The result holds both. */
+  what?: "url" | "title";
+}
+
 /** A tab after a navigation, or as `tab.info` reads it. */
 export interface TabInfo {
   tabId: number;

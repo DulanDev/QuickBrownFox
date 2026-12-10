@@ -12,6 +12,7 @@ import {
   type NavigateParams,
   type SessionRef,
   type TabInfo,
+  type TabInfoParams,
   type TabParams,
   type TextResult,
 } from "@quickbrownfox/protocol";
@@ -69,7 +70,7 @@ export class AgentTabs {
     return readTabInfo(tabId);
   }
 
-  async tabInfo({ session, tabId }: TabParams): Promise<TabInfo> {
+  async tabInfo({ session, tabId }: TabInfoParams): Promise<TabInfo> {
     const tab = await requireTab(tabId);
     enforce(await this.check(session, { action: "read-tab-info", tab }));
     return readTabInfo(tabId);

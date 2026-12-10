@@ -37,7 +37,7 @@ describe("Audit log", () => {
         [
           entry("goto about:config", "no Site", "refused: QuickBrownFox never opens about: pages."),
           entry("get text", "qbf.test", "refused: no Read consent for qbf.test.") + "[^\\n]*",
-          entry("get url and title", "qbf.test", "ok"),
+          entry("get title", "qbf.test", "ok"),
           entry(`goto ${url}`, "qbf.test", "ok"),
         ].join("\\n"),
       ),
