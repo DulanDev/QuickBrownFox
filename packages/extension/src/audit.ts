@@ -53,6 +53,8 @@ export function describeCall(method: string, params: unknown): string {
       if (isSnapshotDepth(p.depth)) words.push(`--depth ${p.depth}`);
       return words.join(" ");
     }
+    case ExtensionMethods.tabList:
+      return typeof p.tabId === "number" ? `tab select ${p.tabId}` : "tab list";
     default:
       return method;
   }

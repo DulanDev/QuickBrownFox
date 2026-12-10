@@ -12,6 +12,8 @@ export const ExtensionMethods = {
   text: "page.text",
   /** A Snapshot of the page, capped. Needs Read consent for its Site. */
   snapshot: "page.snapshot",
+  /** Every tab an agent may know of, user tabs without Read consent cut to their Site. With `tabId`, that tab only. */
+  tabList: "tab.list",
 } as const;
 
 export interface PingResult {
@@ -57,6 +59,33 @@ export interface TabInfo {
   tabId: number;
   url: string;
   title: string;
+}
+
+export interface TabListParams {
+  session: SessionRef;
+  /** List only this tab: the Daemon checks a tab exists this way before selecting it. */
+  tabId?: number;
+}
+
+/**
+ * A tab as `tab.list` shows it: in full when it is one of the Session's agent
+ * tabs or its Site has Read consent, otherwise only its Site.
+ */
+export type ListedTab =
+  | {
+      kind: "full";
+      tabId: number;
+      /** One of the Session's own agent tabs. */
+      agent: boolean;
+      /** The tab the user is looking at: the selected tab of the window they used last. */
+      inFront: boolean;
+      url: string;
+      title: string;
+    }
+  | { kind: "site"; tabId: number; site: string };
+
+export interface TabListResult {
+  tabs: ListedTab[];
 }
 
 export interface SnapshotParams extends TabParams {

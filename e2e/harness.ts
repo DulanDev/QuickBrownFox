@@ -67,6 +67,8 @@ export interface Firefox {
   tabs(): Promise<BrowserTab[]>;
   /** Take the tab showing `url` out of its tab group, as a user who drags it out does. */
   ungroupTab(url: string): Promise<void>;
+  /** Open `url` in a new foreground tab, as a user does, and wait for it to load. */
+  openTab(url: string): Promise<void>;
   /** The text on the QuickBrownFox toolbar button's badge, "" when it shows none. */
   badgeText(): Promise<string>;
   exit(): Promise<void>;
@@ -180,6 +182,26 @@ export async function startHarness(): Promise<Harness> {
              throw new Error("no tab shows " + arguments[0]);`,
             url,
           ),
+        async openTab(url) {
+          await marionette.script<void>(
+            `const win = Services.wm.getMostRecentWindow("navigator:browser");
+             win.gBrowser.selectedTab = win.gBrowser.addTab(arguments[0], {
+               triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal(),
+             });`,
+            url,
+          );
+          const deadline = Date.now() + 10_000;
+          while (
+            !(await marionette.script<boolean>(
+              `const browser = Services.wm.getMostRecentWindow("navigator:browser").gBrowser.selectedBrowser;
+               return browser.currentURI.spec === arguments[0] && !browser.webProgress.isLoadingDocument;`,
+              url,
+            ))
+          ) {
+            if (Date.now() > deadline) throw new Error(`the tab did not load ${url}`);
+            await new Promise((resolve) => setTimeout(resolve, 100));
+          }
+        },
         badgeText: () =>
           marionette.script<string>(
             `const node = CustomizableUI.getWidget(arguments[0])?.forWindow(window)?.node;

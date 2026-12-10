@@ -160,9 +160,14 @@ function refuseUrl(url: string): Decision | undefined {
   return undefined;
 }
 
+/** Whether `tab` is one of the Session's agent tabs: it is in the Session's agent tab group. */
+export function isAgentTab(session: SessionFacts, tab: TabFacts): boolean {
+  return session.groupId !== undefined && tab.groupId === session.groupId;
+}
+
 /** Agents act only in their own Session's agent tabs (ADR 0002). */
 function requireAgentTab(session: SessionFacts, tab: TabFacts): Decision {
-  if (session.groupId !== undefined && tab.groupId === session.groupId) return ALLOW;
+  if (isAgentTab(session, tab)) return ALLOW;
   return refuse(
     ErrorCodes.notAgentTab,
     "this tab is not one of this Session's agent tabs, so QuickBrownFox will not act on it. Run `goto <url>` to open a new agent tab.",

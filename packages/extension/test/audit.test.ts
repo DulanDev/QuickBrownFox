@@ -27,13 +27,15 @@ describe("describeCall", () => {
     ["page.snapshot", { session, tabId: 3 }, "snapshot"],
     ["page.snapshot", { session, tabId: 3, interactive: true, depth: 2 }, "snapshot -i --depth 2"],
     ["page.snapshot", { session, tabId: 3, interactive: "yes", depth: "2; rm" }, "snapshot"],
+    ["tab.list", { session }, "tab list"],
+    ["tab.list", { session, tabId: 3 }, "tab select 3"],
   ])("names %s %j as %s", (method, params, command) => {
     expect(describeCall(method, params)).toBe(command);
   });
 
   it("never carries typed or filled text, whatever the call holds", () => {
     const typed = "hunter2-secret";
-    for (const method of ["page.fill", "page.type", "tab.history", "tab.info", "page.text", "page.snapshot"]) {
+    for (const method of ["page.fill", "page.type", "tab.history", "tab.info", "page.text", "tab.list", "page.snapshot"]) {
       const command = describeCall(method, { session, tabId: 3, text: typed, value: typed, action: typed });
       expect(command).not.toContain(typed);
     }

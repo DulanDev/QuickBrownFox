@@ -9,18 +9,21 @@ import {
   PAGE_LOAD_TIMEOUT_MS,
   RpcError,
   type HistoryParams,
+  type ListedTab,
   type NavigateParams,
   isSnapshotDepth,
   type SessionRef,
   type SnapshotParams,
   type TabInfo,
   type TabInfoParams,
+  type TabListParams,
+  type TabListResult,
   type TabParams,
   type TextResult,
 } from "@quickbrownfox/protocol";
 import type { Consent } from "./consent.ts";
 import { groupTitle } from "./group-title.ts";
-import { decide, type Decision, type PolicyRequest, type SessionFacts, type TabFacts } from "./policy.ts";
+import { decide, isAgentTab, type Decision, type PolicyRequest, type SessionFacts, type TabFacts } from "./policy.ts";
 
 /** The most page text one `page.text` call returns. */
 export const MAX_TEXT_CHARS = 20_000;
@@ -81,6 +84,38 @@ export class AgentTabs {
     const tab = await requireTab(tabId);
     enforce(await this.check(session, { action: "read-tab-info", tab }));
     return readTabInfo(tabId);
+  }
+
+  /**
+   * Every tab an agent may know of, in tab strip order. A user tab without Read
+   * consent shows only its Site, and one on a page QuickBrownFox never reads
+   * is left out. Listing asks the user for nothing.
+   */
+  async list({ session, tabId }: TabListParams): Promise<TabListResult> {
+    const candidates =
+      tabId === undefined ? await browser.tabs.query({}) : [await getTab(tabId)].filter((t) => t !== undefined);
+    // Asks `decide` directly, not through `check`: a refusal here must not become a consent request.
+    const state = await this.consent.state();
+    const sessionFacts = await this.sessionFacts(session);
+    const frontWindow = (await browser.windows.getLastFocused()).id;
+    const tabs: ListedTab[] = [];
+    for (const tab of candidates) {
+      const facts = tabFacts(tab);
+      const decision = decide(state, { action: "read-tab-info", session: sessionFacts, tab: facts });
+      if (decision.allow) {
+        tabs.push({
+          kind: "full",
+          tabId: tab.id!,
+          agent: isAgentTab(sessionFacts, facts),
+          inFront: tab.active && tab.windowId === frontWindow,
+          url: tab.url ?? "",
+          title: tab.title ?? "",
+        });
+      } else if (decision.site !== undefined) {
+        tabs.push({ kind: "site", tabId: tab.id!, site: decision.site });
+      }
+    }
+    return { tabs };
   }
 
   /** The page's visible text, under Read consent for its Site, cut at MAX_TEXT_CHARS. */
