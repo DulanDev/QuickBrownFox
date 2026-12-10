@@ -12,7 +12,7 @@ afterEach(async () => {
   harness = undefined;
 });
 
-const connected = (r: { isError: boolean; text: string }) => !r.isError && /^extension connected/i.test(r.text);
+const connected = (r: { isError: boolean; text: string }) => !r.isError && /^✓ status\nextension connected/i.test(r.text);
 const otherCode = (code: string) => String((Number(code) + 1) % 1_000_000).padStart(6, "0");
 
 describe("Pairing", () => {
@@ -107,7 +107,7 @@ describe("Pairing", () => {
 
     // The App's next call starts a new Daemon, and the extension reconnects to it.
     const reply = await app.waitForBrowser("status", connected);
-    expect(reply.text).toMatch(/^extension connected/i);
+    expect(reply.text).toMatch(/^✓ status\nextension connected/i);
     expect((await harness.daemonInfo()).pid).not.toBe(pid);
   });
 
@@ -122,7 +122,7 @@ describe("Pairing", () => {
     await harness.launchFirefox({ profileDir });
 
     const reply = await app.waitForBrowser("status", (r) => connected(r) || /not paired/i.test(r.text));
-    expect(reply.text).toMatch(/^extension connected/i);
+    expect(reply.text).toMatch(/^✓ status\nextension connected/i);
   });
 
   it("refuses a second Firefox profile, and its popup says another profile is connected", async () => {
