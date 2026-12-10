@@ -45,6 +45,7 @@ The extension applies these whatever the daemon asks:
 
 - Drive a real Firefox with `web-ext run` and a temporary profile.
 - Use random ports and a temporary home directory, so tests never touch the user's own daemon or profile.
+- Every temporary folder a test uses, including the Firefox profile, comes from `harness.tempDir()`, so `harness.close()` removes it. Never let web-ext or Firefox create a temporary folder the harness does not know about.
 - Serve your own fixture pages: forms, iframes, shadow DOM, dialogs, drag, new tabs.
 - For tests that need several Sites, use the host names in `TEST_HOSTS` (`e2e/harness.ts`), such as `qbf.test` and `www.qbf.test`. The harness points them at the fixture server through Firefox's `network.dns.localDomains` pref.
 - `pnpm typecheck` checks every package and `e2e/`. `pnpm test:unit` runs the unit tests and `pnpm test:e2e` the end-to-end tests. `pnpm test` runs both.
