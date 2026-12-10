@@ -16,7 +16,7 @@ import {
   type LinkMessage,
 } from "@quickbrownfox/protocol";
 import { WebSocket } from "ws";
-import { readPairing, removePairing, writePairing, type PairingRecord } from "./home.ts";
+import { pairingPath, readPairing, removePairing, writePairing, type PairingRecord } from "./home.ts";
 import { PairingCodes, type CodeCheck } from "./pairing-codes.ts";
 
 const HELLO_TIMEOUT_MS = 5_000;
@@ -137,27 +137,28 @@ export class ExtensionLink {
       conn.ws.close(CLOSE_REFUSED, "expected hello");
       return;
     }
+    // An unsigned hello proves nothing, so it may not displace the connection
+    // that holds the link, nor change the Pairing. A reloaded extension waits
+    // for its old connection to close; it retries on its own.
     const holder = this.holder;
     if (holder && holder !== conn && holder.ws.readyState === WebSocket.OPEN) {
-      if (holder.profileId !== hello.profileId) {
-        return this.refuse(conn, "Another Firefox profile is connected to QuickBrownFox. Only one profile at a time can use it.");
-      }
-      // The same profile came back (the extension reloaded): the new connection replaces the old.
-      holder.ws.close(1000, "replaced by a new connection");
+      return this.refuse(
+        conn,
+        holder.profileId === hello.profileId
+          ? "This Firefox profile is already connected to QuickBrownFox. Retrying…"
+          : "Another Firefox profile is connected to QuickBrownFox. Only one profile at a time can use it.",
+      );
     }
     if (this.pairing && this.pairing.profileId !== hello.profileId) {
       return this.refuse(
         conn,
-        "Another Firefox profile is paired with QuickBrownFox. Un-pair it in that profile's QuickBrownFox popup first.",
+        "Another Firefox profile is paired with QuickBrownFox. Un-pair it in that profile's QuickBrownFox popup. " +
+          `If that profile is gone, delete ${pairingPath()} and try again.`,
       );
     }
 
     this.holder = conn;
     conn.profileId = hello.profileId;
-    if (this.pairing && !hello.hasKey) {
-      // This profile un-paired while the Daemon was away.
-      await this.forget();
-    }
     const nonce = randomHex(16);
     conn.channelId = channelId(hello.nonce, nonce);
     const paired = hello.hasKey && this.pairing !== undefined;
@@ -220,8 +221,8 @@ export class ExtensionLink {
 
   private refuse(conn: Connection, reason: string): void {
     send(conn.ws, { type: "refused", reason });
-    conn.ws.close(CLOSE_REFUSED, "another Firefox profile");
-    this.options.log("refused a second Firefox profile");
+    conn.ws.close(CLOSE_REFUSED, "refused");
+    this.options.log(`refused an extension connection: ${reason}`);
   }
 }
 

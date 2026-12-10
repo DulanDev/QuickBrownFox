@@ -173,6 +173,32 @@ describe("Pairing", () => {
       await impostor.close();
     }
   });
+
+  it("the Daemon refuses unsigned messages from the extension, and an unsigned hello cannot un-pair it", async () => {
+    harness = await startHarness();
+    const firefox = await harness.launchFirefox();
+    const app = await harness.connectApp("Test App");
+    await pairThroughPopup(app, firefox);
+    const pairingFile = join(harness.home, "pairing.json");
+    const { profileId, key } = JSON.parse(await readFile(pairingFile, "utf8")) as { profileId: string; key: string };
+    await firefox.exit();
+
+    // A local program that knows the profile id but not the key claims to have un-paired.
+    const keyless = await extensionImpostor(harness.extensionPort, profileId, false);
+    expect(keyless.welcome).toMatchObject({ type: "welcome", paired: false });
+    keyless.ws.close();
+    expect(existsSync(pairingFile)).toBe(true);
+
+    // With the key, signed calls are answered; one unsigned message ends the link.
+    const link = await extensionImpostor(harness.extensionPort, profileId, true);
+    expect(link.welcome).toMatchObject({ type: "welcome", paired: true });
+    const signer = await Signer.create(key, channelId(link.nonce, link.welcome.nonce), "extension");
+    link.ws.send(JSON.stringify(await signer.seal({ id: 1, method: "no.such.method", params: {} })));
+    expect(await signer.open(await link.next())).toMatchObject({ id: 1, error: { code: "UNKNOWN_METHOD" } });
+    link.ws.send(JSON.stringify({ id: 2, method: "link.unpair", params: {} }));
+    expect(await link.closed).toBe(CLOSE_BAD_SIGNATURE);
+    expect(existsSync(pairingFile)).toBe(true);
+  });
 });
 
 interface ImpostorLink {
@@ -255,4 +281,38 @@ async function listen(port: number) {
         server!.close(() => resolve());
       }),
   };
+}
+
+/** A stand-in extension that greets the Daemon, retrying while the old connection is still held. */
+async function extensionImpostor(port: number, profileId: string, hasKey: boolean) {
+  const deadline = Date.now() + 15_000;
+  for (;;) {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}`, { origin: "moz-extension://impostor" });
+    const messages: unknown[] = [];
+    const listeners: (() => void)[] = [];
+    const closed = new Promise<number>((resolve) => ws.on("close", (code) => resolve(code)));
+    ws.on("message", (data) => {
+      messages.push(JSON.parse(String(data)));
+      listeners.splice(0).forEach((l) => l());
+    });
+    const next = async () => {
+      while (messages.length === 0) {
+        await Promise.race([new Promise<void>((resolve) => listeners.push(resolve)), closed.then(() => {
+          throw new Error("link closed");
+        })]);
+      }
+      return messages.shift();
+    };
+    await new Promise<void>((resolve, reject) => {
+      ws.once("open", () => resolve());
+      ws.once("error", reject);
+    });
+    const nonce = randomHex(16);
+    ws.send(JSON.stringify({ type: "hello", profileId, nonce, hasKey }));
+    const welcome = (await next()) as { type: string; nonce: string; paired: boolean };
+    if (welcome.type === "welcome") return { ws, nonce, welcome, next, closed };
+    ws.close();
+    if (Date.now() > deadline) throw new Error(`the Daemon kept refusing: ${JSON.stringify(welcome)}`);
+    await new Promise((r) => setTimeout(r, 250));
+  }
 }

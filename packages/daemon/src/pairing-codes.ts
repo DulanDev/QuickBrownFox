@@ -46,9 +46,4 @@ export class PairingCodes {
     }
     return "wrong";
   }
-
-  /** Forget the code, e.g. once the link is paired. */
-  clear(): void {
-    this.code = undefined;
-  }
 }

@@ -6,6 +6,7 @@
 import {
   CLOSE_BAD_SIGNATURE,
   LinkMethods,
+  PAIRING_CODE_DIGITS,
   RpcPeer,
   SignedChannel,
   Signer,
@@ -69,7 +70,9 @@ export class DaemonLink {
       return { ok: false, reason: "Not connected to the QuickBrownFox Daemon. Start your AI app, then try again." };
     }
     if (this.mode !== "unpaired") return { ok: false, reason: "Already paired." };
-    if (!/^\d{6}$/.test(code.trim())) return { ok: false, reason: "Type the 6-digit code your AI app gave you." };
+    if (!new RegExp(`^\\d{${PAIRING_CODE_DIGITS}}$`).test(code.trim())) {
+      return { ok: false, reason: `Type the ${PAIRING_CODE_DIGITS}-digit code your AI app gave you.` };
+    }
     this.pendingPair?.({ ok: false, reason: "Replaced by a newer attempt." });
     return new Promise<PairResult>((resolve) => {
       this.pendingPair = resolve;
