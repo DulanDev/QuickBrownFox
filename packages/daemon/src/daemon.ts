@@ -11,6 +11,7 @@ import { BROWSER_TOOL, callTool } from "./engine.ts";
 import { ExtensionLink } from "./extension-link.ts";
 import { extensionPort as configuredExtensionPort, homeDir, removeDaemonInfo, writeDaemonInfo } from "./home.ts";
 import { peerOver } from "./link.ts";
+import { Session } from "./session.ts";
 import { VERSION } from "./version.ts";
 
 export async function runDaemon(): Promise<void> {
@@ -45,10 +46,11 @@ export async function runDaemon(): Promise<void> {
   });
   await listening(appServer, "app port");
 
-  const context = { extension: () => link.extension(), extensionPort };
   appServer.on("connection", (ws, req) => {
     const app = String(req.headers["x-quickbrownfox-app"] ?? "unknown app");
-    log(`app connected: ${app}`);
+    const session = new Session(app);
+    const context = { extension: () => link.extension(), extensionPort, session };
+    log(`app connected: ${app} (session ${session.ref.id})`);
     peerOver(
       ws,
       {

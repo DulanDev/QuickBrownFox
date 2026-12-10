@@ -26,6 +26,10 @@
     "default_area": "navbar"
   },
   "permissions": [
-    "storage"
+    "storage",
+    "tabs",
+    "tabGroups",
+    "webNavigation",
+    "<all_urls>"
   ]
 }

@@ -5,9 +5,15 @@
  */
 import { DEFAULT_EXTENSION_PORT, ExtensionMethods, type PingResult, type RpcHandlers } from "@quickbrownfox/protocol";
 import { DaemonLink, type LinkStatus } from "./daemon-link.ts";
+import { AgentTabs } from "./tabs.ts";
 import type { PopupRequest } from "./popup-messages.ts";
 
+const tabs = new AgentTabs();
+
 const handlers: RpcHandlers = {
+  [ExtensionMethods.navigate]: (params) => tabs.navigate(params),
+  [ExtensionMethods.history]: (params) => tabs.history(params),
+  [ExtensionMethods.tabInfo]: (params) => tabs.tabInfo(params),
   [ExtensionMethods.ping]: async (): Promise<PingResult> => ({
     extensionVersion: browser.runtime.getManifest().version,
     browserVersion: (await browser.runtime.getBrowserInfo()).version,

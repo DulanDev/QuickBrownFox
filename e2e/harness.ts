@@ -49,10 +49,22 @@ export interface DaemonInfo {
   extensionPort: number;
 }
 
+/** A tab as the user sees it in the tab strip. */
+export interface BrowserTab {
+  url: string;
+  title: string;
+  /** The tab the user is looking at. */
+  active: boolean;
+  /** The label of the tab group it is in, if any. */
+  group?: string;
+}
+
 /** A running Firefox with the built extension. */
 export interface Firefox {
   /** Click the QuickBrownFox toolbar button and return its popup. */
   openPopup(): Promise<Popup>;
+  /** Every tab in every window, as the tab strip shows them. */
+  tabs(): Promise<BrowserTab[]>;
   exit(): Promise<void>;
 }
 
@@ -144,6 +156,22 @@ export async function startHarness(): Promise<Harness> {
       let exited = false;
       const firefox: Firefox = {
         openPopup: () => openPopup(marionette),
+        tabs: () =>
+          marionette.script<BrowserTab[]>(
+            `const tabs = [];
+             for (const win of Services.wm.getEnumerator("navigator:browser")) {
+               for (const tab of win.gBrowser.tabs) {
+                 const group = tab.group?.label;
+                 tabs.push({
+                   url: tab.linkedBrowser.currentURI.spec,
+                   title: tab.label,
+                   active: tab.selected && win === Services.wm.getMostRecentWindow("navigator:browser"),
+                   ...(group !== undefined ? { group } : {}),
+                 });
+               }
+             }
+             return tabs;`,
+          ),
         async exit() {
           if (exited) return;
           exited = true;
@@ -250,6 +278,13 @@ const CONTENT_TYPES: Record<string, string> = {
 async function serveFixtures(): Promise<{ url: string; close(): Promise<void> }> {
   const server: Server = createServer(async (req, res) => {
     const path = new URL(req.url ?? "/", "http://x").pathname;
+    if (path === "/slow-image") {
+      // An image that takes a second, so a page using it finishes loading late.
+      await new Promise((r) => setTimeout(r, 1_000));
+      res.writeHead(200, { "content-type": "image/svg+xml" });
+      res.end('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>');
+      return;
+    }
     const file = normalize(join(FIXTURES, path.endsWith("/") ? `${path}index.html` : path));
     if (!file.startsWith(FIXTURES)) {
       res.writeHead(403).end();
