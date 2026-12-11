@@ -10,10 +10,15 @@
   },
   "devDependencies": {
     "@quickbrownfox/protocol": "workspace:*",
-    "@types/firefox-webext-browser": "^143.0.1"
+    "@types/firefox-webext-browser": "^143.0.1",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0"
   },
   "dependencies": {
     "dom-accessibility-api": "^0.7.1",
+    "lucide-react": "^1.90.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "tldts": "^7.6.6"
   }
 }

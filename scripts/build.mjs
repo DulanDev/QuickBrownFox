@@ -50,7 +50,8 @@ export const extensionOut = `${root}packages/extension/dist`;
 export const extensionScripts = {
   entryPoints: [
     `${extensionSrc}/background.ts`,
-    `${extensionSrc}/popup.ts`,
+    // The popup, in React.
+    { in: `${extensionSrc}/popup/main.tsx`, out: "popup" },
     // The Snapshot engine, injected into pages by the background page.
     { in: `${extensionSrc}/snapshot/content.ts`, out: "snapshot" },
   ],
@@ -58,6 +59,9 @@ export const extensionScripts = {
   bundle: true,
   format: "iife",
   target: "firefox142",
+  jsx: "automatic",
+  // React's production build. Not minified: AMO reviewers read the bundle.
+  define: { "process.env.NODE_ENV": '"production"' },
   logLevel: "warning",
 };
 

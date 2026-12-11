@@ -1,0 +1,78 @@
+/** The popup's small building blocks. Icons are decoration: every control is named by its text or label. */
+import { useState, type ReactNode } from "react";
+import { CircleCheck, CircleDashed, TriangleAlert, type LucideIcon } from "lucide-react";
+
+/** A section of the popup, named by its heading. */
+export function Section({ id, title, urgent, children }: { id: string; title: string; urgent?: boolean; children: ReactNode }) {
+  return (
+    <section aria-labelledby={`${id}-heading`} className={urgent ? "urgent" : undefined}>
+      <h2 id={`${id}-heading`}>{title}</h2>
+      {children}
+    </section>
+  );
+}
+
+export type Tone = "ok" | "idle" | "warn";
+
+const TONE_ICON: Record<Tone, LucideIcon> = { ok: CircleCheck, idle: CircleDashed, warn: TriangleAlert };
+
+/** A line that says how something stands, with an icon and colour for its tone. */
+export function State({ tone, children }: { tone: Tone; children: ReactNode }) {
+  const Icon = TONE_ICON[tone];
+  return (
+    <p className="state" data-tone={tone}>
+      <Icon aria-hidden size={14} />
+      <span>{children}</span>
+    </p>
+  );
+}
+
+/** A button, with an icon before its text when it has one. A primary button carries the one accent. */
+export function Button({
+  icon: Icon,
+  primary,
+  children,
+  ...props
+}: { icon?: LucideIcon; primary?: boolean; children: ReactNode } & React.ButtonHTMLAttributes<HTMLButtonElement>) {
+  return (
+    <button type="button" className={primary ? "primary" : undefined} {...props}>
+      {Icon && <Icon aria-hidden size={14} />}
+      {children}
+    </button>
+  );
+}
+
+export interface ItemAction {
+  /** Only a primary action carries an icon; row actions are plain text. */
+  icon?: LucideIcon;
+  label: string;
+  /** The accessible name, which says which Site the button is for. */
+  name: string;
+  onClick: () => void;
+  primary?: boolean;
+}
+
+/** A list item: text, then buttons. A button stays disabled once pressed, until the list changes. */
+export function Item({ text, actions }: { text: string; actions: ItemAction[] }) {
+  const [pressed, setPressed] = useState(false);
+  return (
+    <li>
+      <span>{text}</span>
+      {actions.map(({ icon, label, name, onClick, primary }) => (
+        <Button
+          key={label}
+          icon={icon}
+          primary={primary}
+          aria-label={name}
+          disabled={pressed}
+          onClick={() => {
+            setPressed(true);
+            onClick();
+          }}
+        >
+          {label}
+        </Button>
+      ))}
+    </li>
+  );
+}

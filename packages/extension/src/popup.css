@@ -1,63 +1,199 @@
+/*
+ * The popup: grouped rows on a quiet ground, fox orange as the one accent.
+ * Light and dark follow the system. Colours are checked for WCAG AA.
+ */
 :root {
   color-scheme: light dark;
-  --ok: #1a7f37;
-  --warn: #b35900;
-  --muted: GrayText;
+  --ground: #f5f3f1;
+  --group: #ffffff;
+  --line: #e7e2dd;
+  --ink: #1f1a17;
+  --soft: #6b625c;
+  --fox: #e8501a;
+  /* Fox orange, deep enough for white text (4.9:1). */
+  --accent: #c9430f;
+  --accent-ink: #ffffff;
+  --accent-hover: #b03a0c;
+  --accent-text: #b03a0c;
+  --accent-tint: #fdeee6;
+  --ok: #176f31;
+  --warn: #7a5a00;
+  --ok-tint: #e6f4ea;
+  --warn-tint: #f6efd9;
+  --idle-tint: #efebe7;
+  --control: #ffffff;
+  --control-line: #d6cfc8;
+  --control-hover: #f7f4f1;
+  --shadow: 0 1px 2px rgb(31 26 23 / 6%);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ground: #1c1b1a;
+    --group: #2a2827;
+    --line: #3a3735;
+    --ink: #f2eeea;
+    --soft: #a8a09a;
+    --accent: #f0703f;
+    --accent-ink: #1c1b1a;
+    --accent-hover: #ff8a5c;
+    --accent-text: #ff8a5c;
+    --accent-tint: #3a2a22;
+    --ok: #4cc26a;
+    --warn: #d9a93a;
+    --ok-tint: #1f3a26;
+    --warn-tint: #3a3220;
+    --idle-tint: #353231;
+    --control: #333130;
+    --control-line: #4a4644;
+    --control-hover: #3a3836;
+    --shadow: none;
+  }
+}
+
+* {
+  box-sizing: border-box;
 }
 
 body {
-  width: 320px;
+  width: 340px;
   margin: 0;
-  padding: 12px 16px 16px;
+  background: var(--ground);
+  color: var(--ink);
   font: message-box;
   font-size: 13px;
-  line-height: 1.4;
+  line-height: 1.45;
 }
 
+::selection {
+  background: var(--accent-tint);
+  color: var(--ink);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Header: the mark, the name, and how the link stands. */
 header {
   display: flex;
   align-items: center;
   gap: 8px;
+  padding: 10px 14px;
+  background: var(--group);
+  border-bottom: 1px solid var(--line);
 }
 
 h1 {
-  font-size: 15px;
+  flex: 1;
   margin: 0;
+  font-size: 14px;
+  font-weight: 650;
 }
 
-h2 {
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--soft);
+  background: var(--idle-tint);
+}
+.pill::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.pill[data-tone="ok"] {
+  color: var(--ok);
+  background: var(--ok-tint);
+}
+.pill[data-tone="warn"] {
+  color: var(--warn);
+  background: var(--warn-tint);
+}
+
+main {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 10px 12px;
+}
+
+/* A group of rows, named by its label. */
+section {
+  background: var(--group);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+  padding: 0 12px 10px;
+}
+
+section.urgent {
+  border-color: var(--accent);
+}
+
+h2,
+h3 {
+  margin: 0;
+  padding: 9px 0 4px;
   font-size: 11px;
-  text-transform: uppercase;
+  font-weight: 650;
   letter-spacing: 0.04em;
-  color: var(--muted);
-  margin: 16px 0 4px;
+  text-transform: uppercase;
+  color: var(--soft);
+}
+
+/* A second label inside a group, below a hairline. */
+h3 {
+  margin-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+section.urgent h2 {
+  color: var(--accent-text);
 }
 
 p {
   margin: 4px 0;
 }
 
-.state::before {
-  content: "●";
-  margin-right: 6px;
+/* How something stands: an icon in the tone's colour, then the words. */
+.state {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
 }
-.state[data-state="connected"]::before,
-.state[data-state="ok"]::before {
+.state svg {
+  flex: none;
+  margin-top: 2px;
+}
+.state[data-tone="ok"] svg {
   color: var(--ok);
 }
-.state[data-state="connecting"]::before {
-  color: var(--muted);
+.state[data-tone="idle"] svg {
+  color: var(--soft);
 }
-.state[data-state="off"]::before {
-  color: var(--muted);
-}
-.state[data-state="warn"]::before,
-.state[data-state="refused"]::before {
+.state[data-tone="warn"] svg {
   color: var(--warn);
 }
 
 .notice {
   color: var(--warn);
+}
+
+.muted {
+  color: var(--soft);
+}
+
+[role="status"]:empty {
+  display: none;
 }
 
 label {
@@ -68,76 +204,140 @@ label {
 
 .row {
   display: flex;
-  gap: 8px;
-  margin-top: 4px;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
 }
 
 input {
   flex: 1;
+  min-width: 0;
   font: inherit;
+  color: var(--ink);
+  background: var(--control);
+  border: 1px solid var(--control-line);
+  border-radius: 7px;
+  padding: 5px 9px;
+}
+input::placeholder {
+  color: var(--soft);
+}
+input:focus-visible {
+  outline-offset: 0;
+  border-color: var(--accent);
+}
+
+/* The Pairing code: six digits, spaced so they read as a code. */
+input.code {
   font-size: 16px;
   letter-spacing: 0.2em;
-  padding: 4px 8px;
   font-variant-numeric: tabular-nums;
 }
 
 button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   font: inherit;
-  padding: 4px 12px;
+  font-weight: 550;
+  white-space: nowrap;
+  color: var(--ink);
+  background: var(--control);
+  border: 1px solid var(--control-line);
+  border-radius: 7px;
+  padding: 5px 11px;
+  cursor: pointer;
+}
+button:hover:not(:disabled) {
+  background: var(--control-hover);
+}
+button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+button.primary {
+  color: var(--accent-ink);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+button.primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
 }
 
-.muted {
-  color: var(--muted);
-}
-
+/* Rows: text, then its buttons. */
 .list {
   list-style: none;
   margin: 0;
   padding: 0;
 }
-
 .list li {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 0;
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
 }
-
+.list li:first-child {
+  border-top: 0;
+}
 .list li > span {
   flex: 1;
   overflow-wrap: anywhere;
 }
-
-.list button {
-  padding: 2px 8px;
+.list li button {
+  padding: 3px 9px;
 }
 
+/* The audit log: newest first, scrolls in place. */
 .audit {
   list-style: none;
   margin: 0;
   padding: 0;
-  max-height: 240px;
-  overflow-y: auto;
 }
-
 .audit li {
-  padding: 4px 0;
-  border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+  padding: 5px 0;
+  border-top: 1px solid var(--line);
   overflow-wrap: anywhere;
 }
-
-.audit .meta {
-  color: var(--muted);
-  font-size: 11px;
+.audit li:first-child {
+  border-top: 0;
 }
-
+.audit .meta {
+  color: var(--soft);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+/* The command is code: set as code. The Site and the result stay prose. */
+.audit code {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 12px;
+}
 .audit li[data-ok="false"] .what {
   color: var(--warn);
 }
 
-/* A Site, not a code: plain text. */
-input.site {
-  font-size: inherit;
-  letter-spacing: normal;
-  font-variant-numeric: normal;
+/* A request: who asks for what on its own line, the answer below it. */
+section.urgent .list li {
+  flex-wrap: wrap;
+}
+section.urgent .list li > span {
+  flex-basis: 100%;
+  font-weight: 550;
+}
+
+/* Pairing sits under the connection state, in the same group. */
+.paired {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+.paired .state {
+  align-self: stretch;
+}
+
+html {
+  scrollbar-width: thin;
+  scrollbar-color: var(--control-line) transparent;
 }
