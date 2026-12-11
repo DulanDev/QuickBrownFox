@@ -1,5 +1,5 @@
 /**
- * The thin forwarder that each App runs as `npx @quickbrownfox/mcp`. It speaks MCP
+ * The thin forwarder that each App runs as `npx @dulanh/quickbrownfox`. It speaks MCP
  * over stdio, makes sure a Daemon is running, and forwards `tools/list` and
  * `tools/call` to it. It holds no state of its own.
  */
