@@ -38,12 +38,12 @@ Then open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on
 
 ### 2. Add the MCP server to your AI app
 
-The MCP server is the [`@quickbrownfox/mcp`](https://www.npmjs.com/package/@quickbrownfox/mcp) package on npm. Your AI app runs it with `npx`, so there is nothing else to install.
+The MCP server is the [`@dulanh/quickbrownfox`](https://www.npmjs.com/package/@dulanh/quickbrownfox) package on npm. Your AI app runs it with `npx`, so there is nothing else to install.
 
 For Claude Code:
 
 ```bash
-claude mcp add quickbrownfox -- npx -y @quickbrownfox/mcp
+claude mcp add quickbrownfox -- npx -y @dulanh/quickbrownfox
 ```
 
 For apps configured by JSON (such as Claude Desktop):
@@ -53,7 +53,7 @@ For apps configured by JSON (such as Claude Desktop):
   "mcpServers": {
     "quickbrownfox": {
       "command": "npx",
-      "args": ["-y", "@quickbrownfox/mcp"]
+      "args": ["-y", "@dulanh/quickbrownfox"]
     }
   }
 }
@@ -62,7 +62,7 @@ For apps configured by JSON (such as Claude Desktop):
 For OpenCode:
 
 ```bash
-opencode mcp add quickbrownfox -- npx -y @quickbrownfox/mcp
+opencode mcp add quickbrownfox -- npx -y @dulanh/quickbrownfox
 ```
 
 Or add it to `opencode.jsonc` yourself:
@@ -74,7 +74,7 @@ Or add it to `opencode.jsonc` yourself:
     "servers": {
       "quickbrownfox": {
         "type": "local",
-        "command": ["npx", "-y", "@quickbrownfox/mcp"]
+        "command": ["npx", "-y", "@dulanh/quickbrownfox"]
       }
     }
   }
@@ -84,7 +84,7 @@ Or add it to `opencode.jsonc` yourself:
 For GitHub Copilot CLI:
 
 ```bash
-copilot mcp add quickbrownfox -- npx -y @quickbrownfox/mcp
+copilot mcp add quickbrownfox -- npx -y @dulanh/quickbrownfox
 ```
 
 For GitHub Copilot in VS Code, add it to `~/.copilot/mcp-config.json` for every workspace (the Copilot CLI reads this file too), or to `.mcp.json` at the root of one workspace:
@@ -95,7 +95,7 @@ For GitHub Copilot in VS Code, add it to `~/.copilot/mcp-config.json` for every 
     "quickbrownfox": {
       "type": "stdio",
       "command": "npx",
-      "args": ["-y", "@quickbrownfox/mcp"],
+      "args": ["-y", "@dulanh/quickbrownfox"],
       "tools": ["*"]
     }
   }
