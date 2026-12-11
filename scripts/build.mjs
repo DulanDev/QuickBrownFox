@@ -27,6 +27,10 @@ async function buildDaemon() {
     define: { __QBF_VERSION__: JSON.stringify(version) },
     logLevel: "warning",
   });
+  // npm shows the package's own README and LICENSE: copy the repo's.
+  for (const file of ["README.md", "LICENSE"]) {
+    await cp(`${root}${file}`, `${root}packages/daemon/${file}`);
+  }
 }
 
 async function buildExtension() {
@@ -45,7 +49,7 @@ async function buildExtension() {
     outdir: out,
     bundle: true,
     format: "iife",
-    target: "firefox140",
+    target: "firefox142",
     logLevel: "warning",
   });
   const manifest = JSON.parse(await readFile(`${src}/manifest.json`, "utf8"));

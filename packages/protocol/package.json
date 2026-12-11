@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "author": "Dulan Katukurundage <hello@dulan.me>",
+  "license": "MIT",
   "type": "module",
   "exports": {
     ".": "./src/index.ts"
