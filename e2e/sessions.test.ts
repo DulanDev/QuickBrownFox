@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { pairThroughPopup, startHarness, type Harness } from "./harness.ts";
+import { isProcessAlive, pairThroughPopup, startHarness, type Harness } from "./harness.ts";
 
 let harness: Harness | undefined;
 afterEach(async () => {
@@ -23,8 +23,8 @@ describe("several Apps at once", () => {
     expect(codeReply).toEqual({ text: `✓ goto ${a}\nPage A\n${a}`, isError: false });
     expect(desktopReply).toEqual({ text: `✓ goto ${b}\nPage B\n${b}`, isError: false });
     const tabs = await firefox.tabs();
-    expect(tabs.filter((t) => t.group === "Claude Code").map((t) => t.url)).toEqual([a]);
-    expect(tabs.filter((t) => t.group === "Claude Desktop").map((t) => t.url)).toEqual([b]);
+    expect(tabs.filter((t) => t.group === "QBF - Claude Code").map((t) => t.url)).toEqual([a]);
+    expect(tabs.filter((t) => t.group === "QBF - Claude Desktop").map((t) => t.url)).toEqual([b]);
   });
 
   it("numbers the group of a second Session of the same App", async () => {
@@ -40,8 +40,8 @@ describe("several Apps at once", () => {
     await second.browser(`goto ${b}`);
 
     const tabs = await firefox.tabs();
-    expect(tabs.filter((t) => t.group === "Claude Code").map((t) => t.url)).toEqual([a]);
-    expect(tabs.filter((t) => t.group === "Claude Code (2)").map((t) => t.url)).toEqual([b]);
+    expect(tabs.filter((t) => t.group === "QBF - Claude Code").map((t) => t.url)).toEqual([a]);
+    expect(tabs.filter((t) => t.group === "QBF - Claude Code (2)").map((t) => t.url)).toEqual([b]);
   });
 
   it("gives two Sessions of the same App different groups when both start at once", async () => {
@@ -55,12 +55,12 @@ describe("several Apps at once", () => {
 
     await Promise.all([first.browser(`goto ${a}`), second.browser(`goto ${b}`)]);
 
-    const groups = (await firefox.tabs()).filter((t) => t.group?.startsWith("Claude Code"));
-    expect(groups.map((t) => t.group).sort()).toEqual(["Claude Code", "Claude Code (2)"]);
+    const groups = (await firefox.tabs()).filter((t) => t.group?.startsWith("QBF - Claude Code"));
+    expect(groups.map((t) => t.group).sort()).toEqual(["QBF - Claude Code", "QBF - Claude Code (2)"]);
     expect(groups.map((t) => t.url).sort()).toEqual([a, b].sort());
   });
 
-  it("numbers past the group a closed Session left open", async () => {
+  it("adopts the group a closed Session of the same App left open", async () => {
     harness = await startHarness();
     const firefox = await harness.launchFirefox();
     const first = await harness.connectApp("Claude Code");
@@ -74,8 +74,49 @@ describe("several Apps at once", () => {
     await next.browser(`goto ${b}`);
 
     const tabs = await firefox.tabs();
-    expect(tabs.filter((t) => t.group === "Claude Code").map((t) => t.url)).toEqual([a]);
-    expect(tabs.filter((t) => t.group === "Claude Code (2)").map((t) => t.url)).toEqual([b]);
+    expect(tabs.filter((t) => t.group === "QBF - Claude Code").map((t) => t.url).sort()).toEqual([a, b].sort());
+    expect(tabs.some((t) => t.group === "QBF - Claude Code (2)")).toBe(false);
+    // The left-over tab is now the new Session's agent tab.
+    expect((await next.browser("tab list")).text).toMatch(new RegExp(`tab \\d+ \\(agent\\): Page A`));
+  });
+
+  it("never adopts another App's group", async () => {
+    harness = await startHarness();
+    const firefox = await harness.launchFirefox();
+    const desktop = await harness.connectApp("Claude Desktop");
+    await pairThroughPopup(desktop, firefox);
+    const a = harness.fixtureUrl("/nav/a.html");
+    const b = harness.fixtureUrl("/nav/b.html");
+    await desktop.browser(`goto ${a}`);
+    await desktop.close();
+
+    const code = await harness.connectApp("Claude Code");
+    await code.browser(`goto ${b}`);
+
+    const tabs = await firefox.tabs();
+    expect(tabs.filter((t) => t.group === "QBF - Claude Desktop").map((t) => t.url)).toEqual([a]);
+    expect(tabs.filter((t) => t.group === "QBF - Claude Code").map((t) => t.url)).toEqual([b]);
+  });
+
+  it("adopts the App's group after the Daemon restarts", async () => {
+    harness = await startHarness();
+    const firefox = await harness.launchFirefox();
+    const app = await harness.connectApp("Claude Code");
+    await pairThroughPopup(app, firefox);
+    const a = harness.fixtureUrl("/nav/a.html");
+    const b = harness.fixtureUrl("/nav/b.html");
+    await app.browser(`goto ${a}`);
+    const { pid } = await harness.daemonInfo();
+
+    process.kill(pid, "SIGTERM");
+    await expect.poll(() => isProcessAlive(pid)).toBe(false);
+    // The App's next call starts a new Daemon, and with it a new Session.
+    await app.waitForBrowser("status", (r) => /extension connected/i.test(r.text));
+    await app.browser(`goto ${b}`);
+
+    const tabs = await firefox.tabs();
+    expect(tabs.filter((t) => t.group === "QBF - Claude Code").map((t) => t.url).sort()).toEqual([a, b].sort());
+    expect(tabs.some((t) => t.group === "QBF - Claude Code (2)")).toBe(false);
   });
 
   it("keeps each Session's current tab its own while both work in parallel", async () => {
@@ -104,8 +145,8 @@ describe("several Apps at once", () => {
     expect((await code.browser("get url")).text).toBe(`✓ get url\n${a}`);
     expect((await desktop.browser("get url")).text).toBe(`✓ get url\n${b}`);
     const tabs = await firefox.tabs();
-    expect(tabs.filter((t) => t.group === "Claude Code").map((t) => t.url)).toEqual([a]);
-    expect(tabs.filter((t) => t.group === "Claude Desktop").map((t) => t.url)).toEqual([b]);
+    expect(tabs.filter((t) => t.group === "QBF - Claude Code").map((t) => t.url)).toEqual([a]);
+    expect(tabs.filter((t) => t.group === "QBF - Claude Desktop").map((t) => t.url)).toEqual([b]);
   });
 
   it("gives a Session that joins later its own numbered group", async () => {
@@ -125,6 +166,6 @@ describe("several Apps at once", () => {
     expect((await first.browser("get url")).text).toBe(`✓ get url\n${a}`);
     expect((await second.browser("get url")).text).toBe(`✓ get url\n${b}`);
     const tabs = await firefox.tabs();
-    expect(tabs.filter((t) => t.group === "Claude Code (2)").map((t) => t.url)).toEqual([b]);
+    expect(tabs.filter((t) => t.group === "QBF - Claude Code (2)").map((t) => t.url)).toEqual([b]);
   });
 });

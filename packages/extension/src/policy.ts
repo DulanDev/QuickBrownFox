@@ -42,6 +42,8 @@ export type PolicyRequest =
   | { action: "navigate"; url: string }
   /** Go back, forward or reload: acting on the tab. */
   | { action: "act"; session: SessionFacts; tab: TabFacts }
+  /** Close a tab. Leaving a page is not acting on it, so only the agent-tab rule applies. */
+  | { action: "close"; session: SessionFacts; tab: TabFacts }
   /** Read a tab's URL and title. */
   | { action: "read-tab-info"; session: SessionFacts; tab: TabFacts }
   /** Read the page's content: its text, for now. */
@@ -133,6 +135,8 @@ export function decide(state: PolicyState, request: PolicyRequest): Decision {
       if (request.tab.url === "about:blank") return ALLOW;
       return refusePage(state, request.tab.url) ?? ALLOW;
     }
+    case "close":
+      return requireAgentTab(request.session, request.tab);
     case "read-tab-info":
       // An agent tab's URL and title are the agent's own, unless the user has since blocked its Site;
       // another tab's need Read consent.

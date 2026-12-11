@@ -131,7 +131,7 @@ describe("tab select", () => {
     await app.browser(`tab select ${id}\ngoto ${a}`);
     const tabs = await firefox.tabs();
     expect(tabs.find((t) => t.url === article)).toBeDefined();
-    expect(tabs.find((t) => t.url === a)?.group).toBe("Test App");
+    expect(tabs.find((t) => t.url === a)?.group).toBe("QBF - Test App");
   });
 
   it("fails on a tab that isn't listed", async () => {
@@ -144,6 +144,61 @@ describe("tab select", () => {
   it("checks its argument is a tab id", async () => {
     const { app } = await pairedApp();
     expect((await app.browser("tab select abc")).text).toMatch(/tab select: "abc" is not a tab id/);
-    expect((await app.browser("tab close 3")).text).toMatch(/tab: unknown action "close", expected one of: list, select/);
+    expect((await app.browser("tab open 3")).text).toMatch(/tab: unknown action "open", expected one of: list, select, close/);
+  });
+});
+
+describe("tab close", () => {
+  it("closes the current agent tab, after which the Session has no tab until the next goto", async () => {
+    const { app, firefox, harness } = await pairedApp();
+    const a = harness.fixtureUrl("/nav/a.html");
+    const b = harness.fixtureUrl("/nav/b.html");
+    await app.browser(`goto ${a}`);
+    const id = await tabId(app, /\(agent\): Page A/);
+
+    expect(await app.browser("tab close")).toEqual({ text: `✓ tab close\nclosed tab ${id}`, isError: false });
+    expect((await firefox.tabs()).find((t) => t.url === a)).toBeUndefined();
+    expect((await app.browser("get url")).text).toMatch(/^✗ get url\nthis Session has no tab yet\. Run `goto <url>` first\.$/);
+
+    await app.browser(`goto ${b}`);
+    expect((await firefox.tabs()).find((t) => t.url === b)?.group).toBe("QBF - Test App");
+  });
+
+  it("closes another of the Session's agent tabs by id, keeping the current tab", async () => {
+    const { app, firefox, harness } = await pairedApp();
+    const a = harness.fixtureUrl("/nav/a.html");
+    const b = harness.fixtureUrl("/nav/b.html");
+    await app.browser(`goto ${a}`);
+    const first = await tabId(app, /\(agent\): Page A/);
+    // Selecting a user tab makes the next goto open a second agent tab.
+    await firefox.openTab(harness.siteUrl("other.test", "/nav/b.html"));
+    const user = await tabId(app, /\(no consent\) other\.test/);
+    await app.browser(`tab select ${user}\ngoto ${b}`);
+
+    expect((await app.browser(`tab close ${first}`)).text).toBe(`✓ tab close ${first}\nclosed tab ${first}`);
+    expect((await firefox.tabs()).find((t) => t.url === a)).toBeUndefined();
+    expect((await app.browser("get url")).text).toBe(`✓ get url\n${b}`);
+    // A wrong id fails, and leaves the current tab alone.
+    expect((await app.browser("tab close 99999")).isError).toBe(true);
+    expect((await app.browser("get url")).text).toBe(`✓ get url\n${b}`);
+  });
+
+  it("never closes a user tab", async () => {
+    const { app, firefox, harness } = await pairedApp();
+    const article = harness.siteUrl("qbf.test", "/text/article.html");
+    await firefox.openTab(article);
+    const id = await tabId(app, /\(no consent\) qbf\.test/);
+
+    const reply = await app.browser(`tab close ${id}`);
+    expect(reply.isError).toBe(true);
+    expect(reply.text).toMatch(new RegExp(`^✗ tab close ${id}\\nthis tab is not one of this Session's agent tabs`));
+    expect((await firefox.tabs()).find((t) => t.url === article)).toBeDefined();
+  });
+
+  it("needs a tab: the current one, or an id", async () => {
+    const { app } = await pairedApp();
+    expect((await app.browser("tab close")).text).toMatch(/^✗ tab close\nthis Session has no tab yet/);
+    expect((await app.browser("tab close abc")).text).toMatch(/tab close: "abc" is not a tab id/);
+    expect((await app.browser("tab close 99999")).text).toMatch(/^✗ tab close 99999\nthe tab was closed/);
   });
 });

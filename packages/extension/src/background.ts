@@ -3,7 +3,13 @@
  * and serves the popup. MV2's persistent background page keeps the
  * WebSocket alive.
  */
-import { DEFAULT_EXTENSION_PORT, ExtensionMethods, type PingResult, type RpcHandlers } from "@quickbrownfox/protocol";
+import {
+  DEFAULT_EXTENSION_PORT,
+  ExtensionMethods,
+  type PingResult,
+  type RpcHandlers,
+  type SessionEndedParams,
+} from "@quickbrownfox/protocol";
 import { AuditLog } from "./audit.ts";
 import { Consent, READ_ANY_SITE_MODES, type ConsentView, type ReadAnySite } from "./consent.ts";
 import { DaemonLink, type LinkStatus } from "./daemon-link.ts";
@@ -25,11 +31,13 @@ const agentCalls: RpcHandlers = {
   [ExtensionMethods.text]: (params) => tabs.text(params),
   [ExtensionMethods.snapshot]: (params) => tabs.snapshot(params),
   [ExtensionMethods.tabList]: (params) => tabs.list(params),
+  [ExtensionMethods.tabClose]: (params) => tabs.close(params),
 };
 
 const handlers: RpcHandlers = {
   ...Object.fromEntries(Object.entries(agentCalls).map(([method, handler]) => [method, audit.audited(method, handler)])),
-  // The Daemon's own liveness check: no agent makes it, so it is not logged.
+  // The Daemon's own bookkeeping: no agent makes these calls, so they are not logged.
+  [ExtensionMethods.sessionEnded]: async ({ session }: SessionEndedParams) => tabs.endSession(session),
   [ExtensionMethods.ping]: async (): Promise<PingResult> => ({
     extensionVersion: browser.runtime.getManifest().version,
     browserVersion: (await browser.runtime.getBrowserInfo()).version,
@@ -49,7 +57,11 @@ async function daemonPort(): Promise<number> {
   return DEFAULT_EXTENSION_PORT;
 }
 
-const link = new DaemonLink(handlers, daemonPort, (status: LinkStatus) => notifyPopup({ type: "status-changed", status }));
+const link = new DaemonLink(handlers, daemonPort, (status: LinkStatus) => {
+  // Every Session lives on the Daemon's link: once it drops, they have all ended.
+  if (status.connection !== "connected") tabs.endAllSessions();
+  notifyPopup({ type: "status-changed", status });
+});
 
 /** How many of the newest audit entries the popup lists. */
 const AUDIT_SHOWN = 100;

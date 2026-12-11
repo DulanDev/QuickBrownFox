@@ -55,6 +55,8 @@ export function describeCall(method: string, params: unknown): string {
     }
     case ExtensionMethods.tabList:
       return typeof p.tabId === "number" ? `tab select ${p.tabId}` : "tab list";
+    case ExtensionMethods.tabClose:
+      return `tab close ${typeof p.tabId === "number" ? p.tabId : "?"}`;
     default:
       return method;
   }

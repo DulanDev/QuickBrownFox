@@ -39,12 +39,32 @@ type PolicyCheck =
   | { action: Exclude<PolicyRequest["action"], "navigate">; tab: browser.tabs.Tab };
 
 export class AgentTabs {
-  /** Each Session's agent tab group. Sessions live only as long as the Daemon's link. */
+  /** Each live Session's agent tab group. Sessions live only as long as the Daemon's link. */
   private readonly groups = new Map<string, number>();
+  /**
+   * Every agent tab group this extension made since it started, and the App it was made for.
+   * Only these are ever adopted: never a group the user made, whatever its title.
+   */
+  private readonly made = new Map<number, string>();
   /** Settles when the agent tab being opened, if any, is in its group. */
   private opening: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly consent: Consent) {}
+
+  /**
+   * The Session has ended: a later Session of its App may adopt its group.
+   * Queued after any agent tab being opened, so that opening cannot claim the group again.
+   */
+  endSession(session: SessionRef): Promise<void> {
+    const ended = this.opening.then(() => void this.groups.delete(session.id));
+    this.opening = ended;
+    return ended;
+  }
+
+  /** The Daemon's link dropped, and every Session with it. */
+  endAllSessions(): void {
+    this.groups.clear();
+  }
 
   async navigate({ session, tabId, url }: NavigateParams): Promise<TabInfo> {
     enforce(await this.check(session, { action: "navigate", url }));
@@ -128,6 +148,13 @@ export class AgentTabs {
     return { tabs };
   }
 
+  /** Close one of the Session's agent tabs. Firefox removes the group with its last tab. */
+  async close({ session, tabId }: TabParams): Promise<void> {
+    const tab = await requireTab(tabId);
+    enforce(await this.check(session, { action: "close", tab }));
+    await browser.tabs.remove(tabId);
+  }
+
   /** The page's visible text, under Read consent for its Site, cut at MAX_TEXT_CHARS. */
   async text({ session, tabId }: TabParams): Promise<TextResult> {
     const result = await this.readPage(session, tabId, `(document.body ?? document.documentElement)?.innerText ?? ""`);
@@ -195,12 +222,32 @@ export class AgentTabs {
       return groupId;
     } catch {
       this.groups.delete(session.id);
+      this.made.delete(groupId);
       return undefined;
     }
   }
 
   /**
-   * A new background tab in the Session's agent tab group, which is made if needed.
+   * A group this extension made for the Session's App that no live Session owns
+   * and the user hasn't closed, oldest first, for the Session to adopt.
+   */
+  private async adoptableGroup(session: SessionRef): Promise<number | undefined> {
+    const owned = new Set(this.groups.values());
+    for (const [groupId, app] of this.made) {
+      if (app !== session.app || owned.has(groupId)) continue;
+      try {
+        await browser.tabGroups.get(groupId);
+        return groupId;
+      } catch {
+        this.made.delete(groupId);
+      }
+    }
+    return undefined;
+  }
+
+  /**
+   * A new background tab in the Session's agent tab group. A Session without one
+   * adopts a group its App left behind, or else a new group is made.
    * One at a time: two Sessions of one App must not both take the same group title,
    * and two calls of one Session must not each make a group.
    */
@@ -211,7 +258,11 @@ export class AgentTabs {
   }
 
   private async openAgentTabNow(session: SessionRef): Promise<browser.tabs.Tab> {
-    const groupId = await this.liveGroup(session);
+    let groupId = await this.liveGroup(session);
+    if (groupId === undefined) {
+      groupId = await this.adoptableGroup(session);
+      if (groupId !== undefined) this.groups.set(session.id, groupId);
+    }
     const windowId = groupId === undefined ? undefined : (await browser.tabGroups.get(groupId)).windowId;
     const tab = await browser.tabs.create({ url: "about:blank", active: false, ...(windowId ? { windowId } : {}) });
     if (groupId !== undefined) {
@@ -221,6 +272,7 @@ export class AgentTabs {
       const titles = (await browser.tabGroups.query({})).map((g) => g.title ?? "");
       await browser.tabGroups.update(created, { title: groupTitle(session.app, titles) });
       this.groups.set(session.id, created);
+      this.made.set(created, session.app);
     }
     return browser.tabs.get(tab.id!);
   }
