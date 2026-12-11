@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/readme-banner.png" alt="QuickBrownFox – AI browser control for Firefox" width="100%">
+  <img src="docs/assets/readme-banner.png" alt="QuickBrownFox – AI browser control for Firefox" width="75%">
 </p>
 
 # QuickBrownFox – AI browser control for Firefox
