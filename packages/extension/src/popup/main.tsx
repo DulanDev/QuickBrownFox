@@ -7,15 +7,11 @@
  */
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import type { ConsentView } from "../consent.ts";
 import type { LinkStatus } from "../daemon-link.ts";
 import { Audit } from "./audit.tsx";
 import { useBackground } from "./background.ts";
 import { Blocked, Grants, ReadAnySite, Requests } from "./consent.tsx";
 import { Connection } from "./pairing.tsx";
-
-/** What the lists show until the background page answers: nothing granted, nothing blocked. */
-const NOTHING_YET: ConsentView = { pending: [], grants: [], blocked: [], readAnySite: "off" };
 
 /** The header's short word for how the link to the Daemon stands; the Connection group says it in full. */
 function StatusPill({ status }: { status?: LinkStatus }) {
@@ -35,7 +31,9 @@ function StatusPill({ status }: { status?: LinkStatus }) {
 
 function Popup() {
   const { status, consent, audit, showConsent } = useBackground();
-  const lists = consent ?? NOTHING_YET;
+  // Lay out once, with everything the background page holds: a popup that grows
+  // as each answer arrives makes Firefox resize its panel under the user's pointer.
+  if (!status || !consent || !audit) return null;
   return (
     <>
       <header>
@@ -45,11 +43,11 @@ function Popup() {
       </header>
       <main>
         {/* A waiting agent comes first. */}
-        {consent && <Requests view={consent} show={showConsent} />}
+        <Requests view={consent} show={showConsent} />
         <Connection status={status} />
-        {consent && <ReadAnySite view={consent} show={showConsent} />}
-        <Grants view={lists} show={showConsent} />
-        <Blocked view={lists} show={showConsent} />
+        <ReadAnySite view={consent} show={showConsent} />
+        <Grants view={consent} show={showConsent} />
+        <Blocked view={consent} show={showConsent} />
         <Audit audit={audit} />
       </main>
     </>
