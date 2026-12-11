@@ -11,10 +11,18 @@
  * harness sets when it launches Firefox. The shipped extension has no test
  * channel of any kind.
  */
+import { readFileSync } from "node:fs";
 import type { Marionette } from "./marionette.ts";
 
-/** The toolbar widget id Firefox makes for the extension's button. */
-export const WIDGET_ID = "quickbrownfox_quickbrownfox-browser-action";
+const ADDON_ID: string = JSON.parse(
+  readFileSync(new URL("../packages/extension/src/manifest.json", import.meta.url), "utf8"),
+).browser_specific_settings.gecko.id;
+
+/**
+ * The toolbar widget id Firefox makes for the extension's button: the add-on
+ * id, lowercased, with every character outside [a-z0-9_-] replaced by "_".
+ */
+export const WIDGET_ID = `${ADDON_ID.toLowerCase().replace(/[^a-z0-9_-]/g, "_")}-browser-action`;
 
 export interface Popup {
   /** The text the popup shows, as a user sees it. */

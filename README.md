@@ -20,7 +20,11 @@ AI app ─stdio─▶ quickbrownfox (thin forwarder) ─▶ Daemon (one per user
 
 ## Install
 
-QuickBrownFox is not on npm or addons.mozilla.org yet, so for now you build it from source. You need Node.js 20 or later, pnpm and Firefox 142 or later.
+You need Node.js 20 or later and Firefox 142 or later.
+
+### 1. Load the extension
+
+The extension is not on addons.mozilla.org yet, so for now you build it from source, which also needs pnpm:
 
 ```bash
 git clone https://github.com/DulanDev/QuickBrownFox.git
@@ -30,18 +34,16 @@ git clone https://github.com/DulanDev/QuickBrownFox.git
 cd QuickBrownFox && pnpm install && pnpm build
 ```
 
-This builds the MCP server at `packages/daemon/dist/cli.js` and the extension in `packages/extension/dist/`.
-
-### 1. Load the extension
-
-Open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on…**, and choose `packages/extension/dist/manifest.json`. A temporary add-on stays until Firefox restarts.
+Then open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on…**, and choose `packages/extension/dist/manifest.json`. A temporary add-on stays until Firefox restarts.
 
 ### 2. Add the MCP server to your AI app
+
+The MCP server is the [`quickbrownfox`](https://www.npmjs.com/package/quickbrownfox) package on npm. Your AI app runs it with `npx`, so there is nothing else to install.
 
 For Claude Code:
 
 ```bash
-claude mcp add quickbrownfox -- node /path/to/QuickBrownFox/packages/daemon/dist/cli.js
+claude mcp add quickbrownfox -- npx -y quickbrownfox
 ```
 
 For apps configured by JSON (such as Claude Desktop):
@@ -50,8 +52,8 @@ For apps configured by JSON (such as Claude Desktop):
 {
   "mcpServers": {
     "quickbrownfox": {
-      "command": "node",
-      "args": ["/path/to/QuickBrownFox/packages/daemon/dist/cli.js"]
+      "command": "npx",
+      "args": ["-y", "quickbrownfox"]
     }
   }
 }
@@ -60,7 +62,7 @@ For apps configured by JSON (such as Claude Desktop):
 For OpenCode:
 
 ```bash
-opencode mcp add quickbrownfox -- node /path/to/QuickBrownFox/packages/daemon/dist/cli.js
+opencode mcp add quickbrownfox -- npx -y quickbrownfox
 ```
 
 Or add it to `opencode.jsonc` yourself:
@@ -72,7 +74,7 @@ Or add it to `opencode.jsonc` yourself:
     "servers": {
       "quickbrownfox": {
         "type": "local",
-        "command": ["node", "/path/to/QuickBrownFox/packages/daemon/dist/cli.js"]
+        "command": ["npx", "-y", "quickbrownfox"]
       }
     }
   }
@@ -82,7 +84,7 @@ Or add it to `opencode.jsonc` yourself:
 For GitHub Copilot CLI:
 
 ```bash
-copilot mcp add quickbrownfox -- node /path/to/QuickBrownFox/packages/daemon/dist/cli.js
+copilot mcp add quickbrownfox -- npx -y quickbrownfox
 ```
 
 For GitHub Copilot in VS Code, add it to `~/.copilot/mcp-config.json` for every workspace (the Copilot CLI reads this file too), or to `.mcp.json` at the root of one workspace:
@@ -92,13 +94,15 @@ For GitHub Copilot in VS Code, add it to `~/.copilot/mcp-config.json` for every 
   "mcpServers": {
     "quickbrownfox": {
       "type": "stdio",
-      "command": "node",
-      "args": ["/path/to/QuickBrownFox/packages/daemon/dist/cli.js"],
+      "command": "npx",
+      "args": ["-y", "quickbrownfox"],
       "tools": ["*"]
     }
   }
 }
 ```
+
+To run the server you built from source instead, use `node /path/to/QuickBrownFox/packages/daemon/dist/cli.js` as the command.
 
 ### 3. Pair
 
