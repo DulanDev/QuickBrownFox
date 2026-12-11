@@ -1,0 +1,373 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-11T15:00:00Z",
+  "title": "Design System: QuickBrownFox",
+  "extensions": {
+    "colorMeta": {
+      "fox": {
+        "role": "primary",
+        "displayName": "Fox Orange",
+        "canonical": "#E8501A",
+        "tonalRamp": [
+          "#3A1305",
+          "#5E1F08",
+          "#8A2D0C",
+          "#B03A0C",
+          "#C9430F",
+          "#E8501A",
+          "#F0703F",
+          "#FDEEE6"
+        ]
+      },
+      "accent": {
+        "role": "primary",
+        "displayName": "Deep Fox",
+        "canonical": "#C9430F",
+        "tonalRamp": [
+          "#3A1305",
+          "#5E1F08",
+          "#8A2D0C",
+          "#B03A0C",
+          "#C9430F",
+          "#E8501A",
+          "#F0703F",
+          "#FDEEE6"
+        ]
+      },
+      "accent-text": {
+        "role": "primary",
+        "displayName": "Ember Text",
+        "canonical": "#B03A0C"
+      },
+      "accent-tint": {
+        "role": "primary",
+        "displayName": "Fox Blush",
+        "canonical": "#FDEEE6"
+      },
+      "accent-dark": {
+        "role": "primary",
+        "displayName": "Lifted Fox",
+        "canonical": "#F0703F"
+      },
+      "accent-ink-dark": {
+        "role": "primary",
+        "displayName": "Night Ink",
+        "canonical": "#1C1B1A"
+      },
+      "fox-cream": {
+        "role": "tertiary",
+        "displayName": "Fox Cream (mark only)",
+        "canonical": "#FFF4E8"
+      },
+      "fox-brown": {
+        "role": "tertiary",
+        "displayName": "Fox Brown (mark only)",
+        "canonical": "#2B1A0E"
+      },
+      "ground": {
+        "role": "neutral",
+        "displayName": "Warm Ground",
+        "canonical": "#F5F3F1",
+        "tonalRamp": [
+          "#1C1B1A",
+          "#2A2827",
+          "#3A3735",
+          "#6B625C",
+          "#A8A09A",
+          "#D6CFC8",
+          "#E7E2DD",
+          "#F5F3F1"
+        ]
+      },
+      "group": {
+        "role": "neutral",
+        "displayName": "Group White",
+        "canonical": "#FFFFFF"
+      },
+      "line": {
+        "role": "neutral",
+        "displayName": "Hairline",
+        "canonical": "#E7E2DD"
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Ink",
+        "canonical": "#1F1A17",
+        "tonalRamp": [
+          "#1C1B1A",
+          "#2A2827",
+          "#3A3735",
+          "#6B625C",
+          "#A8A09A",
+          "#D6CFC8",
+          "#E7E2DD",
+          "#F5F3F1"
+        ]
+      },
+      "soft": {
+        "role": "neutral",
+        "displayName": "Soft Grey",
+        "canonical": "#6B625C"
+      },
+      "control": {
+        "role": "neutral",
+        "displayName": "Control",
+        "canonical": "#FFFFFF"
+      },
+      "control-line": {
+        "role": "neutral",
+        "displayName": "Control Line",
+        "canonical": "#D6CFC8"
+      },
+      "control-hover": {
+        "role": "neutral",
+        "displayName": "Control Hover",
+        "canonical": "#F7F4F1"
+      },
+      "idle-tint": {
+        "role": "neutral",
+        "displayName": "Idle Tint",
+        "canonical": "#EFEBE7"
+      },
+      "ok": {
+        "role": "secondary",
+        "displayName": "Go Green",
+        "canonical": "#176F31",
+        "tonalRamp": [
+          "#001908",
+          "#1F3A26",
+          "#00542A",
+          "#176F31",
+          "#3F9C6B",
+          "#4CC26A",
+          "#95E8B6",
+          "#E6F4EA"
+        ]
+      },
+      "ok-tint": {
+        "role": "secondary",
+        "displayName": "Go Green Tint",
+        "canonical": "#E6F4EA"
+      },
+      "warn": {
+        "role": "secondary",
+        "displayName": "Ochre",
+        "canonical": "#7A5A00",
+        "tonalRamp": [
+          "#1B0F04",
+          "#3A3220",
+          "#5B4300",
+          "#7A5A00",
+          "#A2815D",
+          "#D9A93A",
+          "#EDCDA8",
+          "#F6EFD9"
+        ]
+      },
+      "warn-tint": {
+        "role": "secondary",
+        "displayName": "Ochre Tint",
+        "canonical": "#F6EFD9"
+      },
+      "accent-hover": {
+        "role": "primary",
+        "displayName": "Ember",
+        "canonical": "#B03A0C"
+      },
+      "accent-hover-dark": {
+        "role": "primary",
+        "displayName": "Ember (dark)",
+        "canonical": "#FF8A5C"
+      }
+    },
+    "typographyMeta": {
+      "title": {
+        "displayName": "Title",
+        "purpose": "The product name in the header, once."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Sentences, list items, state lines."
+      },
+      "body-strong": {
+        "displayName": "Body strong",
+        "purpose": "Button text and the request sentence in the urgent group."
+      },
+      "field-label": {
+        "displayName": "Field label",
+        "purpose": "Labels above inputs (Pairing code, Block a site)."
+      },
+      "group-label": {
+        "displayName": "Group label",
+        "purpose": "Uppercase soft-grey heading of each group; the section heading itself, not an eyebrow."
+      },
+      "pill": {
+        "displayName": "Pill",
+        "purpose": "The header status word."
+      },
+      "code-entry": {
+        "displayName": "Code entry",
+        "purpose": "The 6-digit Pairing code field only."
+      },
+      "meta": {
+        "displayName": "Meta",
+        "purpose": "Audit time, app and Session."
+      },
+      "mono": {
+        "displayName": "Mono",
+        "purpose": "The audit command itself; the Site and result stay in the body font."
+      }
+    },
+    "shadows": [
+      {
+        "name": "group-rest",
+        "value": "0 1px 2px rgb(31 26 23 / 6%)",
+        "purpose": "Every group card in light mode; none in dark."
+      }
+    ],
+    "motion": [],
+    "breakpoints": [
+      {
+        "name": "popup",
+        "value": "340px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Answers a request or submits a form (Allow Read, Pair). One per group at most.",
+      "html": "<button class=\"ds-btn-primary\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M20 6 9 17l-5-5\"/></svg>Allow Read</button>",
+      "css": ".ds-btn-primary { display: inline-flex; align-items: center; gap: 5px; font: 550 13px/1.45 system-ui, sans-serif; color: #fff; background: #c9430f; border: 1px solid #c9430f; border-radius: 7px; padding: 5px 11px; cursor: pointer; } .ds-btn-primary:hover { background: #b03a0c; border-color: #b03a0c; } .ds-btn-primary:focus-visible { outline: 2px solid #c9430f; outline-offset: 2px; } @media (prefers-color-scheme: dark) { .ds-btn-primary { color: #1c1b1a; background: #f0703f; border-color: #f0703f; } .ds-btn-primary:hover { background: #ff8a5c; border-color: #ff8a5c; } .ds-btn-primary:focus-visible { outline-color: #f0703f; } }"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Mode and secondary actions (Un-pair, Until Firefox closes, Always, Turn off), with a 14px icon.",
+      "html": "<button class=\"ds-btn-secondary\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M12 6v6l4 2\"/></svg>Until Firefox closes</button>",
+      "css": ".ds-btn-secondary { display: inline-flex; align-items: center; gap: 5px; font: 550 13px/1.45 system-ui, sans-serif; color: #1f1a17; background: #fff; border: 1px solid #d6cfc8; border-radius: 7px; padding: 5px 11px; cursor: pointer; } .ds-btn-secondary:hover { background: #f7f4f1; } .ds-btn-secondary:focus-visible { outline: 2px solid #c9430f; outline-offset: 2px; } @media (prefers-color-scheme: dark) { .ds-btn-secondary { color: #f2eeea; background: #333130; border-color: #4a4644; } .ds-btn-secondary:hover { background: #3a3836; } }"
+    },
+    {
+      "name": "Row Action",
+      "kind": "button",
+      "refersTo": "button-row",
+      "description": "Text-only action at the end of a list row (Deny, Revoke, Unblock, Block).",
+      "html": "<button class=\"ds-btn-row\" aria-label=\"Revoke developer.mozilla.org\">Revoke</button>",
+      "css": ".ds-btn-row { font: 550 13px/1.45 system-ui, sans-serif; color: #1f1a17; background: #fff; border: 1px solid #d6cfc8; border-radius: 7px; padding: 3px 9px; cursor: pointer; } .ds-btn-row:hover { background: #f7f4f1; } .ds-btn-row:focus-visible { outline: 2px solid #c9430f; outline-offset: 2px; } .ds-btn-row:disabled { opacity: 0.55; cursor: default; } @media (prefers-color-scheme: dark) { .ds-btn-row { color: #f2eeea; background: #333130; border-color: #4a4644; } .ds-btn-row:hover { background: #3a3836; } }"
+    },
+    {
+      "name": "Text Input",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "Labelled field paired with its submit button (Block a site).",
+      "html": "<label class=\"ds-label\" for=\"ds-site\">Block a site</label><input class=\"ds-input\" id=\"ds-site\" placeholder=\"example.com\">",
+      "css": ".ds-label { display: block; margin-bottom: 6px; font: 600 13px system-ui, sans-serif; color: #1f1a17; } .ds-input { font: 13px/1.45 system-ui, sans-serif; color: #1f1a17; background: #fff; border: 1px solid #d6cfc8; border-radius: 7px; padding: 5px 9px; } .ds-input::placeholder { color: #6b625c; } .ds-input:focus-visible { border-color: #c9430f; outline: 2px solid #c9430f; outline-offset: 0; } @media (prefers-color-scheme: dark) { .ds-label { color: #f2eeea; } .ds-input { color: #f2eeea; background: #333130; border-color: #4a4644; } .ds-input::placeholder { color: #a8a09a; } }"
+    },
+    {
+      "name": "Pairing Code Input",
+      "kind": "input",
+      "refersTo": "input-code",
+      "description": "The 6-digit Pairing code, spaced and tabular so it reads as a code.",
+      "html": "<input class=\"ds-input-code\" aria-label=\"Pairing code\" value=\"123456\">",
+      "css": ".ds-input-code { font: 16px/1.45 system-ui, sans-serif; letter-spacing: 0.2em; font-variant-numeric: tabular-nums; color: #1f1a17; background: #fff; border: 1px solid #d6cfc8; border-radius: 7px; padding: 5px 9px; } .ds-input-code:focus-visible { border-color: #c9430f; outline: 2px solid #c9430f; outline-offset: 0; }"
+    },
+    {
+      "name": "Status Pill",
+      "kind": "chip",
+      "refersTo": "pill-ok",
+      "description": "Header status word in its tone: ok, warn or idle.",
+      "html": "<span class=\"ds-pill ds-pill-ok\">Connected</span> <span class=\"ds-pill ds-pill-warn\">Refused</span> <span class=\"ds-pill\">Not connected</span>",
+      "css": ".ds-pill { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px; font: 550 12px system-ui, sans-serif; color: #6b625c; background: #efebe7; } .ds-pill::before { content: \"\"; width: 7px; height: 7px; border-radius: 50%; background: currentColor; } .ds-pill-ok { color: #176f31; background: #e6f4ea; } .ds-pill-warn { color: #7a5a00; background: #f6efd9; }"
+    },
+    {
+      "name": "Group",
+      "kind": "card",
+      "refersTo": "group",
+      "description": "A white card named by its uppercase label, with hairline rows.",
+      "html": "<section class=\"ds-group\"><h2 class=\"ds-group-label\">Sites agents may read</h2><ul class=\"ds-list\"><li><span>developer.mozilla.org</span><button class=\"ds-btn-row-inline\">Revoke</button></li><li><span>news.ycombinator.com</span><button class=\"ds-btn-row-inline\">Revoke</button></li></ul></section>",
+      "css": ".ds-group { font: 13px/1.45 system-ui, sans-serif; color: #1f1a17; background: #fff; border: 1px solid #e7e2dd; border-radius: 10px; box-shadow: 0 1px 2px rgb(31 26 23 / 6%); padding: 0 12px 10px; width: 318px; } .ds-group-label { margin: 0; padding: 9px 0 4px; font-size: 11px; font-weight: 650; letter-spacing: 0.04em; text-transform: uppercase; color: #6b625c; } .ds-list { list-style: none; margin: 0; padding: 0; } .ds-list li { display: flex; align-items: center; gap: 6px; padding: 6px 0; border-top: 1px solid #e7e2dd; } .ds-list li:first-child { border-top: 0; } .ds-list li > span { flex: 1; } .ds-btn-row-inline { font: 550 13px system-ui, sans-serif; color: #1f1a17; background: #fff; border: 1px solid #d6cfc8; border-radius: 7px; padding: 3px 9px; }"
+    },
+    {
+      "name": "Request Group",
+      "kind": "custom",
+      "refersTo": "group",
+      "description": "The urgent group: first, accent border and label, request on its own line, Allow Read primary and Deny plain.",
+      "html": "<section class=\"ds-urgent\"><h2>Requests</h2><p class=\"ds-req\">Claude Code asks to read github.com</p><div class=\"ds-req-row\"><button class=\"ds-u-primary\">Allow Read</button><button class=\"ds-u-plain\">Deny</button></div></section>",
+      "css": ".ds-urgent { font: 13px/1.45 system-ui, sans-serif; color: #1f1a17; background: #fff; border: 1px solid #c9430f; border-radius: 10px; padding: 0 12px 10px; width: 318px; } .ds-urgent h2 { margin: 0; padding: 9px 0 4px; font-size: 11px; font-weight: 650; letter-spacing: 0.04em; text-transform: uppercase; color: #b03a0c; } .ds-req { margin: 4px 0; font-weight: 550; } .ds-req-row { display: flex; gap: 6px; } .ds-u-primary, .ds-u-plain { font: 550 13px system-ui, sans-serif; border-radius: 7px; padding: 3px 9px; cursor: pointer; } .ds-u-primary { color: #fff; background: #c9430f; border: 1px solid #c9430f; } .ds-u-plain { color: #1f1a17; background: #fff; border: 1px solid #d6cfc8; } .ds-u-plain:hover { background: #f7f4f1; } .ds-u-primary:hover { background: #b03a0c; border-color: #b03a0c; }"
+    },
+    {
+      "name": "State Line",
+      "kind": "custom",
+      "refersTo": "group",
+      "description": "Tone icon at 14px then the sentence: how something stands.",
+      "html": "<p class=\"ds-state\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#176f31\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"m9 12 2 2 4-4\"/></svg><span>Paired. AI apps on this computer can use this Firefox profile.</span></p>",
+      "css": ".ds-state { display: flex; align-items: flex-start; gap: 7px; margin: 4px 0; font: 13px/1.45 system-ui, sans-serif; color: #1f1a17; } .ds-state svg { flex: none; margin-top: 2px; }"
+    },
+    {
+      "name": "Audit Entry",
+      "kind": "custom",
+      "refersTo": "group",
+      "description": "Meta line, then the command in mono followed by the Site and result in the body font.",
+      "html": "<ol class=\"ds-audit\"><li><div class=\"ds-meta\">14:02 · Claude Code · Session 3f9a</div><div><code>snapshot</code> · github.com · ok</div></li><li class=\"ds-fail\"><div class=\"ds-meta\">14:01 · Claude Code · Session 3f9a</div><div><code>click e12</code> · github.com · failed</div></li></ol>",
+      "css": ".ds-audit { list-style: none; margin: 0; padding: 0; width: 294px; font: 13px/1.45 system-ui, sans-serif; color: #1f1a17; } .ds-audit li { padding: 5px 0; border-top: 1px solid #e7e2dd; } .ds-audit li:first-child { border-top: 0; } .ds-meta { color: #6b625c; font-size: 11px; font-variant-numeric: tabular-nums; } .ds-audit code { font-family: ui-monospace, 'SF Mono', Menlo, monospace; font-size: 12px; } .ds-fail div:last-child { color: #7a5a00; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Trusted Panel",
+    "overview": "The popup plays the category standard straight, at the finish of the best password-manager extension panels: grouped white rows on a quiet warm-grey ground, one fox-orange accent, the system's own UI font. It refuses novelty on purpose. The user opens it for a few seconds over whatever page they are on, so the system optimises for recognition: it should look like it belongs among well-made browser panels, and every state should read in one glance.\n\nDensity is compact (13px body, 340px wide, 10px gaps between groups) but never cramped; each group is a white card with a hairline border, named by a small uppercase label that sits directly above its content. A waiting agent's request comes first and is the only group that carries the accent border. Colour carries meaning only through a three-tone state vocabulary (ok green, idle grey, warning ochre), always paired with an icon and words.\n\nLight and dark follow the system. Dark mode is the same structure, flat (no shadow), with a lifted accent and dark text on it.",
+    "keyCharacteristics": [
+      "Grouped cards on a quiet ground; hairlines, not shadows, separate rows.",
+      "Fox orange is the one accent; the logo keeps its own orange, text-bearing surfaces use a deeper one.",
+      "System UI type throughout; monospace only for audit commands.",
+      "State is icon + tone colour + plain words, never colour alone.",
+      "Every label and accessible name is fixed by end-to-end tests: layout may change, words may not."
+    ],
+    "rules": [
+      {
+        "name": "The One Accent Rule",
+        "body": "Orange appears only on the primary action of a request or form (Allow Read, Pair), the focus ring, and the urgent group's border and label. Everything else is neutral or a state tone.",
+        "section": "colors"
+      },
+      {
+        "name": "The Mark Keeps Its Orange Rule",
+        "body": "#E8501A belongs to the logo. Any orange that carries or sits behind text uses the accent tokens, which pass WCAG AA.",
+        "section": "colors"
+      },
+      {
+        "name": "The No Nudge Rule",
+        "body": "Controls that widen consent (Until Firefox closes, Always) are secondary buttons, never primary. The accent marks answering, not granting more.",
+        "section": "colors"
+      },
+      {
+        "name": "The Code Is Code Rule",
+        "body": "Monospace appears only on the command an agent ran, set as `code`. The Site and the result beside it stay prose; nothing else is set in mono.",
+        "section": "typography"
+      },
+      {
+        "name": "The Hairline Rule",
+        "body": "Separation is a 1px line in the hairline colour: between groups and ground, between rows, above a second label. No heavier shadows, no filled dividers.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do keep every visible label and accessible name exactly as it is; end-to-end tests read them.",
+      "Do put the Requests group first whenever a request is pending, and give only it the accent border.",
+      "Do say every state with icon, tone colour and words together.",
+      "Do use the accent tokens (#C9430F light, #F0703F with dark text in dark) for any orange that carries text.",
+      "Do follow the system light/dark setting with the paired dark tokens.",
+      "Do keep type to the system UI font and its weights; mono only for the audit command itself.",
+      "Do express hover as a token colour that keeps AA with its text, not as a filter."
+    ],
+    "donts": [
+      "Don't load remote fonts, images or scripts; the extension ships with the default CSP and AMO rules.",
+      "Don't put white text on #E8501A or use it outside the mark.",
+      "Don't add a second accent colour or make a consent-widening control primary.",
+      "Don't put icons on row actions (Deny, Revoke, Unblock, Block).",
+      "Don't add inner scroll areas; the popup scrolls once.",
+      "Don't separate rows with shadows or filled bars; use the hairline."
+    ]
+  }
+}

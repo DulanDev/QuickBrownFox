@@ -11,6 +11,7 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "dev": "node scripts/dev.mjs",
+    "lint:extension": "node scripts/lint-extension.mjs",
     "typecheck": "pnpm -r typecheck && tsc -p tsconfig.json",
     "test": "vitest run",
     "test:unit": "vitest run --project unit",
