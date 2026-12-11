@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/assets/readme-banner.png" alt="QuickBrownFox – AI browser control for Firefox" width="100%">
+</p>
+
 # QuickBrownFox – AI browser control for Firefox
 
 QuickBrownFox is an [MCP](https://modelcontextprotocol.io) server and a browser extension that let AI apps, such as Claude Code or Claude Desktop, read pages in **your own Firefox**, with your sign-ins and tabs, under your control.
