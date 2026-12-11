@@ -36,11 +36,6 @@ The extension applies these whatever the daemon asks:
 - Output never echoes typed text, and it is capped.
 - `eval` stays off until the user turns it on.
 
-## Naming
-
-- The product name is **QuickBrownFox**, and the npm package is `quickbrownfox`.
-- "Firefox" appears only in the form "… for Firefox", as Mozilla's trademark rules require. The store listing is "QuickBrownFox – AI browser control for Firefox".
-
 ## Tests
 
 - Drive a real Firefox with `web-ext run` and a temporary profile.
