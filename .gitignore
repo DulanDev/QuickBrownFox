@@ -10,3 +10,6 @@ dist/
 # Copied from the repo root by the build, for npm
 packages/daemon/README.md
 packages/daemon/LICENSE
+
+# pnpm dev: its Firefox profile and Daemon home
+.dev/
