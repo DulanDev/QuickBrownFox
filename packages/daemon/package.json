@@ -4,10 +4,37 @@
   "description": "QuickBrownFox – AI browser control for Firefox. MCP server.",
   "license": "MIT",
   "author": "Dulan Katukurundage <hello@dulan.me>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/DulanDev/QuickBrownFox.git",
+    "directory": "packages/daemon"
+  },
+  "homepage": "https://github.com/DulanDev/QuickBrownFox#readme",
+  "bugs": {
+    "url": "https://github.com/DulanDev/QuickBrownFox/issues"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "firefox",
+    "browser-automation",
+    "ai-agents",
+    "claude",
+    "cursor",
+    "browser-extension",
+    "opencode",
+    "github-copilot"
+  ],
   "type": "module",
-  "bin": { "quickbrownfox": "dist/cli.js" },
-  "files": ["dist"],
-  "scripts": { "typecheck": "tsc -p tsconfig.json" },
+  "bin": {
+    "quickbrownfox": "dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
     "ws": "^8.18.3",

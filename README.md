@@ -1,0 +1,156 @@
+# QuickBrownFox – AI browser control for Firefox
+
+QuickBrownFox is an [MCP](https://modelcontextprotocol.io) server and a browser extension that let AI apps, such as Claude Code or Claude Desktop, read pages in **your own Firefox**, with your sign-ins and tabs, under your control.
+
+> **Early preview (0.1).** Agents can open pages, move between them, read text, take accessibility snapshots and list tabs. Interaction (click, type, fill) and screenshots are planned next.
+
+## How it works
+
+```
+AI app ─stdio─▶ quickbrownfox (thin forwarder) ─▶ Daemon (one per user) ─▶ QuickBrownFox extension in Firefox
+```
+
+- Each AI app starts `quickbrownfox` as an MCP server. It starts one shared Daemon in the background, so several apps can use the same Firefox at once, each in its own tab group.
+- The extension connects to the Daemon over loopback only and trusts it only after you pair them.
+- The MCP server has one tool, `browser`, which takes command lines such as `goto example.com` or `snapshot -i`. Run `help` for the list.
+
+## Install
+
+QuickBrownFox is not on npm or addons.mozilla.org yet, so for now you build it from source. You need Node.js 20 or later, pnpm and Firefox 142 or later.
+
+```bash
+git clone https://github.com/DulanDev/QuickBrownFox.git
+```
+
+```bash
+cd QuickBrownFox && pnpm install && pnpm build
+```
+
+This builds the MCP server at `packages/daemon/dist/cli.js` and the extension in `packages/extension/dist/`.
+
+### 1. Load the extension
+
+Open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on…**, and choose `packages/extension/dist/manifest.json`. A temporary add-on stays until Firefox restarts.
+
+### 2. Add the MCP server to your AI app
+
+For Claude Code:
+
+```bash
+claude mcp add quickbrownfox -- node /path/to/QuickBrownFox/packages/daemon/dist/cli.js
+```
+
+For apps configured by JSON (such as Claude Desktop):
+
+```json
+{
+  "mcpServers": {
+    "quickbrownfox": {
+      "command": "node",
+      "args": ["/path/to/QuickBrownFox/packages/daemon/dist/cli.js"]
+    }
+  }
+}
+```
+
+For OpenCode:
+
+```bash
+opencode mcp add quickbrownfox -- node /path/to/QuickBrownFox/packages/daemon/dist/cli.js
+```
+
+Or add it to `opencode.jsonc` yourself:
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "quickbrownfox": {
+        "type": "local",
+        "command": ["node", "/path/to/QuickBrownFox/packages/daemon/dist/cli.js"]
+      }
+    }
+  }
+}
+```
+
+For GitHub Copilot CLI:
+
+```bash
+copilot mcp add quickbrownfox -- node /path/to/QuickBrownFox/packages/daemon/dist/cli.js
+```
+
+For GitHub Copilot in VS Code, add it to `~/.copilot/mcp-config.json` for every workspace (the Copilot CLI reads this file too), or to `.mcp.json` at the root of one workspace:
+
+```json
+{
+  "mcpServers": {
+    "quickbrownfox": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["/path/to/QuickBrownFox/packages/daemon/dist/cli.js"],
+      "tools": ["*"]
+    }
+  }
+}
+```
+
+### 3. Pair
+
+The first time an agent uses the browser, the call fails with a short Pairing code. Click the QuickBrownFox button in the Firefox toolbar and type the code into the popup. Pairing is done once per computer and Firefox profile.
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `goto <url>` | Open a URL in the session's agent tab and wait for it to load |
+| `back`, `forward`, `reload` | Move in the current tab's history |
+| `get url\|title\|text` | Read the current tab's URL, title or visible text |
+| `snapshot [-i] [--depth <n>]` | Outline the page's accessible elements, with a Ref (such as `e12`) on each element you can act on |
+| `tab list`, `tab select <id>` | List the tabs, or choose the one later commands read |
+| `status` | Check that the extension is connected |
+| `help [command]` | List the commands, or show how to use one |
+
+One call can hold several commands, one per line. They run in order, and the call stops at the first error.
+
+## You stay in control
+
+The extension enforces these rules, whatever the Daemon or an agent asks:
+
+- **Pairing.** The extension talks only to the Daemon you paired it with, and refuses any message that is not correctly signed.
+- **Per-site consent.** Agents read a site's pages only after you allow that site in the popup. You can instead turn on *Read any site*, until Firefox closes or always. Only you can widen consent, in the popup.
+- **Blocked sites.** Sites you block are off limits, even under *Read any site*.
+- **Agent tabs.** Agents open their own tabs, in a tab group named after the AI app. They may read your own tabs, with consent, but never act on them.
+- **Off-limits pages.** QuickBrownFox works only on `http(s)` pages. It never touches `about:` pages, extension pages or the add-ons store.
+- **Audit log.** Every call is recorded with the app and session that made it. You can view the log from the popup.
+- **Local only.** Nothing leaves your computer. The Daemon and the extension talk over loopback, and QuickBrownFox collects no data.
+
+## Configuration
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `QUICKBROWNFOX_HOME` | `~/.quickbrownfox` | Where the Daemon keeps its state, Pairing and log |
+| `QUICKBROWNFOX_PORT` | `8089` | Loopback port the extension connects to |
+
+## Development
+
+```bash
+pnpm typecheck
+```
+
+```bash
+pnpm test:unit
+```
+
+```bash
+pnpm test:e2e
+```
+
+The end-to-end tests drive a real Firefox with `web-ext`, in a temporary profile and home folder. Set `QBF_FIREFOX` to choose the Firefox binary, and `QBF_HEADFUL=1` to watch it. [AGENTS.md](AGENTS.md) describes the architecture, [GLOSSARY.md](GLOSSARY.md) the terms, and [docs/adr](docs/adr) the main decisions.
+
+## License
+
+[MIT](LICENSE), except `e2e/fixtures/snapshot/wikipedia.html`. That test page is a copy of a Wikipedia article, text by its contributors, under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). The file names its source.
+
+Firefox is a trademark of the Mozilla Foundation. QuickBrownFox is not made or endorsed by Mozilla.
