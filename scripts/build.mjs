@@ -33,6 +33,8 @@ async function buildExtension() {
   const src = `${root}packages/extension/src`;
   const out = `${root}packages/extension/dist`;
   const { version } = pkg("extension");
+  // Checked before the old build is removed, so a bad value leaves it as it was.
+  const port = daemonPort();
   await rm(out, { recursive: true, force: true });
   await mkdir(out, { recursive: true });
   await build({
@@ -51,9 +53,30 @@ async function buildExtension() {
   const manifest = JSON.parse(await readFile(`${src}/manifest.json`, "utf8"));
   manifest.version = version;
   await writeFile(`${out}/manifest.json`, JSON.stringify(manifest, null, 2));
-  for (const file of ["config.json", "popup.html", "popup.css", "icon.svg"]) {
+  for (const file of ["popup.html", "popup.css", "icon.svg"]) {
     await cp(`${src}/${file}`, `${out}/${file}`);
   }
+  const config = JSON.parse(await readFile(`${src}/config.json`, "utf8"));
+  if (port !== undefined) {
+    config.daemonPort = port;
+    console.log(`extension built for the Daemon on port ${port} (QUICKBROWNFOX_PORT)`);
+  }
+  await writeFile(`${out}/config.json`, JSON.stringify(config));
+}
+
+/**
+ * The Daemon port to build the extension for: `QUICKBROWNFOX_PORT`, the same
+ * setting the Daemon reads, so a rebuild keeps the extension pointed at it.
+ * Unset, the extension keeps its packaged default.
+ */
+function daemonPort() {
+  const raw = process.env.QUICKBROWNFOX_PORT;
+  if (!raw) return undefined;
+  const port = Number(raw);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error(`QUICKBROWNFOX_PORT must be a port number, not "${raw}"`);
+  }
+  return port;
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
