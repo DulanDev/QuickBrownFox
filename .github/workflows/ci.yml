@@ -24,7 +24,7 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test:unit
       - name: Lint the extension for addons.mozilla.org
-        run: pnpm exec web-ext lint --source-dir packages/extension/dist --warnings-as-errors
+        run: pnpm lint:extension
 
   e2e:
     name: End-to-end tests (Firefox)

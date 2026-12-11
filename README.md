@@ -159,6 +159,12 @@ pnpm test:unit
 pnpm test:e2e
 ```
 
+```bash
+pnpm lint:extension
+```
+
+This lints the built extension the way addons.mozilla.org does. It fails on any error or warning except two known ones in react-dom (its `dangerouslySetInnerHTML` support, which the popup never uses); mention those in the reviewer notes of each AMO submission.
+
 The end-to-end tests drive a real Firefox with `web-ext`, in a temporary profile and home folder. Set `QBF_FIREFOX` to choose the Firefox binary, and `QBF_HEADFUL=1` to watch it. [AGENTS.md](AGENTS.md) describes the architecture, [GLOSSARY.md](GLOSSARY.md) the terms, and [docs/adr](docs/adr) the main decisions.
 
 ## License
