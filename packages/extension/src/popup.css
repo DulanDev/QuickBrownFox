@@ -55,8 +55,14 @@
   box-sizing: border-box;
 }
 
+/*
+ * A fixed size, Firefox's largest popup height: the panel opens at its final
+ * size before React renders, and never resizes under the pointer. Longer
+ * content scrolls inside it.
+ */
 body {
   width: 340px;
+  min-height: 600px;
   margin: 0;
   background: var(--ground);
   color: var(--ink);
