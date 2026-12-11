@@ -5,7 +5,7 @@
   "version": "0.0.0",
   "browser_specific_settings": {
     "gecko": {
-      "id": "quickbrownfox@quickbrownfox",
+      "id": "quickbrownfox@dulan.me",
       "strict_min_version": "142.0",
       "data_collection_permissions": {
         "required": ["none"]
