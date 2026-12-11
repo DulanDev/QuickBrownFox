@@ -1,5 +1,5 @@
 {
-  "name": "quickbrownfox",
+  "name": "@quickbrownfox/mcp",
   "version": "0.1.0",
   "description": "QuickBrownFox – AI browser control for Firefox. MCP server.",
   "license": "MIT",
@@ -28,6 +28,9 @@
   "type": "module",
   "bin": {
     "quickbrownfox": "dist/cli.js"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "files": [
     "dist"
