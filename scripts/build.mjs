@@ -11,7 +11,7 @@ export async function buildAll() {
   await Promise.all([buildDaemon(), buildExtension()]);
 }
 
-async function buildDaemon() {
+export async function buildDaemon() {
   const { version } = pkg("daemon");
   await build({
     entryPoints: [`${root}packages/daemon/src/cli.ts`],
@@ -33,39 +33,49 @@ async function buildDaemon() {
   }
 }
 
-async function buildExtension() {
-  const src = `${root}packages/extension/src`;
-  const out = `${root}packages/extension/dist`;
-  const { version } = pkg("extension");
+export async function buildExtension() {
   // Checked before the old build is removed, so a bad value leaves it as it was.
   const port = daemonPort();
-  await rm(out, { recursive: true, force: true });
-  await mkdir(out, { recursive: true });
-  await build({
-    entryPoints: [
-      `${src}/background.ts`,
-      `${src}/popup.ts`,
-      // The Snapshot engine, injected into pages by the background page.
-      { in: `${src}/snapshot/content.ts`, out: "snapshot" },
-    ],
-    outdir: out,
-    bundle: true,
-    format: "iife",
-    target: "firefox142",
-    logLevel: "warning",
-  });
-  const manifest = JSON.parse(await readFile(`${src}/manifest.json`, "utf8"));
+  await rm(extensionOut, { recursive: true, force: true });
+  await mkdir(extensionOut, { recursive: true });
+  await build(extensionScripts);
+  await writeExtensionFiles(port);
+  if (port !== undefined) console.log(`extension built for the Daemon on port ${port} (QUICKBROWNFOX_PORT)`);
+}
+
+export const extensionSrc = `${root}packages/extension/src`;
+export const extensionOut = `${root}packages/extension/dist`;
+
+/** The esbuild options for the extension's scripts. */
+export const extensionScripts = {
+  entryPoints: [
+    `${extensionSrc}/background.ts`,
+    `${extensionSrc}/popup.ts`,
+    // The Snapshot engine, injected into pages by the background page.
+    { in: `${extensionSrc}/snapshot/content.ts`, out: "snapshot" },
+  ],
+  outdir: extensionOut,
+  bundle: true,
+  format: "iife",
+  target: "firefox142",
+  logLevel: "warning",
+};
+
+/** The files the extension ships as they are, copied from its source folder. */
+export const extensionStaticFiles = ["popup.html", "popup.css", "icon.svg"];
+
+/** Writes the manifest, config and static files next to the built scripts. */
+export async function writeExtensionFiles(port = daemonPort()) {
+  const { version } = pkg("extension");
+  const manifest = JSON.parse(await readFile(`${extensionSrc}/manifest.json`, "utf8"));
   manifest.version = version;
-  await writeFile(`${out}/manifest.json`, JSON.stringify(manifest, null, 2));
-  for (const file of ["popup.html", "popup.css", "icon.svg"]) {
-    await cp(`${src}/${file}`, `${out}/${file}`);
+  await writeFile(`${extensionOut}/manifest.json`, JSON.stringify(manifest, null, 2));
+  for (const file of extensionStaticFiles) {
+    await cp(`${extensionSrc}/${file}`, `${extensionOut}/${file}`);
   }
-  const config = JSON.parse(await readFile(`${src}/config.json`, "utf8"));
-  if (port !== undefined) {
-    config.daemonPort = port;
-    console.log(`extension built for the Daemon on port ${port} (QUICKBROWNFOX_PORT)`);
-  }
-  await writeFile(`${out}/config.json`, JSON.stringify(config));
+  const config = JSON.parse(await readFile(`${extensionSrc}/config.json`, "utf8"));
+  if (port !== undefined) config.daemonPort = port;
+  await writeFile(`${extensionOut}/config.json`, JSON.stringify(config));
 }
 
 /**
@@ -73,7 +83,7 @@ async function buildExtension() {
  * setting the Daemon reads, so a rebuild keeps the extension pointed at it.
  * Unset, the extension keeps its packaged default.
  */
-function daemonPort() {
+export function daemonPort() {
   const raw = process.env.QUICKBROWNFOX_PORT;
   if (!raw) return undefined;
   const port = Number(raw);
