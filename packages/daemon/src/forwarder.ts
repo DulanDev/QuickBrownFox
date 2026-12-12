@@ -52,6 +52,9 @@ export async function runForwarder(): Promise<void> {
   );
 
   await server.connect(new StdioServerTransport());
+  // An App quits by closing our stdin. The open link to the Daemon would keep this
+  // process alive after that, so leave: the Daemon ends the Session when the link drops.
+  process.stdin.once("end", () => process.exit(0));
 }
 
 /** Return a running Daemon's info, starting a Daemon if none answers. */
