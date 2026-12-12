@@ -201,7 +201,7 @@ export class AgentTabs {
     const text = answered(
       target === undefined
         ? await this.readPage(session, tabId, "text", target)
-        : await this.readTarget(session, tabId, target, (frame, t) => runInFrame(tabId, frame.frameId, frame.url, "text", t)),
+        : await this.readTarget(session, tabId, target, askFrame(tabId, "text")),
     );
     return capText(text, MAX_TEXT_CHARS);
   }
@@ -210,7 +210,7 @@ export class AgentTabs {
   async count({ session, tabId, target }: CountParams): Promise<CountResult> {
     checkTarget(target);
     if (target.kind === "ref") {
-      return { count: answered(await this.readTarget(session, tabId, target, (frame, t) => runInFrame(tabId, frame.frameId, frame.url, "count", t))) };
+      return { count: answered(await this.readTarget(session, tabId, target, askFrame(tabId, "count"))) };
     }
     // A locator's matches add up across the frames.
     const tab = await requireTab(tabId);
@@ -223,7 +223,7 @@ export class AgentTabs {
   /** A form field's value, under Read consent for its Site, its text cut at MAX_VALUE_CHARS. */
   async value({ session, tabId, target }: ValueParams): Promise<ValueResult> {
     checkTarget(target);
-    const value = answered(await this.readTarget(session, tabId, target, (frame, t) => runInFrame(tabId, frame.frameId, frame.url, "value", t)));
+    const value = answered(await this.readTarget(session, tabId, target, askFrame(tabId, "value")));
     if (value.kind === "text") return { kind: "text", ...capText(value.text, MAX_VALUE_CHARS) };
     if (value.kind === "options") return capOptions(value.selected, MAX_VALUE_CHARS);
     return value;
@@ -605,11 +605,7 @@ interface TargetFrame {
  * read: each frame with at least one, and the top frame's document. Throws if
  * the top frame no longer shows `topUrl`.
  */
-async function matchLocator(
-  tabId: number,
-  topUrl: string,
-  target: LocatorTarget,
-): Promise<{ failed: "bad-selector"; target: string } | { found: ({ frameId: number; url: string; prefix: string } & FrameMatches)[]; document: string }> {
+async function matchLocator(tabId: number, topUrl: string, target: LocatorTarget): Promise<LocatorMatches | { failed: "bad-selector"; target: string }> {
   const top = await runInFrame(tabId, 0, topUrl, "matchAll", { target, prefix: "" });
   if (top === undefined) throw new RpcError(ErrorCodes.navigationFailed, new PageChanged().message);
   if ("failed" in top) return top;
@@ -621,6 +617,17 @@ async function matchLocator(
   );
   const found = [{ frameId: 0, url: topUrl, prefix: "", ...top.ok }, ...inFrames.filter((f) => f !== undefined)].filter((f) => f.count > 0);
   return { found, document: top.ok.document };
+}
+
+/** A locator's matches: each frame with at least one, top frame first, and the top frame's document. */
+interface LocatorMatches {
+  found: (Omit<TargetFrame, "topUrl"> & FrameMatches)[];
+  document: string;
+}
+
+/** `readTarget`'s `ask` for a page-engine method that takes the target alone. */
+function askFrame<M extends "text" | "value" | "count">(tabId: number, method: M) {
+  return (frame: TargetFrame, target: Target) => runInFrame(tabId, frame.frameId, frame.url, method, target as Parameters<PageEngine[M]>[0]);
 }
 
 /** How `snapshotFrames` reads the tab's frames. */

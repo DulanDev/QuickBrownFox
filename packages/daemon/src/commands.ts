@@ -260,9 +260,10 @@ const snapshot: CommandSpec = {
     "with the frame, such as f1e3. A frame not loaded yet, or from another Site, is its line alone.\n" +
     "Shadow DOM is not included yet.\n\n" +
     "snapshot <target>   only that element's part of the page: its own line first, then what it holds.\n" +
-    "                    --depth counts from it, so --depth 1 is its line alone. Its Refs are the page's\n" +
-    "                    own, the same as a full snapshot's. The target fails as in any command: a gone\n" +
-    "                    or unknown Ref, no match, or several matches. Example: snapshot getByRole('form')\n\n" +
+    "                    --depth counts from it, so --depth 1 is its line alone. With -i its own line\n" +
+    "                    stays, interactive or not. Its Refs are the page's own, the same as a full\n" +
+    "                    snapshot's. The target fails as in any command: a gone or unknown Ref, no\n" +
+    "                    match, or several matches. Example: snapshot getByRole('form')\n\n" +
     SEE_TARGETS,
   args: [{ name: "target" }],
   flags: [
