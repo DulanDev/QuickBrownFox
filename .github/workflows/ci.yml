@@ -27,8 +27,13 @@ jobs:
         run: pnpm lint:extension
 
   e2e:
-    name: End-to-end tests (Firefox)
+    name: End-to-end tests (Firefox, shard ${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
+    strategy:
+      # Let every shard finish, so one run shows all the failures.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -40,4 +45,5 @@ jobs:
         with:
           firefox-version: latest
       - run: pnpm install --frozen-lockfile
-      - run: pnpm test:e2e
+      # Each test launches its own Firefox, one at a time, so split the files across runners.
+      - run: pnpm test:e2e --shard=${{ matrix.shard }}/4
