@@ -12,6 +12,7 @@
  * the DOM half of narrowing.
  */
 import { formatOutline, type OutlineChild, type OutlineNode } from "./outline.ts";
+import { renderedChildren, renderedElementChildren } from "./rendered.ts";
 
 /** A node of the outline, or an element the outline leaves out that holds the text. */
 export type FindMatch<E> = { node: OutlineNode<E> } | { element: E };
@@ -110,7 +111,7 @@ const SKIPPED = new Set(["script", "style", "noscript", "template", "head", "ifr
  */
 export function narrowTo(container: Element, query: string, nodes: ReadonlySet<Element>): Element[] {
   const found: Element[] = [];
-  for (const child of container.children) {
+  for (const child of renderedElementChildren(container)) {
     if (nodes.has(child) || !isShown(child)) continue;
     const display = child.ownerDocument.defaultView?.getComputedStyle(child).display;
     if (display === "inline" || display === "contents") continue;
@@ -124,7 +125,7 @@ export function narrowTo(container: Element, query: string, nodes: ReadonlySet<E
 /** An element's shown text, leaving out the elements of outline nodes. */
 function ownText(element: Element, nodes: ReadonlySet<Element>): string {
   let text = "";
-  for (const child of element.childNodes) {
+  for (const child of renderedChildren(element)) {
     if (child.nodeType === 3) text += child.textContent ?? "";
     else if (child.nodeType === 1 && !nodes.has(child as Element) && isShown(child as Element)) {
       text += ` ${ownText(child as Element, nodes)} `;

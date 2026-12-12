@@ -13,6 +13,7 @@ import type { FrameSlot, FrameSnapshot } from "../frames.ts";
 import { findMatches, formatElementMatch, formatMatch, narrowTo, nodeElements, normalizeQuery } from "./find.ts";
 import { locate, textOf } from "./locate.ts";
 import { formatOutline, keepInteractive, limitDepth } from "./outline.ts";
+import { renderedOrder } from "./rendered.ts";
 import { FrameNumbers, RefRegistry } from "./refs.ts";
 import { readValue, secretField, type FieldValue } from "./value.ts";
 import { nodeOf, walkDocument } from "./walk.ts";
@@ -166,7 +167,9 @@ if (globalThis.qbfPage === undefined) {
       const matches = findMatches(outline, root, wanted, (container) => narrowTo(container, wanted, nodes));
       // Narrowed elements are found after the nodes beside them: put them all in page order.
       const at = (match: (typeof matches)[number]) => ("node" in match ? match.node.element : match.element);
-      matches.sort((a, b) => (at(a).compareDocumentPosition(at(b)) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
+      // Rendered order, not document order: shadow roots and slots move content.
+      const order = renderedOrder(document);
+      matches.sort((a, b) => order(at(a), at(b)));
       const refFor = (element: Element) => prefix + refs.refFor(element);
       const lines = matches
         .slice(0, max)

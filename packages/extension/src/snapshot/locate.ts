@@ -2,24 +2,28 @@
  * Locator resolution: the elements a locator target matches, in document
  * order. Runs in the page. Roles, names and labels come from the Snapshot's
  * own walk, so a locator built from a Snapshot line finds that line's
- * element, and hidden elements never match.
+ * element, and hidden elements never match. Like the Snapshot, locators
+ * reach into shadow roots, open and closed, and a CSS selector's
+ * combinators reach across shadow boundaries (see `css.ts`).
  */
 import type { LocatorTarget } from "@quickbrownfox/protocol";
 import { textMatches } from "./match.ts";
 import type { OutlineChild, OutlineNode } from "./outline.ts";
+import { renderedChildren, renderedElements, selectorMatcher } from "./rendered.ts";
 import { hidesContents, isInvisible, isShown, walkDocument } from "./walk.ts";
 
 /** The elements the locator matches, or "bad-selector" for CSS that Firefox rejects. */
 export function locate(doc: Document, target: LocatorTarget): Element[] | "bad-selector" {
   switch (target.kind) {
     case "css": {
-      let found: NodeListOf<Element>;
-      try {
-        found = doc.querySelectorAll(target.selector);
-      } catch {
-        return "bad-selector";
-      }
-      return [...found].filter(isShown);
+      const matches = selectorMatcher(doc, target.selector);
+      if (matches === "bad-selector") return matches;
+      const root = doc.documentElement;
+      if (root === null) return [];
+      // The walk goes only where the page shows content, so what it reaches is shown unless invisible itself.
+      return renderedElements(root, (element) => !hidesContents(element)).filter(
+        (element) => !hidesContents(element) && !isInvisible(element) && matches(element),
+      );
     }
     case "text":
       return byText(doc, target.text, target.exact === true);
@@ -78,7 +82,7 @@ function byText(doc: Document, wanted: string, exact: boolean): Element[] {
     if (element instanceof HTMLInputElement) {
       text = BUTTON_INPUTS.has(element.type) && !invisible ? element.value : "";
     } else if (!(element instanceof HTMLTextAreaElement)) {
-      for (const child of element.childNodes) {
+      for (const child of renderedChildren(element)) {
         if (child.nodeType === Node.TEXT_NODE) {
           if (!invisible) text += child.textContent ?? "";
         } else if (child.nodeType === Node.ELEMENT_NODE) {
@@ -86,7 +90,7 @@ function byText(doc: Document, wanted: string, exact: boolean): Element[] {
           matched ||= inner.matched;
           // A block's text does not run into the text around it.
           const display = doc.defaultView?.getComputedStyle(child as Element)?.display ?? "inline";
-          text += display === "inline" ? inner.text : ` ${inner.text} `;
+          text += display === "inline" || display === "contents" ? inner.text : ` ${inner.text} `;
         }
       }
     }

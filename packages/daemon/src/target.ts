@@ -36,6 +36,8 @@ export const TARGETS_HELP = [
   "A Ref inside an iframe starts with the frame, such as f1e3: it is gone once that frame loads another",
   "page or reloads, while the rest of the page's Refs keep working. Locators and CSS selectors also",
   "match inside iframes on the page's own Site.",
+  "Refs, locators and CSS selectors reach inside shadow roots, open and closed, and a CSS selector's",
+  "combinators cross shadow boundaries, as the snapshot shows the page: 'my-card button' works.",
 ].join("\n");
 
 /** What a command's help says about targets. */
