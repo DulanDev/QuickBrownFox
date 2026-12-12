@@ -13,3 +13,6 @@ packages/daemon/LICENSE
 
 # pnpm dev: its Firefox profile and Daemon home
 .dev/
+
+# Release zips for addons.mozilla.org
+web-ext-artifacts/

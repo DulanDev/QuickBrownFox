@@ -12,11 +12,14 @@ import {
   type PingResult,
   type RpcPeer,
   type TabInfo,
+  type SnapshotResult,
   type TabListResult,
   type TextResult,
+  type ValueResult,
 } from "@quickbrownfox/protocol";
 import { ParseError, unknownCommand, type CommandShape, type FlagSpec, type ParsedCommand } from "./parse.ts";
 import type { Session } from "./session.ts";
+import { checkTarget, TARGETS_HELP, toTarget } from "./target.ts";
 
 export interface EngineContext {
   /**
@@ -173,32 +176,62 @@ const historyCommand = (action: HistoryAction, summary: string): CommandSpec => 
   },
 });
 
-const GET_WHAT = ["url", "title", "text"] as const;
+const GET_WHAT = ["url", "title", "text", "value"] as const;
 
 const get: CommandSpec = {
   name: "get",
-  summary: "Read the current tab's url, title or text.",
+  summary: "Read the current tab's url or title, or the text or value of the page or one element.",
   details:
-    "get url    the current tab's URL\n" +
-    "get title  the current tab's title\n" +
-    "get text   the page's visible text, cut at 20,000 characters. Needs the user's Read consent\n" +
-    "           for the page's Site; without it the step fails and says what to ask the user.",
-  args: [{ name: "what", required: true }],
-  check({ args: [what] }) {
+    "get url             the current tab's URL\n" +
+    "get title           the current tab's title\n" +
+    "get text            the page's visible text\n" +
+    "get text <target>   that element's visible text\n" +
+    "get value <target>  a form field's current value: a textbox's or textarea's text, a select's chosen\n" +
+    "                    options, checked or unchecked for a checkbox or radio. A password, card number,\n" +
+    "                    card security code or one-time code is never read.\n" +
+    "Text and values are cut at 20,000 characters. All but url and title need the user's Read consent\n" +
+    "for the page's Site; without it the step fails and says what to ask the user.\n\n" +
+    TARGETS_HELP,
+  args: [{ name: "what", required: true }, { name: "target" }],
+  check({ args: [what, target] }) {
     if (!(GET_WHAT as readonly string[]).includes(what!)) {
       throw new ParseError(`get: unknown value "${what}", expected one of: ${GET_WHAT.join(", ")}. Run \`help get\` for usage.`);
     }
-  },
-  async run({ engine }, { args: [what] }) {
-    if (what === "text") {
-      const { text, cut } = await callTab<TextResult>(engine, ExtensionMethods.text, { tabId: engine.session.requireTab() });
-      if (cut === 0) return text;
-      return `${text}\n[text cut at ${text.length.toLocaleString("en-US")} characters: ${cut.toLocaleString("en-US")} more not shown]`;
+    if ((what === "url" || what === "title") && target !== undefined) {
+      throw new ParseError(`get ${what}: takes no target. Run \`help get\` for usage.`);
     }
-    const page = await callTab<TabInfo>(engine, ExtensionMethods.tabInfo, { tabId: engine.session.requireTab(), what });
+    if (what === "value" && target === undefined) {
+      throw new ParseError("get value: missing <target>. Run `help get` for usage.");
+    }
+    if (target !== undefined) checkTarget("get", target);
+  },
+  async run({ engine }, { args: [what, target] }) {
+    const tabId = engine.session.requireTab();
+    const targetParams = target === undefined ? {} : { target: toTarget(engine.session, tabId, target) };
+    if (what === "text") {
+      const { text, cut } = await callTab<TextResult>(engine, ExtensionMethods.text, { tabId, ...targetParams });
+      return withCut(text, cut, "text");
+    }
+    if (what === "value") {
+      const value = await callTab<ValueResult>(engine, ExtensionMethods.value, { tabId, ...targetParams });
+      if (value.kind === "checked") return value.checked ? "checked" : "unchecked";
+      if (value.kind === "options") {
+        if (value.selected.length === 0 && value.cut === 0) return "(nothing selected)";
+        const note = value.cut === 0 ? [] : [`[${value.cut.toLocaleString("en-US")} more chosen options not shown]`];
+        return [...value.selected, ...note].join("\n");
+      }
+      return value.text === "" && value.cut === 0 ? "(empty)" : withCut(value.text, value.cut, "value");
+    }
+    const page = await callTab<TabInfo>(engine, ExtensionMethods.tabInfo, { tabId, what });
     return what === "url" ? page.url : page.title;
   },
 };
+
+/** Text the extension capped, with a note saying how much was cut, if any. */
+function withCut(text: string, cut: number, what: string): string {
+  if (cut === 0) return text;
+  return `${text}\n[${what} cut at ${text.length.toLocaleString("en-US")} characters: ${cut.toLocaleString("en-US")} more not shown]`;
+}
 
 const snapshot: CommandSpec = {
   name: "snapshot",
@@ -219,11 +252,13 @@ const snapshot: CommandSpec = {
   },
   async run({ engine }, { flags }) {
     const interactive = flags.interactive === true;
-    const { text, cut } = await callTab<TextResult>(engine, ExtensionMethods.snapshot, {
-      tabId: engine.session.requireTab(),
+    const tabId = engine.session.requireTab();
+    const { text, cut, document } = await callTab<SnapshotResult>(engine, ExtensionMethods.snapshot, {
+      tabId,
       interactive,
       ...(typeof flags.depth === "string" ? { depth: Number(flags.depth) } : {}),
     });
+    engine.session.tookSnapshot(tabId, document);
     if (text === "") return interactive ? "(nothing interactive on the page)" : "(the page is empty)";
     if (cut === 0) return text;
     return (
@@ -267,6 +302,7 @@ const tab: CommandSpec = {
       const tabId = id === undefined ? engine.session.requireTab() : Number(id);
       await callTab(engine, ExtensionMethods.tabClose, { tabId });
       if (tabId === engine.session.currentTab) engine.session.currentTab = undefined;
+      engine.session.forgetTab(tabId);
       return `closed tab ${tabId}`;
     }
     const tabId = Number(id);

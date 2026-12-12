@@ -9,6 +9,7 @@
  */
 import { computeAccessibleName, getRole, isDisabled } from "dom-accessibility-api";
 import type { OutlineChild, OutlineNode } from "./outline.ts";
+import { secretField } from "./value.ts";
 
 /** Roles of elements an agent can act on: each gets a Ref. */
 const INTERACTIVE_ROLES = new Set([
@@ -176,10 +177,10 @@ function propsOf(element: Element, role: string): string[] {
   return props;
 }
 
-/** A field's value. A password's value is never read. */
+/** A field's value. A secret field's value (a password, card number, …) is never read. */
 function valueOf(element: Element): string | undefined {
+  if (secretField(element) !== undefined) return undefined;
   if (element instanceof HTMLInputElement) {
-    if (element.type === "password") return undefined;
     return element.value === "" ? undefined : element.value;
   }
   if (element instanceof HTMLTextAreaElement) return element.value === "" ? undefined : element.value;
