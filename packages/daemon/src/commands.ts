@@ -6,11 +6,13 @@
 import {
   ErrorCodes,
   ExtensionMethods,
+  MAX_FIND_QUERY_CHARS,
   RpcError,
   type HistoryAction,
   type ListedTab,
   type PingResult,
   type RpcPeer,
+  type FindResult,
   type TabInfo,
   type SnapshotResult,
   type TabListResult,
@@ -268,6 +270,42 @@ const snapshot: CommandSpec = {
   },
 };
 
+const find: CommandSpec = {
+  name: "find",
+  summary: "Find the visible elements whose name or text contains some text, with their Refs, without a full snapshot.",
+  details:
+    'find "sign in"  each visible element whose accessible name or text contains "sign in", ignoring case\n' +
+    "                and runs of white space, as its snapshot line with a Ref, in page order.\n" +
+    "Only the innermost element holding the text is shown: a heading, not the section around it. Text\n" +
+    "loose in a container shows as a generic element. Long text is cut short. The Refs are the page's\n" +
+    "own: the same ones snapshot gives, good in any later step such as `get text e12`. No match prints\n" +
+    "\"nothing found\" and the call goes on. At most 100 matches are shown: the rest are counted. Needs\n" +
+    "the user's Read consent for the page's Site. Iframes and shadow DOM are not searched yet.",
+  args: [{ name: "text", required: true, rest: true }],
+  check({ args }) {
+    const query = args.join(" ");
+    if (query.trim() === "") throw new ParseError("find: give some text to look for. Run `help find` for usage.");
+    if (query.length > MAX_FIND_QUERY_CHARS) {
+      throw new ParseError(
+        `find: the text is longer than ${MAX_FIND_QUERY_CHARS.toLocaleString("en-US")} characters. Run \`help find\` for usage.`,
+      );
+    }
+  },
+  async run({ engine }, { args }) {
+    const tabId = engine.session.requireTab();
+    const { lines, total, document } = await callTab<FindResult>(engine, ExtensionMethods.find, { tabId, query: args.join(" ") });
+    // find hands out the document's Refs, as a Snapshot does: later targets name this document.
+    engine.session.tookSnapshot(tabId, document);
+    if (total === 0) return "nothing found";
+    const left = total - lines.length;
+    if (left === 0) return lines.join("\n");
+    return [
+      ...lines,
+      `[${total.toLocaleString("en-US")} matches: ${left.toLocaleString("en-US")} more not shown. Find a longer text to see fewer]`,
+    ].join("\n");
+  },
+};
+
 const TAB_ACTIONS = ["list", "select", "close"] as const;
 
 const tab: CommandSpec = {
@@ -370,5 +408,6 @@ export const COMMANDS: Registry = createRegistry([
   historyCommand("reload", "Reload the current tab and wait for the page to load."),
   get,
   snapshot,
+  find,
   tab,
 ]);

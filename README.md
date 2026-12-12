@@ -116,6 +116,7 @@ The first time an agent uses the browser, the call fails with a short Pairing co
 | `back`, `forward`, `reload` | Move in the current tab's history |
 | `get url\|title\|text` | Read the current tab's URL, title or visible text |
 | `snapshot [-i] [--depth <n>]` | Outline the page's accessible elements, with a Ref (such as `e12`) on each element you can act on |
+| `find "<text>"` | List the visible elements whose name or text contains the text, as snapshot lines with Refs |
 | `tab list`, `tab select <id>` | List the tabs, or choose the one later commands read |
 | `status` | Check that the extension is connected |
 | `help [command]` | List the commands, or show how to use one |
