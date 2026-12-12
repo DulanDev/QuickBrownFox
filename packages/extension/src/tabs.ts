@@ -12,16 +12,22 @@ import {
   type ListedTab,
   type NavigateParams,
   isSnapshotDepth,
+  isTarget,
   type SessionRef,
   type SnapshotParams,
+  type SnapshotResult,
   type TabInfo,
   type TabInfoParams,
   type TabListParams,
   type TabListResult,
   type TabParams,
+  type TextParams,
   type TextResult,
+  type ValueParams,
+  type ValueResult,
 } from "@quickbrownfox/protocol";
 import type { Consent } from "./consent.ts";
+import type { PageAnswer, PageEngine } from "./snapshot/content.ts";
 import { groupTitle } from "./group-title.ts";
 import { decide, isAgentTab, type Decision, type PolicyRequest, type SessionFacts, type TabFacts } from "./policy.ts";
 
@@ -29,6 +35,8 @@ import { decide, isAgentTab, type Decision, type PolicyRequest, type SessionFact
 export const MAX_TEXT_CHARS = 20_000;
 /** The most Snapshot text one `page.snapshot` call returns. */
 export const MAX_SNAPSHOT_CHARS = 20_000;
+/** The most of a field's text one `page.value` call returns. */
+export const MAX_VALUE_CHARS = 20_000;
 
 /** How long `back` and `forward` wait for a navigation to start before saying there is none. */
 const HISTORY_START_MS = 2_000;
@@ -155,40 +163,54 @@ export class AgentTabs {
     await browser.tabs.remove(tabId);
   }
 
-  /** The page's visible text, under Read consent for its Site, cut at MAX_TEXT_CHARS. */
-  async text({ session, tabId }: TabParams): Promise<TextResult> {
-    const result = await this.readPage(session, tabId, `(document.body ?? document.documentElement)?.innerText ?? ""`);
-    return capText(result, MAX_TEXT_CHARS);
+  /** The visible text of the page or of one element, under Read consent for its Site, cut at MAX_TEXT_CHARS. */
+  async text({ session, tabId, target }: TextParams): Promise<TextResult> {
+    if (target !== undefined) checkTarget(target);
+    const text = answered(await this.readPage(session, tabId, "text", target));
+    return capText(text, MAX_TEXT_CHARS);
+  }
+
+  /** A form field's value, under Read consent for its Site, its text cut at MAX_VALUE_CHARS. */
+  async value({ session, tabId, target }: ValueParams): Promise<ValueResult> {
+    checkTarget(target);
+    const value = answered(await this.readPage(session, tabId, "value", target));
+    if (value.kind === "text") return { kind: "text", ...capText(value.text, MAX_VALUE_CHARS) };
+    if (value.kind === "options") return capOptions(value.selected, MAX_VALUE_CHARS);
+    return value;
   }
 
   /**
    * A Snapshot of the page's top frame, under Read consent for its Site, cut at
    * MAX_SNAPSHOT_CHARS. The engine and its Ref registry live in the page.
    */
-  async snapshot({ session, tabId, interactive, depth }: SnapshotParams): Promise<TextResult> {
+  async snapshot({ session, tabId, interactive, depth }: SnapshotParams): Promise<SnapshotResult> {
     const options = { interactive: interactive === true, ...(isSnapshotDepth(depth) ? { depth } : {}) };
-    const result = await this.readPage(session, tabId, `(typeof qbfSnapshot === "function" ? qbfSnapshot(${JSON.stringify(options)}) : null)`, "/snapshot.js");
-    return capText(result, MAX_SNAPSHOT_CHARS);
+    const { text, document } = await this.readPage(session, tabId, "snapshot", options);
+    return { ...capText(text, MAX_SNAPSHOT_CHARS), document };
   }
 
   /**
-   * Runs `expression` in the tab's top frame under Read consent for its Site,
-   * after injecting `file` if given, and returns the string it gives.
-   * Reads only the document the policy allowed: if the tab moved on since,
-   * it refuses rather than read the new page.
+   * Calls the page engine's `method` with `arg` in the tab's top frame, under
+   * Read consent for its Site, and returns its answer. Reads only the document
+   * the policy allowed: if the tab moved on since, it refuses rather than read the new page.
    */
-  private async readPage(session: SessionRef, tabId: number, expression: string, file?: string): Promise<string> {
+  private async readPage<M extends keyof PageEngine>(
+    session: SessionRef,
+    tabId: number,
+    method: M,
+    arg: Parameters<PageEngine[M]>[0],
+  ): Promise<ReturnType<PageEngine[M]>> {
     const tab = await requireTab(tabId);
     enforce(await this.check(session, { action: "read", tab }));
-    if (file !== undefined) await browser.tabs.executeScript(tabId, { file, runAt: "document_idle" });
+    await browser.tabs.executeScript(tabId, { file: "/snapshot.js", runAt: "document_idle" });
     const [result] = await browser.tabs.executeScript(tabId, {
-      code: `location.href === ${JSON.stringify(tab.url)} ? ${expression} : null`,
+      code: `location.href === ${JSON.stringify(tab.url)} && typeof qbfPage === "object" ? { answer: qbfPage[${JSON.stringify(method)}](${arg === undefined ? "" : JSON.stringify(arg)}) } : null`,
       runAt: "document_idle",
     });
-    if (typeof result !== "string") {
+    if (typeof result !== "object" || result === null) {
       throw new RpcError(ErrorCodes.navigationFailed, "the page changed while it was being read. Try again.");
     }
-    return result;
+    return (result as { answer: ReturnType<PageEngine[M]> }).answer;
   }
 
   /**
@@ -278,6 +300,25 @@ export class AgentTabs {
   }
 }
 
+/** The page engine's answer, or the error for a target it could not use. */
+function answered<T>(answer: PageAnswer<T>): T {
+  if ("ok" in answer) return answer.ok;
+  const { ref } = answer;
+  switch (answer.failed) {
+    case "gone":
+      throw new RpcError(ErrorCodes.staleRef, `${ref} is gone; take a new snapshot.`);
+    case "unknown":
+      throw new RpcError(ErrorCodes.unknownRef, `${ref} is not a Ref on this page. Run \`snapshot\` to see the elements and their Refs.`);
+    case "password":
+      throw new RpcError(ErrorCodes.refused, `${ref} is a password field: QuickBrownFox never reads its value. Don't ask the user for it.`);
+    case "no-value":
+      throw new RpcError(
+        ErrorCodes.noValue,
+        `${ref} holds no value: get value reads textboxes, textareas, selects, checkboxes and radios. Use \`get text ${ref}\` for its text.`,
+      );
+  }
+}
+
 function enforce(decision: Decision): void {
   if (!decision.allow) throw new RpcError(decision.code, decision.message);
 }
@@ -303,6 +344,23 @@ async function requireTab(tabId: number): Promise<browser.tabs.Tab> {
 async function readTabInfo(tabId: number): Promise<TabInfo> {
   const tab = await requireTab(tabId);
   return { tabId, url: tab.url ?? "", title: tab.title ?? "" };
+}
+
+/** A select's chosen options, as many as fit in `max` characters, and how many were left out. */
+function capOptions(selected: string[], max: number): ValueResult {
+  const kept: string[] = [];
+  let length = 0;
+  for (const option of selected) {
+    length += option.length + 1;
+    if (length > max) break;
+    kept.push(option);
+  }
+  return { kind: "options", selected: kept, cut: selected.length - kept.length };
+}
+
+/** Refuses a target that is not well formed, before the page is asked. */
+function checkTarget(target: unknown): void {
+  if (!isTarget(target)) throw new RpcError(ErrorCodes.refused, "the target is not well formed: name an element by its Ref, such as e12.");
 }
 
 /** `text`, cut at `max` characters if longer, and how much was cut. */

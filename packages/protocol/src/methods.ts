@@ -8,8 +8,10 @@ export const ExtensionMethods = {
   history: "tab.history",
   /** A tab's URL and title. */
   tabInfo: "tab.info",
-  /** A page's visible text, capped. Needs Read consent for its Site. */
+  /** A page's visible text, or one element's, capped. Needs Read consent for its Site. */
   text: "page.text",
+  /** A form field's current value, capped. Needs Read consent for its Site. */
+  value: "page.value",
   /** A Snapshot of the page, capped. Needs Read consent for its Site. */
   snapshot: "page.snapshot",
   /** Every tab an agent may know of, user tabs without Read consent cut to their Site. With `tabId`, that tab only. */
@@ -115,6 +117,53 @@ export interface TextResult {
   cut: number;
 }
 
+/** A Snapshot, and the document its Refs belong to. */
+export interface SnapshotResult extends TextResult {
+  /** The id of the document that gave out the Refs: a Ref is good only in that document. */
+  document: string;
+}
+
+/**
+ * An element, as an agent names it. For now only by Ref. `document` is the id
+ * of the document the Session got the Ref from, if it took a Snapshot of the
+ * tab: in any other document the Ref is gone, even if that document gave out
+ * the same name. Without it, the Session has no Refs for the tab.
+ */
+export interface RefTarget {
+  kind: "ref";
+  ref: string;
+  document?: string;
+}
+
+export type Target = RefTarget;
+
+/** A well-formed target, as the extension checks one whatever the Daemon sends. */
+export function isTarget(value: unknown): value is Target {
+  if (typeof value !== "object" || value === null) return false;
+  const t = value as Record<string, unknown>;
+  return t.kind === "ref" && typeof t.ref === "string" && isRef(t.ref) && (t.document === undefined || typeof t.document === "string");
+}
+
+/** A Ref as the Snapshot shows it, such as `e12`. */
+export function isRef(word: string): boolean {
+  return /^e[1-9]\d*$/.test(word);
+}
+
+export interface TextParams extends TabParams {
+  /** One element's text; the whole page's if left out. */
+  target?: Target;
+}
+
+export interface ValueParams extends TabParams {
+  target: Target;
+}
+
+/** A form field's value: a textbox's text, a checkbox's or radio's state, or a select's chosen options. */
+export type ValueResult =
+  | { kind: "text"; text: string; cut: number }
+  | { kind: "checked"; checked: boolean }
+  | { kind: "options"; selected: string[]; /** How many chosen options were left out, 0 if none. */ cut: number };
+
 /** Error codes the extension's policy and primitives use. */
 export const ErrorCodes = {
   /** The extension never does this, whatever the Daemon asks. */
@@ -133,6 +182,12 @@ export const ErrorCodes = {
   noHistory: "NO_HISTORY",
   /** It took too long. */
   timeout: "TIMEOUT",
+  /** The Ref's element was removed, or the Ref came from an earlier document. */
+  staleRef: "STALE_REF",
+  /** The document never gave out that Ref. */
+  unknownRef: "UNKNOWN_REF",
+  /** The element holds no value to read. */
+  noValue: "NO_VALUE",
 } as const;
 
 /** Methods the Daemon answers for a thin forwarder. */

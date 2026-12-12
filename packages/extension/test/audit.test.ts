@@ -24,6 +24,10 @@ describe("describeCall", () => {
     ["tab.info", { session, tabId: 3, what: "title" }, "get title"],
     ["tab.info", { session, tabId: 3 }, "get url and title"],
     ["page.text", { session, tabId: 3 }, "get text"],
+    ["page.text", { session, tabId: 3, target: { kind: "ref", ref: "e12", document: "d" } }, "get text e12"],
+    ["page.text", { session, tabId: 3, target: { kind: "ref", ref: "e12; rm -rf" } }, "get text ?"],
+    ["page.value", { session, tabId: 3, target: { kind: "ref", ref: "e5" } }, "get value e5"],
+    ["page.value", { session, tabId: 3 }, "get value ?"],
     ["page.snapshot", { session, tabId: 3 }, "snapshot"],
     ["page.snapshot", { session, tabId: 3, interactive: true, depth: 2 }, "snapshot -i --depth 2"],
     ["page.snapshot", { session, tabId: 3, interactive: "yes", depth: "2; rm" }, "snapshot"],
@@ -36,8 +40,8 @@ describe("describeCall", () => {
 
   it("never carries typed or filled text, whatever the call holds", () => {
     const typed = "hunter2-secret";
-    for (const method of ["page.fill", "page.type", "tab.history", "tab.info", "page.text", "tab.list", "page.snapshot"]) {
-      const command = describeCall(method, { session, tabId: 3, text: typed, value: typed, action: typed });
+    for (const method of ["page.fill", "page.type", "tab.history", "tab.info", "page.text", "page.value", "tab.list", "page.snapshot"]) {
+      const command = describeCall(method, { session, tabId: 3, text: typed, value: typed, action: typed, target: typed });
       expect(command).not.toContain(typed);
     }
   });

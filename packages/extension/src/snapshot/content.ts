@@ -1,11 +1,16 @@
 /**
- * The Snapshot engine's entry in the page. The background page injects this
- * file into a tab's top frame, then calls `qbfSnapshot`. The extension's
- * content scripts share one scope per document, so the Ref registry made here
- * lasts as long as the document, and a new document starts a new one.
+ * The page engine's entry in the page. The background page injects this file
+ * into a tab's top frame, then calls `qbfPage`. The extension's content
+ * scripts share one scope per document, so the Ref registry made here lasts
+ * as long as the document, and a new document starts a new one.
+ *
+ * Answers are plain objects, so they cross back to the background page as
+ * they are; the background page turns a failure into an RPC error.
  */
+import type { Target } from "@quickbrownfox/protocol";
 import { formatOutline, keepInteractive, limitDepth } from "./outline.ts";
 import { RefRegistry } from "./refs.ts";
+import { readValue, type FieldValue } from "./value.ts";
 import { walkDocument } from "./walk.ts";
 
 export interface SnapshotOptions {
@@ -15,16 +20,62 @@ export interface SnapshotOptions {
   depth?: number;
 }
 
-declare global {
-  var qbfSnapshot: ((options: SnapshotOptions) => string) | undefined;
+/** Why a target names no element. */
+export type TargetFailure = { failed: "gone" | "unknown"; ref: string };
+
+export type PageAnswer<T> = { ok: T } | TargetFailure | { failed: "no-value" | "password"; ref: string };
+
+export interface PageEngine {
+  snapshot(options: SnapshotOptions): { text: string; document: string };
+  /** The visible text of the target, or of the whole page. */
+  text(target?: Target): PageAnswer<string>;
+  value(target: Target): PageAnswer<FieldValue>;
 }
 
-if (globalThis.qbfSnapshot === undefined) {
+declare global {
+  var qbfPage: PageEngine | undefined;
+}
+
+if (globalThis.qbfPage === undefined) {
   const refs = new RefRegistry();
-  globalThis.qbfSnapshot = ({ interactive, depth }) => {
-    let outline = walkDocument(document);
-    if (interactive) outline = keepInteractive(outline);
-    if (depth !== undefined) outline = limitDepth(outline, depth);
-    return formatOutline(outline, (element) => refs.refFor(element));
+
+  /**
+   * The element a target names. Refs belong to the Session that took the
+   * Snapshot: without its document, a Ref is unknown to the Session even if
+   * another Session got it. A Ref from another document is gone even if this
+   * one gave out the same name, and so is one whose element left the page.
+   */
+  const resolve = (target: Target): { element: Element } | TargetFailure => {
+    if (target.document === undefined) return { failed: "unknown", ref: target.ref };
+    if (target.document !== refs.document) return { failed: "gone", ref: target.ref };
+    const found = refs.lookup(target.ref);
+    if (found === "unknown" || found === "gone") return { failed: found, ref: target.ref };
+    if (!found.element.isConnected) return { failed: "gone", ref: target.ref };
+    return found;
   };
+
+  globalThis.qbfPage = {
+    snapshot({ interactive, depth }) {
+      let outline = walkDocument(document);
+      if (interactive) outline = keepInteractive(outline);
+      if (depth !== undefined) outline = limitDepth(outline, depth);
+      return { text: formatOutline(outline, (element) => refs.refFor(element)), document: refs.document };
+    },
+    text(target) {
+      if (target === undefined) return { ok: visibleText(document.body ?? document.documentElement) };
+      const found = resolve(target);
+      return "failed" in found ? found : { ok: visibleText(found.element) };
+    },
+    value(target) {
+      const found = resolve(target);
+      if ("failed" in found) return found;
+      const value = readValue(found.element);
+      return typeof value === "string" ? { failed: value, ref: target.ref } : { ok: value };
+    },
+  };
+}
+
+function visibleText(element: Element | null): string {
+  if (element === null) return "";
+  return element instanceof HTMLElement ? element.innerText : (element.textContent ?? "");
 }
