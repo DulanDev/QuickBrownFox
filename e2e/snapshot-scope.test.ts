@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { pairThroughPopup, startHarness, type App, type Harness } from "./harness.ts";
+import { pairThroughPopup, startHarness, type App, type Firefox, type Harness } from "./harness.ts";
 
 let harness: Harness | undefined;
 afterEach(async () => {
@@ -8,7 +8,7 @@ afterEach(async () => {
 });
 
 /** A paired App on a fixture page on qbf.test, with Read consent for qbf.test. */
-async function onPage(path: string): Promise<{ app: App; harness: Harness }> {
+async function onPage(path: string): Promise<{ app: App; firefox: Firefox; harness: Harness }> {
   harness = await startHarness();
   const firefox = await harness.launchFirefox();
   const app = await harness.connectApp("Test App");
@@ -19,7 +19,7 @@ async function onPage(path: string): Promise<{ app: App; harness: Harness }> {
   await popup.waitForText(/Test App asks to read qbf\.test/);
   await popup.click("Allow Read for qbf.test");
   await popup.waitForText(/Sites agents may read\n+qbf\.test/i);
-  return { app, harness };
+  return { app, firefox, harness };
 }
 
 describe("snapshot with a scope target", () => {
@@ -228,11 +228,45 @@ describe("snapshot with a scope target and same-Site iframes", () => {
     expect(await app.browser("get text e1")).toEqual({ isError: false, text: "✓ get text e1\nTop button" });
   });
 
-  it("never shows a frame from another Site, even as the target", async () => {
-    const { app } = await onPage("/frames/checkout.html");
+  it("shows a frame from another Site inside the target as its marked line alone, without that Site's consent", async () => {
+    const { app } = await onPage("/frames/wrapped.html");
 
-    const ad = await app.browser("snapshot \"iframe[title='Ad']\"");
+    const reply = await app.browser("snapshot body\nsnapshot \"iframe[title='Widget']\"");
 
-    expect(ad).toEqual({ isError: false, text: "✓ snapshot \"iframe[title='Ad']\"\n- iframe \"Ad\"" });
+    expect(reply.isError).toBe(false);
+    expect(reply.text).toMatch(
+      new RegExp(
+        [
+          "^✓ snapshot body",
+          "- generic:",
+          ' {2}- button "Outer button" \\[ref=e\\d+\\]',
+          ' {2}- iframe "Widget" \\[no consent for other\\.test\\]',
+          "✓ snapshot \"iframe\\[title='Widget'\\]\"",
+          '- iframe "Widget" \\[no consent for other\\.test\\]$',
+        ].join("\n"),
+      ),
+    );
+    expect(reply.text).not.toMatch(/Widget button|Inner secret/);
+  });
+
+  it("fails for a target inside a frame without consent, as other targets do", async () => {
+    const { app, firefox } = await onPage("/frames/checkout.html");
+
+    // A locator never searches a frame without consent.
+    expect((await app.browser("snapshot getByText('Secret ad text')")).text).toMatch(/nothing matches getByText\('Secret ad text'\)/);
+
+    // A frame Ref fails once the user revokes the frame's Site.
+    await app.browser("snapshot");
+    const popup = await firefox.openPopup();
+    await popup.waitForText(/Test App asks to read other\.test/);
+    await popup.click("Allow Read for other.test");
+    await popup.waitForText(/other\.test\nRevoke/);
+    const buy = /button "Buy now" \[ref=(f\d+e\d+)\]/.exec((await app.browser("snapshot")).text)![1];
+    expect((await app.browser(`snapshot ${buy}`)).text).toBe(`✓ snapshot ${buy}\n- button "Buy now" [ref=${buy}]`);
+    await popup.click("Revoke other.test");
+    await popup.waitForText(/^(?![\s\S]*other\.test\nRevoke)/);
+    const revoked = await app.browser(`snapshot ${buy}`);
+    expect(revoked.isError).toBe(true);
+    expect(revoked.text).toMatch(new RegExp(`^✗ snapshot ${buy}\\nno Read consent for other\\.test, which a frame on this page shows`));
   });
 });

@@ -290,3 +290,46 @@ describe("siteOfInput: what the user types to block a Site", () => {
     expect("error" in result && result.error).toMatch(reason);
   });
 });
+
+describe("read-frame: a frame needs its own Site's consent (ADR 0006)", () => {
+  const TOP = "https://shop.example/checkout";
+  const readFrame = (state: PolicyState, frameUrl: string, topUrl = TOP) =>
+    decide(state, { action: "read-frame", tab: { url: topUrl }, frame: { url: frameUrl } });
+
+  it("reads a frame on the top page's Site under the top page's consent, subdomains included", () => {
+    expect(readFrame(readGrant("shop.example"), "https://shop.example/pay")).toEqual({ allow: true });
+    expect(readFrame(readGrant("shop.example"), "https://pay.shop.example/")).toEqual({ allow: true });
+  });
+
+  it("refuses a frame from another Site without that Site's consent, naming the frame's Site", () => {
+    const decision = readFrame(readGrant("shop.example"), "https://www.ads.example/banner");
+    expect(decision).toMatchObject({ allow: false, code: "NO_CONSENT", site: "ads.example" });
+    expect(decision.allow || decision.message).toMatch(/frame/);
+    expect(decision.allow || decision.message).toMatch(/Allow Read for ads\.example/);
+  });
+
+  it("reads a frame from another Site once that Site has its own Read consent", () => {
+    expect(readFrame(readGrant("shop.example", "ads.example"), "https://ads.example/")).toEqual({ allow: true });
+  });
+
+  it("refuses a frame from a Blocked site as blocked, never asking, whatever the grants", () => {
+    const state: PolicyState = { grants: [{ site: "shop.example", level: "read" }, { site: "ads.example", level: "read" }], blocked: ["ads.example"] };
+    expect(readFrame(state, "https://ads.example/")).toMatchObject({ allow: false, code: "BLOCKED", site: "ads.example" });
+  });
+
+  it("with Read any site, reads frames from any Site except Blocked ones", () => {
+    const anySite: PolicyState = { grants: [], blocked: ["ads.example"], readAnySite: true };
+    expect(readFrame(anySite, "https://widgets.example/")).toEqual({ allow: true });
+    expect(readFrame(anySite, "https://ads.example/")).toMatchObject({ allow: false, code: "BLOCKED", site: "ads.example" });
+  });
+
+  it("never reads a frame of a page the agent may not read, even with the frame's Site allowed", () => {
+    expect(readFrame(readGrant("ads.example"), "https://ads.example/")).toMatchObject({ allow: false, code: "NO_CONSENT", site: "shop.example" });
+    expect(readFrame(readGrant("ads.example"), "https://ads.example/", "about:config")).toMatchObject({ allow: false, code: "REFUSED" });
+  });
+
+  it("refuses a frame on no Site, such as a data: frame", () => {
+    expect(readFrame(readGrant("shop.example"), "data:text/html,hi")).toMatchObject({ allow: false, code: "REFUSED" });
+    expect(readFrame(readGrant("shop.example"), "moz-extension://abc/page.html")).toMatchObject({ allow: false, code: "REFUSED" });
+  });
+});
