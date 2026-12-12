@@ -105,8 +105,10 @@ export interface TabListResult {
 export interface SnapshotParams extends TabParams {
   /** Only interactive elements and their labelled ancestors (`-i`). */
   interactive?: boolean;
-  /** How many levels of the outline to show (`--depth`), at least 1. */
+  /** How many levels of the outline to show (`--depth`), at least 1, counted from the target if there is one. */
   depth?: number;
+  /** Show only this element's subtree, starting with its own line. */
+  target?: Target;
 }
 
 /** A valid `--depth` for a Snapshot: a whole number of levels, at least 1. */

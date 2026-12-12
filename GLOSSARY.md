@@ -31,7 +31,7 @@ The tab group holding one Session's agent tabs, titled "QBF - " and its App's na
 ## Pages
 
 **Snapshot**:
-A compact, indented outline of a page's accessible elements (role, name, value), each actionable element tagged with its Ref.
+A compact, indented outline of a page's accessible elements (role, name, value), each actionable element tagged with its Ref. A scoped Snapshot (`snapshot <target>`) outlines one element's subtree only, starting with that element's own line, with the same Refs.
 _Avoid_: DOM dump, page tree, aria tree
 
 **Ref**:

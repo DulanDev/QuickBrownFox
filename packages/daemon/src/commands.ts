@@ -258,26 +258,41 @@ const snapshot: CommandSpec = {
     "for the page's Site. The outline is cut at 20,000 characters: use -i or --depth to see less.\n" +
     "An iframe is a line, `- iframe \"name\"`, with the frame's own outline under it; its Refs start\n" +
     "with the frame, such as f1e3. A frame not loaded yet, or from another Site, is its line alone.\n" +
-    "Shadow DOM is not included yet.",
+    "Shadow DOM is not included yet.\n\n" +
+    "snapshot <target>   only that element's part of the page: its own line first, then what it holds.\n" +
+    "                    --depth counts from it, so --depth 1 is its line alone. Its Refs are the page's\n" +
+    "                    own, the same as a full snapshot's. The target fails as in any command: a gone\n" +
+    "                    or unknown Ref, no match, or several matches. Example: snapshot getByRole('form')\n\n" +
+    SEE_TARGETS,
+  args: [{ name: "target" }],
   flags: [
     { name: "interactive", short: "i", summary: "only interactive elements and their labelled ancestors" },
     { name: "depth", value: "<n>", summary: "show at most n levels of nesting" },
   ],
-  check({ flags: { depth } }) {
+  check({ args: [target], flags: { depth } }) {
+    if (target !== undefined) checkTarget("snapshot", target);
     if (depth !== undefined && !(typeof depth === "string" && /^[1-9]\d*$/.test(depth))) {
       throw new ParseError(`snapshot: --depth takes a whole number of levels, 1 or more. Run \`help snapshot\` for usage.`);
     }
   },
-  async run({ engine }, { flags }) {
+  async run({ engine }, { args: [target], flags }) {
     const interactive = flags.interactive === true;
     const tabId = engine.session.requireTab();
     const { text, cut, document, frames } = await callTab<SnapshotResult>(engine, ExtensionMethods.snapshot, {
       tabId,
       interactive,
       ...(typeof flags.depth === "string" ? { depth: Number(flags.depth) } : {}),
+      ...(target === undefined ? {} : { target: toTarget(engine.session, tabId, target) }),
     });
-    engine.session.tookSnapshot(tabId, document, frames);
-    if (text === "") return interactive ? "(nothing interactive on the page)" : "(the page is empty)";
+    if (target === undefined) {
+      engine.session.tookSnapshot(tabId, document, frames);
+      if (text === "") return interactive ? "(nothing interactive on the page)" : "(the page is empty)";
+    } else {
+      // A scoped Snapshot shows part of the page: the Refs the Session has from the rest stay good.
+      engine.session.gotRefs(tabId, document, frames);
+      // The target's own line always shows, unless it is hidden.
+      if (text === "") return `(${target} is hidden)`;
+    }
     if (cut === 0) return text;
     return (
       `${text}\n[snapshot cut at ${text.length.toLocaleString("en-US")} characters: ` +

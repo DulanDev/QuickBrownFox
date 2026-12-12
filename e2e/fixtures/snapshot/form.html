@@ -39,10 +39,14 @@
       <section id="more"></section>
     </main>
     <script>
-      // `#more` adds a button and `#remove` removes the textarea, without loading a new document.
+      // `#more` adds a button, `#remove` removes the textarea and `#hide` hides it, without loading a new document.
       addEventListener("hashchange", () => {
         if (location.hash === "#remove") {
           document.querySelector("textarea").remove();
+          return;
+        }
+        if (location.hash === "#hide") {
+          document.querySelector("textarea").hidden = true;
           return;
         }
         const button = document.createElement("button");

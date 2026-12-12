@@ -49,6 +49,21 @@ export function walkDocument(doc: Document): OutlineChild[] {
 }
 
 /**
+ * Outline one element and what it holds, for a scoped Snapshot: its own node
+ * comes first, even when it adds nothing to a full Snapshot (it shows as
+ * `generic` then). Undefined if the walk would not show it: it is hidden.
+ */
+export function walkScope(element: Element): OutlineNode | undefined {
+  if (!isShown(element)) return undefined;
+  const framed = element instanceof HTMLIFrameElement || element instanceof HTMLFrameElement;
+  if (framed || roleOf(element) !== undefined) {
+    const [own] = walkElement(element, true);
+    return typeof own === "object" ? own : undefined;
+  }
+  return { ...nodeOf(element), interactive: false, children: walkChildren(element, true) };
+}
+
+/**
  * The outline of an element's children. `withText` is false where text is
  * hidden, or where it only repeats a name already given (a label's text).
  */
