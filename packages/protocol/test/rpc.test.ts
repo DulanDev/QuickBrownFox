@@ -50,6 +50,18 @@ describe("RpcPeer", () => {
     });
   });
 
+  it("carries an error's data across, when the handler gave some", async () => {
+    const { a } = link(
+      {},
+      {
+        fail: () => {
+          throw new RpcError("AMBIGUOUS", "several match", { document: "d1" });
+        },
+      },
+    );
+    await expect(a.call("fail", {})).rejects.toMatchObject({ code: "AMBIGUOUS", data: { document: "d1" } });
+  });
+
   it("rejects with UNKNOWN_METHOD when the other side has no handler", async () => {
     const { a } = link();
     await expect(a.call("nope", {})).rejects.toMatchObject({ code: "UNKNOWN_METHOD" });

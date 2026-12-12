@@ -138,8 +138,10 @@ describe("get's arguments are checked before any step runs", () => {
     ["get value", /get value: missing <target>/],
     ["get url e1", /get url: takes no target/],
     ["get title e1", /get title: takes no target/],
-    ["get text button", /"button" is not a target: name an element by its Ref, such as e12, from a snapshot/],
-    ["get value e0", /"e0" is not a target/],
+    ["get value e0", /"e0" is not a Ref/],
+    ["get count", /get count: missing <target>/],
+    ["get text getByRole('buton')", /"buton" is not an ARIA role/],
+    ["get count div[", /not a valid CSS selector/],
     ["get text e1 e2", /too many arguments/],
   ])("%s", async (line, message) => {
     const { calls, browser } = fixture();
@@ -152,14 +154,78 @@ describe("get's arguments are checked before any step runs", () => {
     expect(calls).toEqual([]);
   });
 
-  it("help get documents targets and get value", async () => {
+  it("help get documents get value and get count, and points to help targets", async () => {
     const { browser } = fixture();
 
     const { text } = await browser("help get");
 
     expect(text).toContain("Usage: get <what> [<target>]");
     expect(text).toMatch(/get value <target>/);
-    expect(text).toMatch(/Targets:/);
+    expect(text).toMatch(/get count <target>/);
+    expect(text).toMatch(/Run `help targets`/);
+  });
+
+  it("help targets documents every kind of target in one place", async () => {
+    const { browser } = fixture();
+
+    const { text, isError } = await browser("help targets");
+
+    expect(isError).toBe(false);
+    for (const kind of ["e12", "getByRole(", "getByLabel(", "getByText(", "getByPlaceholder(", "CSS", "exact: true"]) {
+      expect(text).toContain(kind);
+    }
     expect(text).toMatch(/e12 is gone; take a new snapshot/);
+    expect(text).toMatch(/several/);
+  });
+
+  it("the help list names the targets topic", async () => {
+    const { browser } = fixture();
+
+    expect((await browser("help")).text).toMatch(/help targets/);
+  });
+});
+
+describe("locator targets", () => {
+  it("sends a locator to the extension as a target", async () => {
+    const { calls, browser } = fixture({ [ExtensionMethods.text]: { text: "Go", cut: 0 } });
+
+    const reply = await browser("get text getByRole('button', {name: 'Go', exact: true})");
+
+    expect(reply.text).toBe("✓ get text getByRole('button', {name: 'Go', exact: true})\nGo");
+    expect(calls.at(-1)!.params.target).toEqual({ kind: "role", role: "button", name: "Go", exact: true });
+  });
+
+  it("sends a CSS selector as a target", async () => {
+    const { calls, browser } = fixture({ [ExtensionMethods.value]: { kind: "text", text: "a@b.c", cut: 0 } });
+
+    await browser(`get value 'input[name="email"]'`);
+
+    expect(calls.at(-1)!.params.target).toEqual({ kind: "css", selector: 'input[name="email"]' });
+  });
+
+  it("get count returns how many elements match, 0 included", async () => {
+    const counts = [3, 0];
+    const { calls, browser } = fixture({ [ExtensionMethods.count]: () => ({ count: counts.shift() }) });
+
+    expect((await browser("get count getByRole('button')\nget count .missing")).text).toBe(
+      "✓ get count getByRole('button')\n3\n✓ get count .missing\n0",
+    );
+    expect(calls.map((c) => c.method)).toEqual([ExtensionMethods.count, ExtensionMethods.count]);
+    expect(calls[0]!.params).toEqual(expect.objectContaining({ tabId: 7, target: { kind: "role", role: "button" } }));
+  });
+
+  it("several matches: the Refs the error lists belong to the Session, so the next step can use one", async () => {
+    const { calls, browser } = fixture({
+      [ExtensionMethods.text]: (params: { target: { kind: string } }) => {
+        if (params.target.kind === "ref") return { text: "Create account", cut: 0 };
+        throw new RpcError(ErrorCodes.ambiguousTarget, "getByRole('button') matches 2 elements", { document: "doc-b" });
+      },
+    });
+
+    const several = await browser("get text getByRole('button')");
+    expect(several).toEqual({ isError: true, text: "✗ get text getByRole('button')\ngetByRole('button') matches 2 elements" });
+
+    await browser("get text e13");
+    expect(calls.at(-1)!.params.target).toEqual({ kind: "ref", ref: "e13", document: "doc-b" });
   });
 });

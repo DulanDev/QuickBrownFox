@@ -12,6 +12,8 @@ export const ExtensionMethods = {
   text: "page.text",
   /** A form field's current value, capped. Needs Read consent for its Site. */
   value: "page.value",
+  /** How many elements a target matches. Needs Read consent for its Site. */
+  count: "page.count",
   /** A Snapshot of the page, capped. Needs Read consent for its Site. */
   snapshot: "page.snapshot",
   /** Every tab an agent may know of, user tabs without Read consent cut to their Site. With `tabId`, that tab only. */
@@ -124,10 +126,10 @@ export interface SnapshotResult extends TextResult {
 }
 
 /**
- * An element, as an agent names it. For now only by Ref. `document` is the id
- * of the document the Session got the Ref from, if it took a Snapshot of the
- * tab: in any other document the Ref is gone, even if that document gave out
- * the same name. Without it, the Session has no Refs for the tab.
+ * An element named by Ref. `document` is the id of the document the Session
+ * got the Ref from, if it took a Snapshot of the tab: in any other document
+ * the Ref is gone, even if that document gave out the same name. Without it,
+ * the Session has no Refs for the tab.
  */
 export interface RefTarget {
   kind: "ref";
@@ -135,13 +137,63 @@ export interface RefTarget {
   document?: string;
 }
 
-export type Target = RefTarget;
+/**
+ * Elements named the way a person would: by ARIA role and accessible name, by
+ * label, by text, by placeholder, or by CSS selector. Names and text match as a
+ * case-insensitive substring, or whole and case-sensitive with `exact`.
+ */
+export type LocatorTarget =
+  | { kind: "role"; role: string; name?: string; exact?: boolean }
+  | { kind: "label" | "text" | "placeholder"; text: string; exact?: boolean }
+  | { kind: "css"; selector: string };
+
+export type Target = RefTarget | LocatorTarget;
 
 /** A well-formed target, as the extension checks one whatever the Daemon sends. */
 export function isTarget(value: unknown): value is Target {
   if (typeof value !== "object" || value === null) return false;
   const t = value as Record<string, unknown>;
-  return t.kind === "ref" && typeof t.ref === "string" && isRef(t.ref) && (t.document === undefined || typeof t.document === "string");
+  const optional = (v: unknown, type: string) => v === undefined || typeof v === type;
+  const text = (v: unknown) => typeof v === "string" && v !== "";
+  switch (t.kind) {
+    case "ref":
+      return typeof t.ref === "string" && isRef(t.ref) && optional(t.document, "string");
+    case "role":
+      return text(t.role) && optional(t.name, "string") && optional(t.exact, "boolean");
+    case "label":
+    case "text":
+    case "placeholder":
+      return text(t.text) && optional(t.exact, "boolean");
+    case "css":
+      return text(t.selector);
+    default:
+      return false;
+  }
+}
+
+/** A target as the agent writes it, such as `e12` or `getByRole('button', {name: 'Go'})`. */
+export function describeTarget(target: Target): string {
+  const options = (entries: [string, string | boolean | undefined][]) => {
+    const written = entries.filter(([, v]) => v !== undefined).map(([k, v]) => `${k}: ${typeof v === "string" ? quoted(v) : v}`);
+    return written.length === 0 ? "" : `, {${written.join(", ")}}`;
+  };
+  switch (target.kind) {
+    case "ref":
+      return target.ref;
+    case "css":
+      return target.selector;
+    case "role":
+      return `getByRole(${quoted(target.role)}${options([["name", target.name], ["exact", target.exact]])})`;
+    default: {
+      const name = { label: "getByLabel", text: "getByText", placeholder: "getByPlaceholder" }[target.kind];
+      return `${name}(${quoted(target.text)}${options([["exact", target.exact]])})`;
+    }
+  }
+}
+
+/** A string in single quotes, as a locator writes it. */
+function quoted(text: string): string {
+  return `'${text.replace(/[\\']/g, (c) => `\\${c}`)}'`;
 }
 
 /** A Ref as the Snapshot shows it, such as `e12`. */
@@ -156,6 +208,19 @@ export interface TextParams extends TabParams {
 
 export interface ValueParams extends TabParams {
   target: Target;
+}
+
+export interface CountParams extends TabParams {
+  target: Target;
+}
+
+export interface CountResult {
+  count: number;
+}
+
+/** What an `AMBIGUOUS_TARGET` error carries: the document the Refs it lists belong to. */
+export interface AmbiguousTargetData {
+  document: string;
 }
 
 /** A form field's value: a textbox's text, a checkbox's or radio's state, or a select's chosen options. */
@@ -188,6 +253,12 @@ export const ErrorCodes = {
   unknownRef: "UNKNOWN_REF",
   /** The element holds no value to read. */
   noValue: "NO_VALUE",
+  /** No element matches the target. */
+  noMatch: "NO_MATCH",
+  /** Several elements match a target that must name one. Its data is `AmbiguousTargetData`. */
+  ambiguousTarget: "AMBIGUOUS_TARGET",
+  /** The page could not use the target, such as a CSS selector Firefox rejects. */
+  badTarget: "BAD_TARGET",
 } as const;
 
 /** Methods the Daemon answers for a thin forwarder. */

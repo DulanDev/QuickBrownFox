@@ -8,6 +8,8 @@
  * - `'…'` groups words and takes everything inside literally.
  * - Outside quotes, a backslash makes the next character literal.
  * - Quoted parts join the text next to them: `a"b c"` is `ab c`.
+ * - A locator such as `getByRole('button', {name: 'Go'})` is one word, read as
+ *   it is up to its closing parenthesis: the target parser reads its quotes.
  *
  * Flags:
  * - `--name`, `--name value`, `--name=value` and `-x` (a short name).
@@ -92,6 +94,10 @@ export function tokenize(line: string): Token[] {
       quoted = true;
       inWord = true;
       i = close.end;
+    } else if (char === "(" && !quoted && /^getBy\w*$/.test(text)) {
+      const close = readLocatorArgs(line, i, text);
+      text += close.text;
+      i = close.end;
     } else if (char === "\\" && i + 1 < line.length) {
       text += line[i + 1];
       inWord = true;
@@ -123,6 +129,29 @@ function readQuoted(line: string, start: number): { text: string; end: number } 
     }
   }
   throw new ParseError(`unclosed ${quote} quote`);
+}
+
+/**
+ * Reads a locator's parenthesised arguments as they are, from the `(` at
+ * `start` to its matching `)`, skipping over quoted strings.
+ */
+function readLocatorArgs(line: string, start: number, name: string): { text: string; end: number } {
+  let depth = 0;
+  let quote: string | undefined;
+  for (let i = start; i < line.length; i++) {
+    const char = line[i]!;
+    if (quote !== undefined) {
+      if (char === "\\") i++;
+      else if (char === quote) quote = undefined;
+    } else if (char === "'" || char === '"') {
+      quote = char;
+    } else if (char === "(") {
+      depth++;
+    } else if (char === ")" && --depth === 0) {
+      return { text: line.slice(start, i + 1), end: i + 1 };
+    }
+  }
+  throw new ParseError(`unclosed ( in ${name}(…)`);
 }
 
 /**
