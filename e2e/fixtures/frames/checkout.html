@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+  <head><meta charset="utf-8"><title>Checkout</title></head>
+  <body>
+    <h1>Checkout</h1>
+    <button>Top button</button>
+    <!-- A same-Site frame, with a frame of its own nested in it. -->
+    <iframe title="Payment" src="/frames/payment.html"></iframe>
+    <!-- A frame from another Site: never read without that Site's consent. -->
+    <script>
+      const ad = document.createElement("iframe");
+      ad.title = "Ad";
+      ad.src = `${location.protocol}//other.test:${location.port}/frames/ad.html`;
+      document.body.append(ad);
+    </script>
+  </body>
+</html>

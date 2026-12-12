@@ -88,6 +88,59 @@ describe("get text with a target", () => {
   });
 });
 
+describe("Refs in frames", () => {
+  const FRAMED = {
+    text: '- button "Go" [ref=e1]\n- iframe "Pay":\n  - textbox "Card" [ref=f1e1]\n  - iframe:\n    - button "Pay" [ref=f2e1]',
+    cut: 0,
+    document: "doc-top",
+    frames: { f1: "doc-pay", f2: "doc-inner" },
+  };
+
+  it("sends a frame's Ref with the document of the frame that gave it", async () => {
+    const { calls, browser } = fixture({
+      [ExtensionMethods.snapshot]: FRAMED,
+      [ExtensionMethods.text]: { text: "Pay", cut: 0 },
+    });
+
+    const reply = await browser("snapshot\nget text f2e1\nget text f1e1\nget text e1");
+
+    expect(reply.isError).toBe(false);
+    expect(calls.filter((c) => c.method === ExtensionMethods.text).map((c) => c.params.target)).toEqual([
+      { kind: "ref", ref: "f2e1", document: "doc-inner" },
+      { kind: "ref", ref: "f1e1", document: "doc-pay" },
+      { kind: "ref", ref: "e1", document: "doc-top" },
+    ]);
+  });
+
+  it("sends a Ref without a document for a frame the Session's Snapshot did not show", async () => {
+    const { calls, browser } = fixture({
+      [ExtensionMethods.snapshot]: FRAMED,
+      [ExtensionMethods.value]: { kind: "text", text: "", cut: 0 },
+    });
+
+    await browser("snapshot\nget value f9e1");
+
+    expect(calls.at(-1)!.params.target).toEqual({ kind: "ref", ref: "f9e1" });
+  });
+
+  it("forgets a frame's document once a later Snapshot no longer shows it", async () => {
+    let snapshot: unknown = FRAMED;
+    const { calls, browser } = fixture({
+      [ExtensionMethods.snapshot]: () => snapshot,
+      [ExtensionMethods.text]: { text: "x", cut: 0 },
+    });
+    await browser("snapshot");
+    snapshot = { ...FRAMED, frames: { f1: "doc-pay-2" } };
+
+    await browser("snapshot\nget text f1e1\nget text f2e1");
+
+    expect(calls.filter((c) => c.method === ExtensionMethods.text).map((c) => c.params.target)).toEqual([
+      { kind: "ref", ref: "f1e1", document: "doc-pay-2" },
+      { kind: "ref", ref: "f2e1" },
+    ]);
+  });
+});
+
 describe("get value", () => {
   const value = (result: unknown) => fixture({ [ExtensionMethods.value]: result });
 
@@ -139,6 +192,7 @@ describe("get's arguments are checked before any step runs", () => {
     ["get url e1", /get url: takes no target/],
     ["get title e1", /get title: takes no target/],
     ["get value e0", /"e0" is not a Ref/],
+    ["get value f0e1", /"f0e1" is not a Ref/],
     ["get count", /get count: missing <target>/],
     ["get text getByRole('buton')", /"buton" is not an ARIA role/],
     ["get count div[", /not a valid CSS selector/],
@@ -227,5 +281,29 @@ describe("locator targets", () => {
 
     await browser("get text e13");
     expect(calls.at(-1)!.params.target).toEqual({ kind: "ref", ref: "e13", document: "doc-b" });
+  });
+
+  it("several matches across frames: each frame's listed Refs join the Session's, keeping the frames it knew", async () => {
+    const { calls, browser } = fixture({
+      [ExtensionMethods.snapshot]: { text: "", cut: 0, document: "doc-top", frames: { f1: "doc-pay", f2: "doc-inner" } },
+      [ExtensionMethods.text]: (params: { target: { kind: string } }) => {
+        if (params.target.kind === "ref") return { text: "x", cut: 0 };
+        throw new RpcError(ErrorCodes.ambiguousTarget, "getByRole('button') matches 2 elements", {
+          document: "doc-top",
+          frames: { f1: "doc-pay-2", f3: "doc-new" },
+        });
+      },
+    });
+    await browser("snapshot");
+
+    await browser("get text getByRole('button')");
+    await browser("get text f1e1\nget text f2e1\nget text f3e1\nget text e1");
+
+    expect(calls.filter((c) => c.params.target && (c.params.target as { kind: string }).kind === "ref").map((c) => c.params.target)).toEqual([
+      { kind: "ref", ref: "f1e1", document: "doc-pay-2" },
+      { kind: "ref", ref: "f2e1", document: "doc-inner" },
+      { kind: "ref", ref: "f3e1", document: "doc-new" },
+      { kind: "ref", ref: "e1", document: "doc-top" },
+    ]);
   });
 });

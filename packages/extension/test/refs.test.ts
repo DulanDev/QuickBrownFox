@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { RefRegistry } from "../src/snapshot/refs.ts";
+import { FrameNumbers, RefRegistry } from "../src/snapshot/refs.ts";
 
 describe("RefRegistry", () => {
   it("names elements e1, e2, … in order of first sight", () => {
@@ -50,5 +50,14 @@ describe("RefRegistry lookup", () => {
   it("has an id of its own, so Refs from another document can be told apart", () => {
     expect(new RefRegistry().document).not.toBe(new RefRegistry().document);
     expect(new RefRegistry().document).toMatch(/^[0-9a-f]{16}$/);
+  });
+});
+
+describe("FrameNumbers", () => {
+  it("numbers frames f1, f2, … by frame id, the same frame keeping its number", () => {
+    const frames = new FrameNumbers();
+    expect([frames.numberFor(40), frames.numberFor(7), frames.numberFor(40)]).toEqual(["f1", "f2", "f1"]);
+    expect(frames.frameId("f2")).toBe(7);
+    expect(frames.frameId("f3")).toBeUndefined();
   });
 });

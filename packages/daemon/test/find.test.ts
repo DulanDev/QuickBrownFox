@@ -48,6 +48,18 @@ describe("find", () => {
     ]);
   });
 
+  it("gives the Session the Refs it found in frames, so the next step can use them", async () => {
+    const { calls, browser } = fixture({
+      [ExtensionMethods.find]: { lines: ['- textbox "Coupon" [ref=f2e1]: "SAVE10"'], total: 1, document: "doc-top", frames: { f2: "doc-inner" } },
+      [ExtensionMethods.value]: { kind: "text", text: "SAVE10", cut: 0 },
+    });
+
+    const reply = await browser("find coupon\nget value f2e1");
+
+    expect(reply.isError).toBe(false);
+    expect(calls.at(-1)!.params.target).toEqual({ kind: "ref", ref: "f2e1", document: "doc-inner" });
+  });
+
   it("joins unquoted words into one text", async () => {
     const { calls, browser } = fixture({ [ExtensionMethods.find]: FOUND });
 

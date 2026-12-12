@@ -256,7 +256,9 @@ const snapshot: CommandSpec = {
     'Each line is `- role "name" [state] [ref=eN]: value`, indented under its parent. An element\n' +
     "keeps its Ref across snapshots until the tab goes to another page. Needs the user's Read consent\n" +
     "for the page's Site. The outline is cut at 20,000 characters: use -i or --depth to see less.\n" +
-    "Iframes and shadow DOM are not included yet.",
+    "An iframe is a line, `- iframe \"name\"`, with the frame's own outline under it; its Refs start\n" +
+    "with the frame, such as f1e3. A frame not loaded yet, or from another Site, is its line alone.\n" +
+    "Shadow DOM is not included yet.",
   flags: [
     { name: "interactive", short: "i", summary: "only interactive elements and their labelled ancestors" },
     { name: "depth", value: "<n>", summary: "show at most n levels of nesting" },
@@ -269,12 +271,12 @@ const snapshot: CommandSpec = {
   async run({ engine }, { flags }) {
     const interactive = flags.interactive === true;
     const tabId = engine.session.requireTab();
-    const { text, cut, document } = await callTab<SnapshotResult>(engine, ExtensionMethods.snapshot, {
+    const { text, cut, document, frames } = await callTab<SnapshotResult>(engine, ExtensionMethods.snapshot, {
       tabId,
       interactive,
       ...(typeof flags.depth === "string" ? { depth: Number(flags.depth) } : {}),
     });
-    engine.session.tookSnapshot(tabId, document);
+    engine.session.tookSnapshot(tabId, document, frames);
     if (text === "") return interactive ? "(nothing interactive on the page)" : "(the page is empty)";
     if (cut === 0) return text;
     return (
@@ -307,9 +309,10 @@ const find: CommandSpec = {
   },
   async run({ engine }, { args }) {
     const tabId = engine.session.requireTab();
-    const { lines, total, document } = await callTab<FindResult>(engine, ExtensionMethods.find, { tabId, query: args.join(" ") });
-    // find hands out the document's Refs, as a Snapshot does: later targets name this document.
-    engine.session.tookSnapshot(tabId, document);
+    const { lines, total, document, frames } = await callTab<FindResult>(engine, ExtensionMethods.find, { tabId, query: args.join(" ") });
+    // find hands out Refs, as a Snapshot does: later targets name these documents. They join
+    // the frames the Session already knows in the same top document.
+    engine.session.gotRefs(tabId, document, frames ?? {});
     if (total === 0) return "nothing found";
     const left = total - lines.length;
     if (left === 0) return lines.join("\n");
@@ -395,8 +398,8 @@ async function callTab<T>(engine: EngineContext, method: string, params: Record<
     }
     // The error lists the matches with their Refs: they are the Session's now, as if from a Snapshot.
     if (error instanceof RpcError && error.code === ErrorCodes.ambiguousTarget && typeof params.tabId === "number") {
-      const document = (error.data as Partial<AmbiguousTargetData> | undefined)?.document;
-      if (typeof document === "string") engine.session.tookSnapshot(params.tabId, document);
+      const data = error.data as Partial<AmbiguousTargetData> | undefined;
+      if (typeof data?.document === "string") engine.session.gotRefs(params.tabId, data.document, data.frames ?? {});
     }
     throw error;
   }

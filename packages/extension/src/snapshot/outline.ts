@@ -19,6 +19,8 @@ export interface OutlineNode<E = Element> {
   props: string[];
   /** An element an agent can act on. It gets a Ref. */
   interactive: boolean;
+  /** An iframe: the frame's own Snapshot goes under its line, so it has no children here. */
+  frame?: true;
   element: E;
   children: OutlineChild<E>[];
 }
@@ -36,7 +38,8 @@ export function keepInteractive<E>(children: readonly OutlineChild<E>[]): Outlin
   for (const child of children) {
     if (typeof child === "string") continue;
     const inner = keepInteractive(child.children);
-    if (child.interactive || (child.name !== "" && inner.length > 0)) kept.push({ ...child, children: inner });
+    // An iframe's content is not known here, and may well be interactive.
+    if (child.interactive || child.frame || (child.name !== "" && inner.length > 0)) kept.push({ ...child, children: inner });
     else kept.push(...inner);
   }
   return kept;
@@ -50,8 +53,25 @@ export function limitDepth<E>(children: readonly OutlineChild<E>[], depth: numbe
   );
 }
 
-/** The outline as text, one line per node. `refFor` gives an interactive element its Ref. */
-export function formatOutline<E>(children: readonly OutlineChild<E>[], refFor: (element: E) => string): string {
+/** Where an iframe's line is in the outline's text, so the frame's Snapshot can go under it. */
+export interface FrameLine {
+  /** The line's index, from 0. */
+  line: number;
+  /** The line's indent. */
+  indent: string;
+  /** The line's level: the top level is 1. */
+  level: number;
+}
+
+/**
+ * The outline as text, one line per node. `refFor` gives an interactive
+ * element its Ref, and `frameAt` is told where each iframe's line is.
+ */
+export function formatOutline<E>(
+  children: readonly OutlineChild<E>[],
+  refFor: (element: E) => string,
+  frameAt?: (element: E, at: FrameLine) => void,
+): string {
   const lines: string[] = [];
   const write = (items: readonly OutlineChild<E>[], indent: string) => {
     for (const item of items) {
@@ -60,6 +80,12 @@ export function formatOutline<E>(children: readonly OutlineChild<E>[], refFor: (
         continue;
       }
       let line = `${indent}- ${item.role}`;
+      if (item.frame) {
+        if (item.name !== "") line += ` ${quote(item.name)}`;
+        frameAt?.(item.element, { line: lines.length, indent, level: indent.length / 2 + 1 });
+        lines.push(line);
+        continue;
+      }
       if (item.name !== "") line += ` ${quote(item.name)}`;
       for (const prop of item.props) line += ` [${prop}]`;
       if (item.interactive) line += ` [ref=${refFor(item.element)}]`;

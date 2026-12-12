@@ -43,3 +43,29 @@ function randomId(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(8));
   return [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
+
+/**
+ * Frame numbers for one page: `f1`, `f2`, … in order of first sight, by frame
+ * id. The top frame keeps them, so a frame keeps its number while the top
+ * document lives, even when the frame itself loads another page.
+ */
+export class FrameNumbers {
+  private readonly numbers = new Map<number, string>();
+  private readonly frames = new Map<string, number>();
+
+  /** The frame's number, given now if it has none yet. */
+  numberFor(frameId: number): string {
+    let number = this.numbers.get(frameId);
+    if (number === undefined) {
+      number = `f${this.numbers.size + 1}`;
+      this.numbers.set(frameId, number);
+      this.frames.set(number, frameId);
+    }
+    return number;
+  }
+
+  /** The frame id a number was given to, if any. */
+  frameId(number: string): number | undefined {
+    return this.frames.get(number);
+  }
+}

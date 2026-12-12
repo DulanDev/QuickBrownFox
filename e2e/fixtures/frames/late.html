@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+  <head><meta charset="utf-8"><title>Late frames</title></head>
+  <body>
+    <button>Ready</button>
+    <!-- A frame with nothing to show. -->
+    <iframe title="Empty"></iframe>
+    <script>
+      // A frame added once the page has loaded, whose page never arrives.
+      addEventListener("load", () => {
+        const late = document.createElement("iframe");
+        late.title = "Late";
+        late.src = "/hang";
+        document.body.append(late);
+      });
+    </script>
+  </body>
+</html>

@@ -33,6 +33,9 @@ export const TARGETS_HELP = [
   "",
   "A Ref is good only on the page that gave it: once its element is removed, or the tab goes to",
   'another page, it fails with "e12 is gone; take a new snapshot". It never falls back to another element.',
+  "A Ref inside an iframe starts with the frame, such as f1e3: it is gone once that frame loads another",
+  "page or reloads, while the rest of the page's Refs keep working. Locators and CSS selectors also",
+  "match inside iframes on the page's own Site.",
 ].join("\n");
 
 /** What a command's help says about targets. */
@@ -70,7 +73,7 @@ export function parseTarget(command: string, word: string): Target {
     throw new ParseError(`${command}: ${message}. ${SEE_TARGETS}`);
   };
   if (isRef(word)) return { kind: "ref", ref: word };
-  if (/^e\d+$/.test(word)) fail(`"${word}" is not a Ref: Refs start at e1`);
+  if (/^(?:f\d+)?e\d+$/.test(word)) fail(`"${word}" is not a Ref: Refs start at e1, and frames at f1`);
   if (word.startsWith("getBy")) return parseLocator(word, fail);
   if (word.trim() === "") fail("the target is empty");
   try {
@@ -90,7 +93,8 @@ export function checkTarget(command: string, word: string): void {
 export function toTarget(session: Session, tabId: number, word: string): Target {
   const target = parseTarget("target", word);
   if (target.kind !== "ref") return target;
-  const document = session.snapshotDocument(tabId);
+  const frame = /^f\d+/.exec(target.ref)?.[0];
+  const document = session.snapshotDocument(tabId, frame);
   return { ...target, ...(document !== undefined ? { document } : {}) };
 }
 

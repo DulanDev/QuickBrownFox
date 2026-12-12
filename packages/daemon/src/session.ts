@@ -9,8 +9,11 @@ export class Session {
   readonly ref: SessionRef;
   /** The tab the Session's commands act on, once it has one. */
   currentTab: number | undefined;
-  /** For each tab, the document its latest Snapshot came from: the Session's Refs belong to it. */
-  private readonly snapshotDocuments = new Map<number, string>();
+  /**
+   * For each tab, the documents its latest Snapshot came from: the top frame's,
+   * and each shown frame's by its prefix (`f1`). The Session's Refs belong to them.
+   */
+  private readonly snapshotDocuments = new Map<number, { top: string; frames: Record<string, string> }>();
 
   constructor(app: string) {
     this.ref = { id: `s-${randomBytes(8).toString("hex")}`, app };
@@ -22,9 +25,20 @@ export class Session {
     return this.currentTab;
   }
 
-  /** The Session took a Snapshot of the tab, in this document. */
-  tookSnapshot(tabId: number, document: string): void {
-    this.snapshotDocuments.set(tabId, document);
+  /** The Session took a Snapshot of the tab, in these documents. */
+  tookSnapshot(tabId: number, document: string, frames: Record<string, string> = {}): void {
+    this.snapshotDocuments.set(tabId, { top: document, frames });
+  }
+
+  /**
+   * The Session got Refs from these documents without a Snapshot, as an
+   * ambiguous target lists them. They join the Refs it has from the same top
+   * document; from another, they replace them.
+   */
+  gotRefs(tabId: number, document: string, frames: Record<string, string>): void {
+    const known = this.snapshotDocuments.get(tabId);
+    const kept = known?.top === document ? known.frames : {};
+    this.snapshotDocuments.set(tabId, { top: document, frames: { ...kept, ...frames } });
   }
 
   /** The tab is closed: its Refs are gone. */
@@ -32,8 +46,13 @@ export class Session {
     this.snapshotDocuments.delete(tabId);
   }
 
-  /** The document of the Session's latest Snapshot of the tab, if it took one. */
-  snapshotDocument(tabId: number): string | undefined {
-    return this.snapshotDocuments.get(tabId);
+  /**
+   * The document of the Session's latest Snapshot of the tab, if it took one:
+   * the top frame's, or with `frame` (`f1`), that frame's, if the Snapshot showed it.
+   */
+  snapshotDocument(tabId: number, frame?: string): string | undefined {
+    const documents = this.snapshotDocuments.get(tabId);
+    if (frame === undefined) return documents?.top;
+    return Object.hasOwn(documents?.frames ?? {}, frame) ? documents!.frames[frame] : undefined;
   }
 }

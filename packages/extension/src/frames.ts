@@ -1,0 +1,171 @@
+/**
+ * Frames: putting a page's Snapshot together from its frames' Snapshots, and
+ * routing a frame's Ref (`f1e3`) to its frame. Runs in the background page.
+ *
+ * The page engine runs in every frame, and each frame keeps its own Ref
+ * registry. A frame's Snapshot shows each of its iframes as a line alone; this
+ * module asks each readable child frame for its own Snapshot and puts it
+ * under that line. The top frame numbers the frames (`f1`, `f2`, …) by their
+ * frame ids, so a frame keeps its number while the top document lives, and
+ * a frame's Refs carry its number as their prefix.
+ *
+ * Which frames are read is `frameReadable`'s call. For now, that is frames on
+ * the top page's Site, which the top page's Read consent covers. Frames from
+ * other Sites need their own Site's consent (ADR 0006): until that is built
+ * they are never read, and show as their line alone.
+ */
+import { siteOf } from "./policy.ts";
+
+/** Where an iframe's line is in its parent frame's Snapshot text, and which frame it holds. */
+export interface FrameSlot {
+  /** The line's index, from 0. */
+  line: number;
+  /** The line's indent: the frame's Snapshot goes one level deeper. */
+  indent: string;
+  /** The frame's id, if it has one and is within the depth asked for. */
+  frameId?: number;
+  /** How many levels the frame's own Snapshot may show, if limited. */
+  depth?: number;
+}
+
+/** One frame's own Snapshot, as its page engine gives it. */
+export interface FrameSnapshot {
+  text: string;
+  /** The id of the frame's document, which gave out its Refs. */
+  document: string;
+  /** Its iframes' lines. */
+  slots: FrameSlot[];
+}
+
+export interface FrameSnapshotOptions {
+  interactive: boolean;
+  depth?: number;
+}
+
+/** A frame as `webNavigation.getAllFrames` gives it. */
+export interface FrameFacts {
+  url: string;
+  parentFrameId: number;
+}
+
+/** What `snapshotFrames` needs from the tab. */
+export interface FrameIO {
+  /** Every frame in the tab, by frame id. */
+  frames(): Promise<Map<number, FrameFacts>>;
+  /**
+   * The frame's own Snapshot, with `prefix` before each of its Refs, if the
+   * frame still shows `url`. Undefined if it can't be read now: it moved on,
+   * is gone, or didn't answer in time.
+   */
+  snapshot(frameId: number, url: string, options: FrameSnapshotOptions & { prefix: string }): Promise<FrameSnapshot | undefined>;
+  /** The top frame's numbers (`f1`) for these frames, given now if they have none yet. */
+  prefixes(frameIds: number[]): Promise<string[]>;
+}
+
+/** The most frames one Snapshot reads, so a page can't make it read without end. */
+export const MAX_FRAMES = 50;
+
+/** A Snapshot of the whole page, frames included. */
+export interface PageSnapshot {
+  text: string;
+  /** The top frame's document. */
+  document: string;
+  /** Each frame whose content was shown, by its prefix: the id of its document. */
+  frames: Record<string, string>;
+}
+
+/** Thrown when the top frame changed between the policy's decision and the read. */
+export class PageChanged extends Error {
+  constructor() {
+    super("the page changed while it was being read. Try again.");
+  }
+}
+
+/**
+ * The page's Snapshot, with each readable frame's Snapshot under its iframe's
+ * line, down through nested frames. `topUrl` is the page the policy allowed:
+ * the top frame is read only while it still shows it.
+ */
+export async function snapshotFrames(io: FrameIO, topUrl: string, options: FrameSnapshotOptions): Promise<PageSnapshot> {
+  const top = await io.snapshot(0, topUrl, { ...options, prefix: "" });
+  if (top === undefined) throw new PageChanged();
+  const frames = await io.frames();
+  const documents: Record<string, string> = {};
+  let budget = MAX_FRAMES;
+
+  /** A frame's Snapshot with its own frames' Snapshots nested in it. */
+  const nest = async (snapshot: FrameSnapshot, url: string): Promise<string> => {
+    const readable = snapshot.slots.map((slot) => {
+      if (slot.frameId === undefined || budget <= 0) return undefined;
+      const frameUrl = frames.get(slot.frameId)?.url;
+      const siteUrl = effectiveUrl(frames, slot.frameId, url);
+      if (frameUrl === undefined || siteUrl === undefined || !frameReadable(topUrl, siteUrl)) return undefined;
+      budget--;
+      return { frameId: slot.frameId, frameUrl, siteUrl, depth: slot.depth };
+    });
+    const wanted = readable.filter((r) => r !== undefined);
+    const prefixes = wanted.length === 0 ? [] : await io.prefixes(wanted.map((r) => r.frameId));
+    const children = await Promise.all(
+      readable.map(async (child) => {
+        if (child === undefined) return undefined;
+        const prefix = prefixes[wanted.indexOf(child)]!;
+        const depth = child.depth === undefined ? {} : { depth: child.depth };
+        const own = await io.snapshot(child.frameId, child.frameUrl, { interactive: options.interactive, ...depth, prefix });
+        if (own === undefined) return undefined;
+        documents[prefix] = own.document;
+        return nest(own, child.siteUrl);
+      }),
+    );
+    return nestFrames(snapshot, children);
+  };
+
+  const text = await nest(top, topUrl);
+  return { text, document: top.document, frames: documents };
+}
+
+/**
+ * A frame's Snapshot text with each child frame's text under its iframe's
+ * line, one level deeper. `children` follows `snapshot.slots`; a child with
+ * nothing to show, or not read, leaves its line alone.
+ */
+export function nestFrames(snapshot: Pick<FrameSnapshot, "text" | "slots">, children: readonly (string | undefined)[]): string {
+  const lines = snapshot.text.split("\n");
+  // From the last slot back, so each slot's line index still holds.
+  for (let i = snapshot.slots.length - 1; i >= 0; i--) {
+    const child = children[i];
+    if (child === undefined || child === "") continue;
+    const { line, indent } = snapshot.slots[i]!;
+    lines[line] += ":";
+    lines.splice(line + 1, 0, ...child.split("\n").map((l) => `${indent}  ${l}`));
+  }
+  return lines.join("\n");
+}
+
+/** A Ref, split into its frame (`f2`), if it is a frame's, and the Ref in that frame (`e13`). */
+export function splitRef(ref: string): { frame?: string; ref: string } {
+  const match = /^(f\d+)(e\d+)$/.exec(ref);
+  return match ? { frame: match[1]!, ref: match[2]! } : { ref };
+}
+
+/**
+ * The URL whose Site a frame's content belongs to: its own, or for an
+ * `about:blank` or `about:srcdoc` frame, which its parent made and fills,
+ * its parent's. `parentUrl` stands in for the parent's when the caller knows it.
+ */
+export function effectiveUrl(frames: Map<number, FrameFacts>, frameId: number, parentUrl?: string): string | undefined {
+  const frame = frames.get(frameId);
+  if (frame === undefined) return undefined;
+  if (frame.url !== "about:blank" && frame.url !== "about:srcdoc") return frame.url;
+  return parentUrl ?? effectiveUrl(frames, frame.parentFrameId);
+}
+
+/**
+ * Whether a frame whose content belongs to `frameUrl` is read along with the
+ * top page at `topUrl`, whose Read consent the policy has checked: only when
+ * both are on one Site. Frames from other Sites need their own Site's consent
+ * (ADR 0006), which is not built yet.
+ */
+export function frameReadable(topUrl: string, frameUrl: string): boolean {
+  const site = siteOf(frameUrl);
+  return site !== undefined && site === siteOf(topUrl);
+}

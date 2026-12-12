@@ -1,17 +1,19 @@
 /**
  * The page engine's entry in the page. The background page injects this file
- * into a tab's top frame, then calls `qbfPage`. The extension's content
+ * into a tab's frames, then calls `qbfPage` in each. The extension's content
  * scripts share one scope per document, so the Ref registry made here lasts
- * as long as the document, and a new document starts a new one.
+ * as long as the document, and a new document starts a new one. Each frame
+ * has its own engine and registry; the top frame's also numbers the frames.
  *
  * Answers are plain objects, so they cross back to the background page as
  * they are; the background page turns a failure into an RPC error.
  */
+import { describeTarget, type LocatorTarget, type Target } from "@quickbrownfox/protocol";
+import type { FrameSlot, FrameSnapshot } from "../frames.ts";
 import { findMatches, formatElementMatch, formatMatch, narrowTo, nodeElements, normalizeQuery } from "./find.ts";
-import { describeTarget, type Target } from "@quickbrownfox/protocol";
 import { locate, textOf } from "./locate.ts";
 import { formatOutline, keepInteractive, limitDepth } from "./outline.ts";
-import { RefRegistry } from "./refs.ts";
+import { FrameNumbers, RefRegistry } from "./refs.ts";
 import { readValue, secretField, type FieldValue } from "./value.ts";
 import { nodeOf, walkDocument } from "./walk.ts";
 
@@ -20,6 +22,17 @@ export interface SnapshotOptions {
   interactive: boolean;
   /** How many levels to show, if limited. */
   depth?: number;
+  /** Put before each Ref: the frame's number, such as `f1`, or nothing in the top frame. */
+  prefix?: string;
+}
+
+/** A locator's matches in one frame. */
+export interface FrameMatches {
+  count: number;
+  /** The first MAX_MATCHES_LISTED, as outline lines with Refs. */
+  matches: string[];
+  /** The frame's document, which gave out those Refs. */
+  document: string;
 }
 
 /** How many matches a several-matches failure lists. */
@@ -29,7 +42,15 @@ export const MAX_MATCHES_LISTED = 10;
 export type TargetFailure =
   | { failed: "gone" | "unknown" | "no-match" | "bad-selector"; target: string }
   /** `matches` are outline lines with Refs from `document`; `count` is how many matched in all. */
-  | { failed: "several"; target: string; count: number; matches: string[]; document: string };
+  | {
+      failed: "several";
+      target: string;
+      count: number;
+      matches: string[];
+      document: string;
+      /** Each frame whose matches are listed, by its prefix: its document. */
+      frames?: Record<string, string>;
+    };
 
 export type PageAnswer<T> =
   | { ok: T }
@@ -43,10 +64,13 @@ export interface FindOptions {
   query: string;
   /** How many matches to write out: the rest are only counted, and get no Ref. */
   max: number;
+  /** Put before each Ref: the frame's number, such as `f1`, or nothing in the top frame. */
+  prefix?: string;
 }
 
 export interface PageEngine {
-  snapshot(options: SnapshotOptions): { text: string; document: string };
+  /** This frame's own Snapshot: each iframe is its line alone, and `slots` says where. */
+  snapshot(options: SnapshotOptions): FrameSnapshot;
   /** The first `max` matches for the text, as outline lines with Refs, and how many there are in all. */
   find(options: FindOptions): { lines: string[]; total: number; document: string };
   /** The visible text of the target, or of the whole page. */
@@ -54,6 +78,15 @@ export interface PageEngine {
   value(target: Target): PageAnswer<FieldValue>;
   /** How many elements the target matches. */
   count(target: Target): PageAnswer<number>;
+  /**
+   * The elements a locator matches in this frame: how many, the first few as
+   * outline lines with Refs (each with `prefix`), and this frame's document.
+   */
+  matchAll(arg: { target: LocatorTarget; prefix: string }): { ok: FrameMatches } | { failed: "bad-selector"; target: string };
+  /** In the top frame: the frames' numbers (`f1`), given now if they have none yet. */
+  frameNumbers(frameIds: number[]): string[];
+  /** In the top frame: the id of the frame with that number, or null if no frame has it. */
+  frameId(number: string): number | null;
 }
 
 declare global {
@@ -62,6 +95,7 @@ declare global {
 
 if (globalThis.qbfPage === undefined) {
   const refs = new RefRegistry();
+  const frames = new FrameNumbers();
 
   /**
    * The elements a target names. Refs belong to the Session that took the
@@ -96,13 +130,35 @@ if (globalThis.qbfPage === undefined) {
   };
 
   globalThis.qbfPage = {
-    snapshot({ interactive, depth }) {
+    snapshot({ interactive, depth, prefix = "" }) {
       let outline = walkDocument(document);
       if (interactive) outline = keepInteractive(outline);
       if (depth !== undefined) outline = limitDepth(outline, depth);
-      return { text: formatOutline(outline, (element) => refs.refFor(element)), document: refs.document };
+      const slots: FrameSlot[] = [];
+      const text = formatOutline(
+        outline,
+        (element) => prefix + refs.refFor(element),
+        (element, { line, indent, level }) => {
+          const slot: FrameSlot = { line, indent };
+          // The frame's Snapshot starts one level below its line.
+          const left = depth === undefined ? undefined : depth - level;
+          const frameId = frameIdOfElement(element);
+          if (frameId !== undefined && (left === undefined || left > 0)) {
+            slot.frameId = frameId;
+            if (left !== undefined) slot.depth = left;
+          }
+          slots.push(slot);
+        },
+      );
+      return { text, document: refs.document, slots };
     },
-    find({ query, max }) {
+    frameNumbers(frameIds) {
+      return frameIds.map((id) => frames.numberFor(id));
+    },
+    frameId(number) {
+      return frames.frameId(number) ?? null;
+    },
+    find({ query, max, prefix = "" }) {
       const outline = walkDocument(document);
       const root = document.body ?? document.documentElement;
       const wanted = normalizeQuery(query);
@@ -111,7 +167,7 @@ if (globalThis.qbfPage === undefined) {
       // Narrowed elements are found after the nodes beside them: put them all in page order.
       const at = (match: (typeof matches)[number]) => ("node" in match ? match.node.element : match.element);
       matches.sort((a, b) => (at(a).compareDocumentPosition(at(b)) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
-      const refFor = (element: Element) => refs.refFor(element);
+      const refFor = (element: Element) => prefix + refs.refFor(element);
       const lines = matches
         .slice(0, max)
         .map((match) => ("node" in match ? formatMatch(match.node, refFor) : formatElementMatch(match.element, visibleText(match.element), refFor)));
@@ -135,7 +191,23 @@ if (globalThis.qbfPage === undefined) {
       const found = matches(target);
       return "failed" in found ? found : { ok: found.elements.length };
     },
+    matchAll({ target, prefix }) {
+      const found = locate(document, target);
+      if (found === "bad-selector") return { failed: found, target: describeTarget(target) };
+      const listed = found.slice(0, MAX_MATCHES_LISTED).map((e) => describeMatch(e, refs, prefix));
+      return { ok: { count: found.length, matches: listed, document: refs.document } };
+    },
   };
+}
+
+/** The id of the frame an iframe element holds, if it holds one. */
+function frameIdOfElement(element: Element): number | undefined {
+  try {
+    const id = browser.runtime.getFrameId(element);
+    return Number.isInteger(id) && id > 0 ? id : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** The longest text a match shows when it has no name. */
@@ -143,16 +215,17 @@ const MATCH_TEXT_CHARS = 80;
 
 /**
  * One match as an outline line with its Ref, such as `- button "Go" [ref=e3]`.
- * A match with no name shows the start of its text instead.
+ * A match with no name shows the start of its text instead. In a frame, the
+ * Ref starts with the frame's `prefix`.
  */
-function describeMatch(element: Element, refs: RefRegistry): string {
+function describeMatch(element: Element, refs: RefRegistry, prefix = ""): string {
   const node = nodeOf(element);
   // A secret field's text is its value: never shown.
   if (node.name === "" && node.value === undefined && secretField(element) === undefined) {
     const text = textOf(element).replace(/\s+/g, " ").trim();
     if (text !== "") node.children = [text.length > MATCH_TEXT_CHARS ? `${text.slice(0, MATCH_TEXT_CHARS - 1)}…` : text];
   }
-  return formatOutline([node], (e) => refs.refFor(e));
+  return formatOutline([node], (e) => prefix + refs.refFor(e));
 }
 
 function visibleText(element: Element | null): string {
