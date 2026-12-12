@@ -7,6 +7,7 @@
  * Answers are plain objects, so they cross back to the background page as
  * they are; the background page turns a failure into an RPC error.
  */
+import { findMatches, formatElementMatch, formatMatch, narrowTo, nodeElements, normalizeQuery } from "./find.ts";
 import { describeTarget, type Target } from "@quickbrownfox/protocol";
 import { locate, textOf } from "./locate.ts";
 import { formatOutline, keepInteractive, limitDepth } from "./outline.ts";
@@ -37,8 +38,17 @@ export type PageAnswer<T> =
   /** `what` says what the secret field is, such as "a card number field". */
   | { failed: "secret"; target: string; what: string };
 
+export interface FindOptions {
+  /** The text to look for. */
+  query: string;
+  /** How many matches to write out: the rest are only counted, and get no Ref. */
+  max: number;
+}
+
 export interface PageEngine {
   snapshot(options: SnapshotOptions): { text: string; document: string };
+  /** The first `max` matches for the text, as outline lines with Refs, and how many there are in all. */
+  find(options: FindOptions): { lines: string[]; total: number; document: string };
   /** The visible text of the target, or of the whole page. */
   text(target?: Target): PageAnswer<string>;
   value(target: Target): PageAnswer<FieldValue>;
@@ -91,6 +101,21 @@ if (globalThis.qbfPage === undefined) {
       if (interactive) outline = keepInteractive(outline);
       if (depth !== undefined) outline = limitDepth(outline, depth);
       return { text: formatOutline(outline, (element) => refs.refFor(element)), document: refs.document };
+    },
+    find({ query, max }) {
+      const outline = walkDocument(document);
+      const root = document.body ?? document.documentElement;
+      const wanted = normalizeQuery(query);
+      const nodes = nodeElements(outline);
+      const matches = findMatches(outline, root, wanted, (container) => narrowTo(container, wanted, nodes));
+      // Narrowed elements are found after the nodes beside them: put them all in page order.
+      const at = (match: (typeof matches)[number]) => ("node" in match ? match.node.element : match.element);
+      matches.sort((a, b) => (at(a).compareDocumentPosition(at(b)) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
+      const refFor = (element: Element) => refs.refFor(element);
+      const lines = matches
+        .slice(0, max)
+        .map((match) => ("node" in match ? formatMatch(match.node, refFor) : formatElementMatch(match.element, visibleText(match.element), refFor)));
+      return { lines, total: matches.length, document: refs.document };
     },
     text(target) {
       if (target === undefined) return { ok: visibleText(document.body ?? document.documentElement) };

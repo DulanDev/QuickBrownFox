@@ -8,10 +8,13 @@ import {
   ErrorCodes,
   PAGE_LOAD_TIMEOUT_MS,
   RpcError,
+  type FindParams,
+  type FindResult,
   type AmbiguousTargetData,
   type CountParams,
   type CountResult,
   type HistoryParams,
+  isFindQuery,
   type ListedTab,
   type NavigateParams,
   isSnapshotDepth,
@@ -38,6 +41,10 @@ import { decide, isAgentTab, type Decision, type PolicyRequest, type SessionFact
 export const MAX_TEXT_CHARS = 20_000;
 /** The most Snapshot text one `page.snapshot` call returns. */
 export const MAX_SNAPSHOT_CHARS = 20_000;
+/** The most matches one `page.find` call shows… */
+export const MAX_FIND_MATCHES = 100;
+/** …and the most characters of outline lines. */
+export const MAX_FIND_CHARS = 20_000;
 /** The most of a field's text one `page.value` call returns. */
 export const MAX_VALUE_CHARS = 20_000;
 
@@ -196,6 +203,24 @@ export class AgentTabs {
     const options = { interactive: interactive === true, ...(isSnapshotDepth(depth) ? { depth } : {}) };
     const { text, document } = await this.readPage(session, tabId, "snapshot", options);
     return { ...capText(text, MAX_SNAPSHOT_CHARS), document };
+  }
+
+  /**
+   * The visible elements whose accessible name or text holds the query, as
+   * outline lines with Refs, under Read consent for its Site. At most
+   * MAX_FIND_MATCHES lines and MAX_FIND_CHARS characters are shown.
+   */
+  async find({ session, tabId, query }: FindParams): Promise<FindResult> {
+    if (!isFindQuery(query)) throw new RpcError(ErrorCodes.refused, "find needs some text to look for, at most 1,000 characters.");
+    const found = await this.readPage(session, tabId, "find", { query, max: MAX_FIND_MATCHES });
+    const lines: string[] = [];
+    let length = 0;
+    for (const line of found.lines) {
+      length += line.length + 1;
+      if (length > MAX_FIND_CHARS) break;
+      lines.push(line);
+    }
+    return { lines, total: found.total, document: found.document };
   }
 
   /**

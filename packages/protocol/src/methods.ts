@@ -16,6 +16,8 @@ export const ExtensionMethods = {
   count: "page.count",
   /** A Snapshot of the page, capped. Needs Read consent for its Site. */
   snapshot: "page.snapshot",
+  /** The visible elements whose accessible name or text holds some text, as outline lines with Refs, capped. Needs Read consent for its Site. */
+  find: "page.find",
   /** Every tab an agent may know of, user tabs without Read consent cut to their Site. With `tabId`, that tab only. */
   tabList: "tab.list",
   /** Close one of the Session's agent tabs. */
@@ -199,6 +201,29 @@ function quoted(text: string): string {
 /** A Ref as the Snapshot shows it, such as `e12`. */
 export function isRef(word: string): boolean {
   return /^e[1-9]\d*$/.test(word);
+}
+
+export interface FindParams extends TabParams {
+  /** The text to look for, case and runs of white space ignored. */
+  query: string;
+}
+
+/** The longest text `find` looks for. */
+export const MAX_FIND_QUERY_CHARS = 1_000;
+
+/** A text `find` can look for: some text that is not only white space, at most MAX_FIND_QUERY_CHARS long. */
+export function isFindQuery(value: unknown): value is string {
+  return typeof value === "string" && value.trim() !== "" && value.length <= MAX_FIND_QUERY_CHARS;
+}
+
+/** What `find` found: the first matches as outline lines, as capped by the extension. */
+export interface FindResult {
+  /** One outline line per match shown, in page order, each with its Ref. */
+  lines: string[];
+  /** How many matches there are in all, shown or not. */
+  total: number;
+  /** The id of the document that gave out the Refs, as for a Snapshot. */
+  document: string;
 }
 
 export interface TextParams extends TabParams {
