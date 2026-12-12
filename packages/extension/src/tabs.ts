@@ -309,8 +309,8 @@ function answered<T>(answer: PageAnswer<T>): T {
       throw new RpcError(ErrorCodes.staleRef, `${ref} is gone; take a new snapshot.`);
     case "unknown":
       throw new RpcError(ErrorCodes.unknownRef, `${ref} is not a Ref on this page. Run \`snapshot\` to see the elements and their Refs.`);
-    case "password":
-      throw new RpcError(ErrorCodes.refused, `${ref} is a password field: QuickBrownFox never reads its value. Don't ask the user for it.`);
+    case "secret":
+      throw new RpcError(ErrorCodes.refused, `${ref} is ${answer.what}: QuickBrownFox never reads its value. Don't ask the user for it.`);
     case "no-value":
       throw new RpcError(
         ErrorCodes.noValue,

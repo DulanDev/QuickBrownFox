@@ -80,6 +80,40 @@ describe("Ref targets", () => {
     expect(password.text).not.toContain("hunter2");
   });
 
+  it("never reads a card number, security code, one-time code or shown password, in get value or the Snapshot", async () => {
+    const { app, harness } = await onForm();
+    await app.browser(`goto ${harness.siteUrl("qbf.test", "/snapshot/secrets.html")}`);
+
+    const snapshot = await app.browser("snapshot -i");
+    expect(snapshot.text).toBe(
+      [
+        "✓ snapshot --interactive",
+        '- form "Checkout":',
+        '  - textbox "Nickname" [ref=e1]: "Ada"',
+        '  - textbox "Card number" [ref=e2]',
+        '  - textbox "Security code" [ref=e3]',
+        '  - textbox "Code we sent you" [ref=e4]',
+        '  - textbox "Shown password" [ref=e5]',
+      ].join("\n"),
+    );
+    expect((await app.browser("get value e1")).text).toBe("✓ get value e1\nAda");
+    const refused = [
+      ["e2", "a card number field"],
+      ["e3", "a card security code field"],
+      ["e4", "a one-time code field"],
+      ["e5", "a password field"],
+    ];
+    for (const [ref, what] of refused) {
+      const reply = await app.browser(`get value ${ref}`);
+      expect(reply).toEqual({
+        isError: true,
+        text: `✗ get value ${ref}\n${ref} is ${what}: QuickBrownFox never reads its value. Don't ask the user for it.`,
+      });
+    }
+    const page = await app.browser("get text");
+    for (const secret of ["4242424242424242", "737", "902211", "hunter2-shown"]) expect(page.text).not.toContain(secret);
+  });
+
   it("a Ref whose element was removed is gone", async () => {
     const { app, harness } = await onForm();
     await app.browser(`goto ${harness.siteUrl("qbf.test", "/snapshot/form.html#remove")}`);

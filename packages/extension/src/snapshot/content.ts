@@ -23,7 +23,12 @@ export interface SnapshotOptions {
 /** Why a target names no element. */
 export type TargetFailure = { failed: "gone" | "unknown"; ref: string };
 
-export type PageAnswer<T> = { ok: T } | TargetFailure | { failed: "no-value" | "password"; ref: string };
+export type PageAnswer<T> =
+  | { ok: T }
+  | TargetFailure
+  | { failed: "no-value"; ref: string }
+  /** `what` says what the secret field is, such as "a card number field". */
+  | { failed: "secret"; ref: string; what: string };
 
 export interface PageEngine {
   snapshot(options: SnapshotOptions): { text: string; document: string };
@@ -70,7 +75,9 @@ if (globalThis.qbfPage === undefined) {
       const found = resolve(target);
       if ("failed" in found) return found;
       const value = readValue(found.element);
-      return typeof value === "string" ? { failed: value, ref: target.ref } : { ok: value };
+      if (value === "no-value") return { failed: value, ref: target.ref };
+      if ("secret" in value) return { failed: "secret", ref: target.ref, what: value.secret };
+      return { ok: value };
     },
   };
 }

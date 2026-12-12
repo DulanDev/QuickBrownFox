@@ -187,7 +187,8 @@ const get: CommandSpec = {
     "get text            the page's visible text\n" +
     "get text <target>   that element's visible text\n" +
     "get value <target>  a form field's current value: a textbox's or textarea's text, a select's chosen\n" +
-    "                    options, checked or unchecked for a checkbox or radio. A password is never read.\n" +
+    "                    options, checked or unchecked for a checkbox or radio. A password, card number,\n" +
+    "                    card security code or one-time code is never read.\n" +
     "Text and values are cut at 20,000 characters. All but url and title need the user's Read consent\n" +
     "for the page's Site; without it the step fails and says what to ask the user.\n\n" +
     TARGETS_HELP,
