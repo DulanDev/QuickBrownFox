@@ -54,6 +54,27 @@ describe("tokenize", () => {
     expect(tokenize(String.raw`find a\ b`).map((t) => t.text)).toEqual(["find", "a b"]);
   });
 
+  it("reads a locator as one word, keeping its quotes and spaces", () => {
+    expect(tokenize(`get text getByRole('button', {name: "Go (now)"}) --x`).map((t) => t.text)).toEqual([
+      "get",
+      "text",
+      `getByRole('button', {name: "Go (now)"})`,
+      "--x",
+    ]);
+  });
+
+  it("keeps a locator's escapes for the locator to read", () => {
+    expect(tokenize(String.raw`get text getByText('it\'s')`)[2]!.text).toBe(String.raw`getByText('it\'s')`);
+  });
+
+  it("fails on a locator whose parenthesis never closes", () => {
+    expect(() => tokenize(`get text getByText('a'`)).toThrow(/unclosed \( in getByText/);
+  });
+
+  it("reads parentheses in other words as plain text", () => {
+    expect(tokenize(`fill e1 a(b c`).map((t) => t.text)).toEqual(["fill", "e1", "a(b", "c"]);
+  });
+
   it("marks quoted words", () => {
     expect(tokenize(`fill "--submit" x`).map((t) => t.quoted)).toEqual([false, true, false]);
   });

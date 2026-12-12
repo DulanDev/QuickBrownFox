@@ -30,6 +30,17 @@ export class Session {
     this.snapshotDocuments.set(tabId, { top: document, frames });
   }
 
+  /**
+   * The Session got Refs from these documents without a Snapshot, as an
+   * ambiguous target lists them. They join the Refs it has from the same top
+   * document; from another, they replace them.
+   */
+  gotRefs(tabId: number, document: string, frames: Record<string, string>): void {
+    const known = this.snapshotDocuments.get(tabId);
+    const kept = known?.top === document ? known.frames : {};
+    this.snapshotDocuments.set(tabId, { top: document, frames: { ...kept, ...frames } });
+  }
+
   /** The tab is closed: its Refs are gone. */
   forgetTab(tabId: number): void {
     this.snapshotDocuments.delete(tabId);

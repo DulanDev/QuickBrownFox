@@ -145,4 +145,50 @@ describe("same-Site iframes", () => {
       text: ["✓ snapshot", '- button "Ready" [ref=e1]', '- iframe "Empty"', '- iframe "Late"'].join("\n"),
     });
   });
+
+  it("match locators and get count inside frames, nested ones included", async () => {
+    const { app } = await onPage("/frames/checkout.html");
+
+    const reply = await app.browser(
+      [
+        "get value getByLabel('Name on card')",
+        "get value getByLabel('Coupon')",
+        "get text getByText('Applied at the end')",
+        "get count getByRole('textbox')",
+        "get count getByRole('button')",
+        "get count 'input'",
+      ].join("\n"),
+    );
+
+    expect(reply).toEqual({
+      isError: false,
+      text: [
+        "✓ get value getByLabel('Name on card')",
+        "Ada Lovelace",
+        "✓ get value getByLabel('Coupon')",
+        "SAVE10",
+        "✓ get text getByText('Applied at the end')",
+        "Applied at the end.",
+        "✓ get count getByRole('textbox')",
+        "2",
+        // Top button and Pay: the Ad frame's "Buy now" is on another Site, and never read.
+        "✓ get count getByRole('button')",
+        "2",
+        "✓ get count input",
+        "2",
+      ].join("\n"),
+    });
+  });
+
+  it("list matches from several frames with frame Refs, which then resolve", async () => {
+    const { app } = await onPage("/frames/checkout.html");
+
+    const several = await app.browser("get text getByRole('textbox')");
+
+    expect(several.isError).toBe(true);
+    expect(several.text).toContain("getByRole('textbox') matches 2 elements");
+    expect(several.text).toContain('- textbox "Name on card" [ref=f1e1]: "Ada Lovelace"');
+    expect(several.text).toContain('- textbox "Coupon" [ref=f2e1]: "SAVE10"');
+    expect(await app.browser("get value f2e1")).toEqual({ isError: false, text: "✓ get value f2e1\nSAVE10" });
+  });
 });

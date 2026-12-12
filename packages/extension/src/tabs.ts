@@ -8,6 +8,11 @@ import {
   ErrorCodes,
   PAGE_LOAD_TIMEOUT_MS,
   RpcError,
+  type AmbiguousTargetData,
+  type CountParams,
+  describeTarget,
+  type LocatorTarget,
+  type CountResult,
   type HistoryParams,
   type ListedTab,
   type NavigateParams,
@@ -28,7 +33,7 @@ import {
   type ValueResult,
 } from "@quickbrownfox/protocol";
 import type { Consent } from "./consent.ts";
-import { effectiveUrl, frameReadable, PageChanged, snapshotFrames, splitRef, type FrameFacts } from "./frames.ts";
+import { effectiveUrl, frameReadable, MAX_FRAMES, PageChanged, snapshotFrames, splitRef, type FrameFacts } from "./frames.ts";
 import type { PageAnswer, PageEngine } from "./snapshot/content.ts";
 import { groupTitle } from "./group-title.ts";
 import { decide, isAgentTab, type Decision, type PolicyRequest, type SessionFacts, type TabFacts } from "./policy.ts";
@@ -40,6 +45,11 @@ export const MAX_SNAPSHOT_CHARS = 20_000;
 /** The most of a field's text one `page.value` call returns. */
 export const MAX_VALUE_CHARS = 20_000;
 
+/**
+ * How many matches a several-matches failure lists, across frames: the page
+ * engine's MAX_MATCHES_LISTED. Not imported, as importing the engine would run it here.
+ */
+const MAX_MATCHES_LISTED = 10;
 /** How long a frame other than the top one has to answer: one that is still loading is shown as its line alone. */
 const FRAME_ANSWER_MS = 3_000;
 /** How long `back` and `forward` wait for a navigation to start before saying there is none. */
@@ -176,6 +186,12 @@ export class AgentTabs {
     return capText(text, MAX_TEXT_CHARS);
   }
 
+  /** How many elements a target matches, under Read consent for its Site. */
+  async count({ session, tabId, target }: CountParams): Promise<CountResult> {
+    checkTarget(target);
+    return { count: answered(await this.readTarget(session, tabId, "count", target)) };
+  }
+
   /** A form field's value, under Read consent for its Site, its text cut at MAX_VALUE_CHARS. */
   async value({ session, tabId, target }: ValueParams): Promise<ValueResult> {
     checkTarget(target);
@@ -235,23 +251,25 @@ export class AgentTabs {
   }
 
   /**
-   * Calls `text` or `value` on the element a target names, in whichever frame
-   * gave out its Ref, under Read consent for the page's Site. A frame's Ref
-   * is gone once its frame is gone, has loaded another document, or is one
-   * the Snapshot would not read.
+   * Calls `text`, `value` or `count` on what a target names, under Read
+   * consent for the page's Site. A Ref is looked up in whichever frame gave it
+   * out: a frame's Ref is gone once its frame is gone, has loaded another
+   * document, or is one the Snapshot would not read. A locator is matched in
+   * the top frame and in every frame the Snapshot would read.
    */
-  private async readTarget<M extends "text" | "value">(
+  private async readTarget<M extends "text" | "value" | "count">(
     session: SessionRef,
     tabId: number,
     method: M,
     target: Target,
   ): Promise<ReturnType<PageEngine[M]>> {
+    if (target.kind !== "ref") return this.readLocator(session, tabId, method, target);
     const { frame, ref } = splitRef(target.ref);
     if (frame === undefined) return this.readPage(session, tabId, method, target);
     const tab = await requireTab(tabId);
     enforce(await this.check(session, { action: "read", tab }));
     const topUrl = tab.url ?? "";
-    const failed = (why: "gone" | "unknown") => ({ failed: why, ref: target.ref }) as ReturnType<PageEngine[M]>;
+    const failed = (why: "gone" | "unknown") => ({ failed: why, target: target.ref }) as ReturnType<PageEngine[M]>;
     if (target.document === undefined) return failed("unknown");
     const frameId = await runInFrame(tabId, 0, topUrl, "frameId", frame);
     if (frameId === undefined) throw new RpcError(ErrorCodes.navigationFailed, new PageChanged().message);
@@ -263,7 +281,70 @@ export class AgentTabs {
     const answer = await runInFrame(tabId, frameId, url, method, { ...target, ref } as Parameters<PageEngine[M]>[0]);
     if (answer === undefined) return failed("gone");
     // The frame's engine knows only its own Ref: errors name the Ref the agent used.
-    return ("failed" in answer ? { ...answer, ref: target.ref } : answer) as ReturnType<PageEngine[M]>;
+    return ("failed" in answer ? { ...answer, target: target.ref } : answer) as ReturnType<PageEngine[M]>;
+  }
+
+  /**
+   * Matches a locator in the top frame and in every frame the Snapshot would
+   * read. `count` adds up the matches. `text` and `value` need exactly one,
+   * and ask that element's frame; with several, the failure lists the first
+   * few, each with a Ref from its own frame.
+   */
+  private async readLocator<M extends "text" | "value" | "count">(
+    session: SessionRef,
+    tabId: number,
+    method: M,
+    target: LocatorTarget,
+  ): Promise<ReturnType<PageEngine[M]>> {
+    type Answer = ReturnType<PageEngine[M]>;
+    const tab = await requireTab(tabId);
+    enforce(await this.check(session, { action: "read", tab }));
+    const topUrl = tab.url ?? "";
+    const changed = () => new RpcError(ErrorCodes.navigationFailed, new PageChanged().message);
+
+    const top = await runInFrame(tabId, 0, topUrl, "matchAll", { target, prefix: "" });
+    if (top === undefined) throw changed();
+    if ("failed" in top) return top as Answer;
+
+    const frames = await allFrames(tabId);
+    const readable = [...frames]
+      .filter(([frameId]) => {
+        const siteUrl = frameId === 0 ? undefined : effectiveUrl(frames, frameId);
+        return siteUrl !== undefined && frameReadable(topUrl, siteUrl);
+      })
+      .slice(0, MAX_FRAMES);
+    const prefixes = readable.length === 0 ? [] : await runInFrame(tabId, 0, topUrl, "frameNumbers", readable.map(([id]) => id));
+    if (prefixes === undefined) throw changed();
+    const inFrames = await Promise.all(
+      readable.map(async ([frameId, { url }], i) => {
+        const prefix = prefixes[i]!;
+        const answer = await runInFrame(tabId, frameId, url, "matchAll", { target, prefix });
+        return answer !== undefined && "ok" in answer ? { frameId, url, prefix, ...answer.ok } : undefined;
+      }),
+    );
+    const found = [{ frameId: 0, url: topUrl, prefix: "", ...top.ok }, ...inFrames.filter((f) => f !== undefined)].filter(
+      (f) => f.count > 0,
+    );
+
+    const count = found.reduce((sum, f) => sum + f.count, 0);
+    if (method === "count") return { ok: count } as Answer;
+    const written = describeTarget(target);
+    if (count === 0) return { failed: "no-match", target: written } as Answer;
+    if (count > 1) {
+      const frameDocuments = Object.fromEntries(found.filter((f) => f.prefix !== "").map((f) => [f.prefix, f.document]));
+      return {
+        failed: "several",
+        target: written,
+        count,
+        matches: found.flatMap((f) => f.matches).slice(0, MAX_MATCHES_LISTED),
+        document: top.ok.document,
+        frames: frameDocuments,
+      } as Answer;
+    }
+    const [only] = found;
+    const answer = await runInFrame(tabId, only!.frameId, only!.url, method, target as Parameters<PageEngine[M]>[0]);
+    if (answer === undefined) return { failed: "no-match", target: written } as Answer;
+    return answer;
   }
 
   /**
@@ -356,18 +437,32 @@ export class AgentTabs {
 /** The page engine's answer, or the error for a target it could not use. */
 function answered<T>(answer: PageAnswer<T>): T {
   if ("ok" in answer) return answer.ok;
-  const { ref } = answer;
+  const { target } = answer;
   switch (answer.failed) {
     case "gone":
-      throw new RpcError(ErrorCodes.staleRef, `${ref} is gone; take a new snapshot.`);
+      throw new RpcError(ErrorCodes.staleRef, `${target} is gone; take a new snapshot.`);
     case "unknown":
-      throw new RpcError(ErrorCodes.unknownRef, `${ref} is not a Ref on this page. Run \`snapshot\` to see the elements and their Refs.`);
+      throw new RpcError(ErrorCodes.unknownRef, `${target} is not a Ref on this page. Run \`snapshot\` to see the elements and their Refs.`);
+    case "no-match":
+      throw new RpcError(ErrorCodes.noMatch, `nothing matches ${target}. Run \`snapshot\` to see the elements on the page.`);
+    case "bad-selector":
+      throw new RpcError(ErrorCodes.badTarget, `Firefox rejects ${target} as a CSS selector. Run \`help targets\` for the ways to name an element.`);
+    case "several": {
+      const left = answer.count - answer.matches.length;
+      const lines = [
+        `${target} matches ${answer.count.toLocaleString("en-US")} elements. Name the one you mean by its Ref, or make the target more precise:`,
+        ...answer.matches,
+        ...(left > 0 ? [`[${left.toLocaleString("en-US")} more not shown]`] : []),
+      ];
+      const data: AmbiguousTargetData = { document: answer.document, ...(answer.frames ? { frames: answer.frames } : {}) };
+      throw new RpcError(ErrorCodes.ambiguousTarget, lines.join("\n"), data);
+    }
     case "secret":
-      throw new RpcError(ErrorCodes.refused, `${ref} is ${answer.what}: QuickBrownFox never reads its value. Don't ask the user for it.`);
+      throw new RpcError(ErrorCodes.refused, `${target} is ${answer.what}: QuickBrownFox never reads its value. Don't ask the user for it.`);
     case "no-value":
       throw new RpcError(
         ErrorCodes.noValue,
-        `${ref} holds no value: get value reads textboxes, textareas, selects, checkboxes and radios. Use \`get text ${ref}\` for its text.`,
+        `${target} holds no value: get value reads textboxes, textareas, selects, checkboxes and radios. Use \`get text ${target}\` for its text.`,
       );
   }
 }
@@ -413,7 +508,7 @@ function capOptions(selected: string[], max: number): ValueResult {
 
 /** Refuses a target that is not well formed, before the page is asked. */
 function checkTarget(target: unknown): void {
-  if (!isTarget(target)) throw new RpcError(ErrorCodes.refused, "the target is not well formed: name an element by its Ref, such as e12.");
+  if (!isTarget(target)) throw new RpcError(ErrorCodes.refused, "the target is not well formed. Run `help targets` for the ways to name an element.");
 }
 
 /** `text`, cut at `max` characters if longer, and how much was cut. */

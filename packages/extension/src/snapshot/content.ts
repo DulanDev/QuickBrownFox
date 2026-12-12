@@ -8,12 +8,13 @@
  * Answers are plain objects, so they cross back to the background page as
  * they are; the background page turns a failure into an RPC error.
  */
-import type { Target } from "@quickbrownfox/protocol";
+import { describeTarget, type LocatorTarget, type Target } from "@quickbrownfox/protocol";
 import type { FrameSlot, FrameSnapshot } from "../frames.ts";
+import { locate, textOf } from "./locate.ts";
 import { formatOutline, keepInteractive, limitDepth } from "./outline.ts";
 import { FrameNumbers, RefRegistry } from "./refs.ts";
-import { readValue, type FieldValue } from "./value.ts";
-import { walkDocument } from "./walk.ts";
+import { readValue, secretField, type FieldValue } from "./value.ts";
+import { nodeOf, walkDocument } from "./walk.ts";
 
 export interface SnapshotOptions {
   /** Only interactive elements and their labelled ancestors. */
@@ -24,15 +25,38 @@ export interface SnapshotOptions {
   prefix?: string;
 }
 
-/** Why a target names no element. */
-export type TargetFailure = { failed: "gone" | "unknown"; ref: string };
+/** A locator's matches in one frame. */
+export interface FrameMatches {
+  count: number;
+  /** The first MAX_MATCHES_LISTED, as outline lines with Refs. */
+  matches: string[];
+  /** The frame's document, which gave out those Refs. */
+  document: string;
+}
+
+/** How many matches a several-matches failure lists. */
+export const MAX_MATCHES_LISTED = 10;
+
+/** Why a target names no one element. `target` is the target as the agent wrote it. */
+export type TargetFailure =
+  | { failed: "gone" | "unknown" | "no-match" | "bad-selector"; target: string }
+  /** `matches` are outline lines with Refs from `document`; `count` is how many matched in all. */
+  | {
+      failed: "several";
+      target: string;
+      count: number;
+      matches: string[];
+      document: string;
+      /** Each frame whose matches are listed, by its prefix: its document. */
+      frames?: Record<string, string>;
+    };
 
 export type PageAnswer<T> =
   | { ok: T }
   | TargetFailure
-  | { failed: "no-value"; ref: string }
+  | { failed: "no-value"; target: string }
   /** `what` says what the secret field is, such as "a card number field". */
-  | { failed: "secret"; ref: string; what: string };
+  | { failed: "secret"; target: string; what: string };
 
 export interface PageEngine {
   /** This frame's own Snapshot: each iframe is its line alone, and `slots` says where. */
@@ -40,6 +64,13 @@ export interface PageEngine {
   /** The visible text of the target, or of the whole page. */
   text(target?: Target): PageAnswer<string>;
   value(target: Target): PageAnswer<FieldValue>;
+  /** How many elements the target matches. */
+  count(target: Target): PageAnswer<number>;
+  /**
+   * The elements a locator matches in this frame: how many, the first few as
+   * outline lines with Refs (each with `prefix`), and this frame's document.
+   */
+  matchAll(arg: { target: LocatorTarget; prefix: string }): { ok: FrameMatches } | { failed: "bad-selector"; target: string };
   /** In the top frame: the frames' numbers (`f1`), given now if they have none yet. */
   frameNumbers(frameIds: number[]): string[];
   /** In the top frame: the id of the frame with that number, or null if no frame has it. */
@@ -55,18 +86,35 @@ if (globalThis.qbfPage === undefined) {
   const frames = new FrameNumbers();
 
   /**
-   * The element a target names. Refs belong to the Session that took the
+   * The elements a target names. Refs belong to the Session that took the
    * Snapshot: without its document, a Ref is unknown to the Session even if
    * another Session got it. A Ref from another document is gone even if this
    * one gave out the same name, and so is one whose element left the page.
    */
-  const resolve = (target: Target): { element: Element } | TargetFailure => {
-    if (target.document === undefined) return { failed: "unknown", ref: target.ref };
-    if (target.document !== refs.document) return { failed: "gone", ref: target.ref };
+  const matches = (target: Target): { elements: Element[] } | TargetFailure => {
+    const written = describeTarget(target);
+    if (target.kind !== "ref") {
+      const elements = locate(document, target);
+      return elements === "bad-selector" ? { failed: elements, target: written } : { elements };
+    }
+    if (target.document === undefined) return { failed: "unknown", target: written };
+    if (target.document !== refs.document) return { failed: "gone", target: written };
     const found = refs.lookup(target.ref);
-    if (found === "unknown" || found === "gone") return { failed: found, ref: target.ref };
-    if (!found.element.isConnected) return { failed: "gone", ref: target.ref };
-    return found;
+    if (found === "unknown" || found === "gone") return { failed: found, target: written };
+    if (!found.element.isConnected) return { failed: "gone", target: written };
+    return { elements: [found.element] };
+  };
+
+  /** The one element a target names: none or several is a failure. */
+  const resolve = (target: Target): { element: Element } | TargetFailure => {
+    const found = matches(target);
+    if ("failed" in found) return found;
+    const [element, ...others] = found.elements;
+    const written = describeTarget(target);
+    if (element === undefined) return { failed: "no-match", target: written };
+    if (others.length === 0) return { element };
+    const listed = found.elements.slice(0, MAX_MATCHES_LISTED).map((e) => describeMatch(e, refs));
+    return { failed: "several", target: written, count: found.elements.length, matches: listed, document: refs.document };
   };
 
   globalThis.qbfPage = {
@@ -107,9 +155,20 @@ if (globalThis.qbfPage === undefined) {
       const found = resolve(target);
       if ("failed" in found) return found;
       const value = readValue(found.element);
-      if (value === "no-value") return { failed: value, ref: target.ref };
-      if ("secret" in value) return { failed: "secret", ref: target.ref, what: value.secret };
+      const written = describeTarget(target);
+      if (value === "no-value") return { failed: value, target: written };
+      if ("secret" in value) return { failed: "secret", target: written, what: value.secret };
       return { ok: value };
+    },
+    count(target) {
+      const found = matches(target);
+      return "failed" in found ? found : { ok: found.elements.length };
+    },
+    matchAll({ target, prefix }) {
+      const found = locate(document, target);
+      if (found === "bad-selector") return { failed: found, target: describeTarget(target) };
+      const listed = found.slice(0, MAX_MATCHES_LISTED).map((e) => describeMatch(e, refs, prefix));
+      return { ok: { count: found.length, matches: listed, document: refs.document } };
     },
   };
 }
@@ -122,6 +181,24 @@ function frameIdOfElement(element: Element): number | undefined {
   } catch {
     return undefined;
   }
+}
+
+/** The longest text a match shows when it has no name. */
+const MATCH_TEXT_CHARS = 80;
+
+/**
+ * One match as an outline line with its Ref, such as `- button "Go" [ref=e3]`.
+ * A match with no name shows the start of its text instead. In a frame, the
+ * Ref starts with the frame's `prefix`.
+ */
+function describeMatch(element: Element, refs: RefRegistry, prefix = ""): string {
+  const node = nodeOf(element);
+  // A secret field's text is its value: never shown.
+  if (node.name === "" && node.value === undefined && secretField(element) === undefined) {
+    const text = textOf(element).replace(/\s+/g, " ").trim();
+    if (text !== "") node.children = [text.length > MATCH_TEXT_CHARS ? `${text.slice(0, MATCH_TEXT_CHARS - 1)}…` : text];
+  }
+  return formatOutline([node], (e) => prefix + refs.refFor(e));
 }
 
 function visibleText(element: Element | null): string {

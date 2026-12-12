@@ -38,6 +38,13 @@ _Avoid_: DOM dump, page tree, aria tree
 A short name (such as `e12`) for one element in one loaded document. The same element keeps the same Ref across snapshots, and navigating away ends every Ref of that document. Each frame is a document of its own, so a Ref from an iframe starts with the frame's number, as in `f1e3`, and a frame that navigates or reloads ends only its own Refs.
 _Avoid_: id, handle, element id
 
+**Target**:
+How a command names an element: by Ref, by locator, or by CSS selector. A target that must name one element fails when it matches none or several.
+_Avoid_: selector (when a Ref or locator is meant)
+
+**Locator**:
+A target that names elements the way a person would: by ARIA role and accessible name, label, text or placeholder, as in `getByRole('button', {name: 'Go'})`. Roles and names are the Snapshot's own.
+
 ## Control
 
 **Site**:

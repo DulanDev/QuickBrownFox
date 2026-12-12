@@ -115,12 +115,15 @@ The first time an agent uses the browser, the call fails with a short Pairing co
 | `goto <url>` | Open a URL in the session's agent tab and wait for it to load |
 | `back`, `forward`, `reload` | Move in the current tab's history |
 | `get url\|title\|text` | Read the current tab's URL, title or visible text |
+| `get text\|value <target>`, `get count <target>` | Read one element's text or a field's value, or count the elements a target matches |
 | `snapshot [-i] [--depth <n>]` | Outline the page's accessible elements, with a Ref (such as `e12`) on each element you can act on |
 | `tab list`, `tab select <id>` | List the tabs, or choose the one later commands read |
 | `status` | Check that the extension is connected |
 | `help [command]` | List the commands, or show how to use one |
 
 One call can hold several commands, one per line. They run in order, and the call stops at the first error.
+
+A `<target>` names an element by its Ref from a snapshot (`e12`), by locator (`getByRole('button', {name: 'Go'})`, `getByLabel('Email')`, `getByText('Sign in')`, `getByPlaceholder('Search')`), or by CSS selector. A target that matches several elements fails and lists them with their Refs. `help targets` has the details.
 
 ## You stay in control
 
