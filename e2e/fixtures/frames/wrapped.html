@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en">
+  <head><meta charset="utf-8"><title>Wrapped</title></head>
+  <body>
+    <button>Outer button</button>
+    <!-- A frame from other.test, which holds a frame back on this page's Site. -->
+    <script>
+      const widget = document.createElement("iframe");
+      widget.title = "Widget";
+      widget.src = `${location.protocol}//other.test:${location.port}/frames/widget.html`;
+      document.body.append(widget);
+    </script>
+  </body>
+</html>

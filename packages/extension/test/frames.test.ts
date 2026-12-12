@@ -1,13 +1,14 @@
-import { decide, type PolicyState } from "../src/policy.ts";
 import { describe, expect, it } from "vitest";
 import {
   effectiveUrl,
+  frameChain,
   nestFrames,
   snapshotFrames,
   splitRef,
   type FrameIO,
   type FrameSnapshot,
 } from "../src/frames.ts";
+import { decide, type PolicyState } from "../src/policy.ts";
 
 describe("splitRef", () => {
   it("splits a frame's Ref into its frame and the Ref in that frame", () => {
@@ -76,6 +77,26 @@ describe("effectiveUrl", () => {
 
   it("is undefined for a frame that is not there", () => {
     expect(effectiveUrl(frames, 9)).toBeUndefined();
+  });
+});
+
+describe("frameChain", () => {
+  const frames = new Map([
+    [0, { url: "https://shop.example/", parentFrameId: -1 }],
+    [5, { url: "https://ads.example/", parentFrameId: 0 }],
+    [6, { url: "https://shop.example/inner", parentFrameId: 5 }],
+    [7, { url: "about:blank", parentFrameId: 5 }],
+  ]);
+
+  it("is the frame's own content URL, then each enclosing frame's, without the top frame", () => {
+    expect(frameChain(frames, 6)).toEqual(["https://shop.example/inner", "https://ads.example/"]);
+    expect(frameChain(frames, 7)).toEqual(["https://ads.example/", "https://ads.example/"]);
+    expect(frameChain(frames, 5)).toEqual(["https://ads.example/"]);
+  });
+
+  it("is undefined when a frame on the way is not there", () => {
+    expect(frameChain(frames, 9)).toBeUndefined();
+    expect(frameChain(new Map([[6, { url: "https://a.example/", parentFrameId: 5 }]]), 6)).toBeUndefined();
   });
 });
 

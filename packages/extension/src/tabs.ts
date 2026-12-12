@@ -36,7 +36,7 @@ import {
   type ValueResult,
 } from "@quickbrownfox/protocol";
 import type { Consent } from "./consent.ts";
-import { effectiveUrl, MAX_FRAMES, PageChanged, snapshotFrames, splitRef, type FrameFacts } from "./frames.ts";
+import { frameChain, MAX_FRAMES, PageChanged, snapshotFrames, splitRef, type FrameFacts } from "./frames.ts";
 import type { PageAnswer, PageEngine } from "./snapshot/content.ts";
 import { groupTitle } from "./group-title.ts";
 import { decide, isAgentTab, type Decision, type PolicyRequest, type SessionFacts, type TabFacts } from "./policy.ts";
@@ -307,8 +307,9 @@ export class AgentTabs {
   /**
    * Calls `text`, `value` or `count` on what a target names, under Read
    * consent for the page's Site. A Ref is looked up in whichever frame gave it
-   * out: a frame's Ref is gone once its frame is gone, has loaded another
-   * document, or is one the Snapshot would not read. A locator is matched in
+   * out: a frame's Ref is gone once its frame is gone or has loaded another
+   * document, and fails for want of consent if the user no longer lets the
+   * agent read that frame or one it sits in. A locator is matched in
    * the top frame and in every frame the Snapshot would read.
    */
   private async readTarget<M extends "text" | "value" | "count">(
@@ -330,10 +331,10 @@ export class AgentTabs {
     if (frameId === null) return failed("gone");
     const frames = await allFrames(tabId);
     const url = frames.get(frameId)?.url;
-    const siteUrl = effectiveUrl(frames, frameId);
-    if (url === undefined || siteUrl === undefined) return failed("gone");
-    // A Ref names one element of one frame: reading it needs that frame's own Site's consent.
-    enforce(await this.check(session, { action: "read-frame", tab, frame: { url: siteUrl } }));
+    const chain = frameChain(frames, frameId);
+    if (url === undefined || chain === undefined) return failed("gone");
+    // Reading a frame needs its own Site's consent, and that of every frame it sits in (ADR 0006).
+    for (const frameUrl of chain) enforce(await this.check(session, { action: "read-frame", tab, frame: { url: frameUrl } }));
     const answer = await runInFrame(tabId, frameId, url, method, { ...target, ref } as Parameters<PageEngine[M]>[0]);
     if (answer === undefined) return failed("gone");
     // The frame's engine knows only its own Ref: errors name the Ref the agent used.
@@ -409,8 +410,9 @@ export class AgentTabs {
     const top = tabFacts(tab);
     const readable = [...frames]
       .filter(([frameId]) => {
-        const siteUrl = frameId === 0 ? undefined : effectiveUrl(frames, frameId);
-        return siteUrl !== undefined && decide(state, { action: "read-frame", tab: top, frame: { url: siteUrl } }).allow;
+        // As in the Snapshot, a frame inside a frame the agent may not read is not read either.
+        const chain = frameId === 0 ? undefined : frameChain(frames, frameId);
+        return chain !== undefined && chain.every((url) => decide(state, { action: "read-frame", tab: top, frame: { url } }).allow);
       })
       .slice(0, MAX_FRAMES);
     if (readable.length === 0) return [];

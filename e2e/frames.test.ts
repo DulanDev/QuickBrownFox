@@ -275,6 +275,25 @@ describe("cross-Site iframes (ADR 0006)", () => {
     expect(revoked.text).toMatch(/^✗ get text f3e1\nno Read consent for other\.test, which a frame on this page shows/);
   });
 
+  it("never read a frame inside a frame without consent, even one on an allowed Site", async () => {
+    const { app } = await onPage("/frames/wrapped.html");
+
+    const reply = await app.browser("snapshot\nfind inner secret\nget count getByRole('button')");
+
+    expect(reply).toEqual({
+      isError: false,
+      text: [
+        "✓ snapshot",
+        '- button "Outer button" [ref=e1]',
+        '- iframe "Widget" [no consent for other.test]',
+        "✓ find inner secret",
+        "nothing found",
+        "✓ get count getByRole('button')",
+        "1",
+      ].join("\n"),
+    });
+  });
+
   it("show a frame from a Blocked site as blocked, with no content and no request", async () => {
     const { app, firefox } = await onPage("/frames/checkout.html");
     const popup = await firefox.openPopup();

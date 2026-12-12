@@ -103,8 +103,9 @@ export async function snapshotFrames(io: FrameIO, topUrl: string, options: Frame
   /** A frame's Snapshot with its own frames' Snapshots nested in it. */
   const nest = async (snapshot: FrameSnapshot, url: string): Promise<string> => {
     const decided = await Promise.all(
-      snapshot.slots.map(async (slot): Promise<FrameChild | { mark: string } | undefined> => {
-        if (slot.frameId === undefined) return undefined;
+      snapshot.slots.map(async (slot): Promise<FrameChild | RefusedFrame | undefined> => {
+        // Past the budget, a frame is neither read nor asked about.
+        if (slot.frameId === undefined || budget <= 0) return undefined;
         const frameUrl = frames.get(slot.frameId)?.url;
         const siteUrl = effectiveUrl(frames, slot.frameId, url);
         if (frameUrl === undefined || siteUrl === undefined) return undefined;
@@ -151,6 +152,11 @@ interface FrameChild {
   depth?: number;
 }
 
+/** A child frame the policy refused, with the mark its line ends with. */
+interface RefusedFrame {
+  mark: string;
+}
+
 /**
  * The mark on a refused frame's line: why it shows nothing, when the refusal
  * is about its Site. Other refusals (a frame on no Site) leave the line bare.
@@ -170,7 +176,7 @@ export function frameMark(decision: Extract<Decision, { allow: false }>): string
  */
 export function nestFrames(
   snapshot: Pick<FrameSnapshot, "text" | "slots">,
-  children: readonly (string | { mark: string } | undefined)[],
+  children: readonly (string | RefusedFrame | undefined)[],
 ): string {
   const lines = snapshot.text.split("\n");
   // From the last slot back, so each slot's line index still holds.
@@ -192,6 +198,25 @@ export function nestFrames(
 export function splitRef(ref: string): { frame?: string; ref: string } {
   const match = /^(f\d+)(e\d+)$/.exec(ref);
   return match ? { frame: match[1]!, ref: match[2]! } : { ref };
+}
+
+/**
+ * The URLs whose Sites a frame's content is reached through: its own content's
+ * (as `effectiveUrl` gives it), then each enclosing frame's, up to but not
+ * including the top frame. A frame is read only when every one is allowed, as
+ * the Snapshot never goes into a frame it may not read. Undefined if a frame
+ * on the way is not there.
+ */
+export function frameChain(frames: Map<number, FrameFacts>, frameId: number): string[] | undefined {
+  const urls: string[] = [];
+  for (let id = frameId; id !== 0; ) {
+    const frame = frames.get(id);
+    const url = effectiveUrl(frames, id);
+    if (frame === undefined || url === undefined || urls.length > frames.size) return undefined;
+    urls.push(url);
+    id = frame.parentFrameId;
+  }
+  return urls;
 }
 
 /**
