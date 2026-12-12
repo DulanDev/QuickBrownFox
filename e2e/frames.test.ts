@@ -191,4 +191,22 @@ describe("same-Site iframes", () => {
     expect(several.text).toContain('- textbox "Coupon" [ref=f2e1]: "SAVE10"');
     expect(await app.browser("get value f2e1")).toEqual({ isError: false, text: "✓ get value f2e1\nSAVE10" });
   });
+
+  it("find matches in same-Site frames, with frame Refs that then resolve, and never in a frame from another Site", async () => {
+    const { app } = await onPage("/frames/checkout.html");
+
+    const coupon = await app.browser("find coupon\nget value f2e1");
+    expect(coupon).toEqual({
+      isError: false,
+      text: ['✓ find coupon', '- textbox "Coupon" [ref=f2e1]: "SAVE10"', "✓ get value f2e1", "SAVE10"].join("\n"),
+    });
+
+    // The iframe's own line matches by its name too; the frame's elements carry the frame's Refs.
+    const pay = await app.browser("find pay\nget text f1e1");
+    expect(pay).toEqual({
+      isError: false,
+      text: ["✓ find pay", '- iframe "Payment"', '- button "Pay" [ref=f1e1]', "✓ get text f1e1", "Pay"].join("\n"),
+    });
+    expect((await app.browser("find buy now")).text).toBe("✓ find buy now\nnothing found");
+  });
 });

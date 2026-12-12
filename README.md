@@ -117,6 +117,7 @@ The first time an agent uses the browser, the call fails with a short Pairing co
 | `get url\|title\|text` | Read the current tab's URL, title or visible text |
 | `get text\|value <target>`, `get count <target>` | Read one element's text or a field's value, or count the elements a target matches |
 | `snapshot [-i] [--depth <n>]` | Outline the page's accessible elements, with a Ref (such as `e12`) on each element you can act on |
+| `find "<text>"` | List the visible elements whose name or text contains the text, as snapshot lines with Refs |
 | `tab list`, `tab select <id>` | List the tabs, or choose the one later commands read |
 | `status` | Check that the extension is connected |
 | `help [command]` | List the commands, or show how to use one |

@@ -66,6 +66,8 @@ export function describeCall(method: string, params: unknown): string {
       if (isSnapshotDepth(p.depth)) words.push(`--depth ${p.depth}`);
       return words.join(" ");
     }
+    case ExtensionMethods.find:
+      return `find ${describeQuery(p.query)}`;
     case ExtensionMethods.tabList:
       return typeof p.tabId === "number" ? `tab select ${p.tabId}` : "tab list";
     case ExtensionMethods.tabClose:
@@ -73,6 +75,18 @@ export function describeCall(method: string, params: unknown): string {
     default:
       return method;
   }
+}
+
+/** The longest find text an entry keeps. */
+const MAX_QUERY_CHARS = 100;
+
+/**
+ * What `find` looked for, quoted. It is the agent's search, not text typed
+ * into a page, so like a goto's URL it is kept: cut short, on one line.
+ */
+function describeQuery(query: unknown): string {
+  if (typeof query !== "string") return "?";
+  return JSON.stringify(query.length > MAX_QUERY_CHARS ? `${query.slice(0, MAX_QUERY_CHARS)}…` : query);
 }
 
 /** A target as the agent wrote it, if well formed: never anything else the call holds. */

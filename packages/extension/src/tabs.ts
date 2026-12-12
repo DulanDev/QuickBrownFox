@@ -8,12 +8,15 @@ import {
   ErrorCodes,
   PAGE_LOAD_TIMEOUT_MS,
   RpcError,
+  type FindParams,
+  type FindResult,
   type AmbiguousTargetData,
   type CountParams,
   describeTarget,
   type LocatorTarget,
   type CountResult,
   type HistoryParams,
+  isFindQuery,
   type ListedTab,
   type NavigateParams,
   isSnapshotDepth,
@@ -42,6 +45,10 @@ import { decide, isAgentTab, type Decision, type PolicyRequest, type SessionFact
 export const MAX_TEXT_CHARS = 20_000;
 /** The most Snapshot text one `page.snapshot` call returns. */
 export const MAX_SNAPSHOT_CHARS = 20_000;
+/** The most matches one `page.find` call shows… */
+export const MAX_FIND_MATCHES = 100;
+/** …and the most characters of outline lines. */
+export const MAX_FIND_CHARS = 20_000;
 /** The most of a field's text one `page.value` call returns. */
 export const MAX_VALUE_CHARS = 20_000;
 
@@ -233,6 +240,50 @@ export class AgentTabs {
   }
 
   /**
+   * The visible elements whose accessible name or text holds the query, as
+   * outline lines with Refs, under Read consent for its Site. At most
+   * MAX_FIND_MATCHES lines and MAX_FIND_CHARS characters are shown.
+   */
+  async find({ session, tabId, query }: FindParams): Promise<FindResult> {
+    if (!isFindQuery(query)) throw new RpcError(ErrorCodes.refused, "find needs some text to look for, at most 1,000 characters.");
+    const tab = await requireTab(tabId);
+    enforce(await this.check(session, { action: "read", tab }));
+    const topUrl = tab.url ?? "";
+    const top = await runInFrame(tabId, 0, topUrl, "find", { query, max: MAX_FIND_MATCHES });
+    if (top === undefined) throw new RpcError(ErrorCodes.navigationFailed, new PageChanged().message);
+    // Then every frame the Snapshot would read, each with its own Refs.
+    const inFrames = await Promise.all(
+      (await readableFrames(tabId, topUrl)).map(async ({ frameId, url, prefix }) => {
+        const found = await runInFrame(tabId, frameId, url, "find", { query, max: MAX_FIND_MATCHES, prefix });
+        return found === undefined ? undefined : { prefix, ...found };
+      }),
+    );
+    const lines: string[] = [];
+    const frames: Record<string, string> = {};
+    let total = top.total;
+    let length = 0;
+    let full = false;
+    const show = (found: { lines: string[] }, prefix: string, document: string) => {
+      for (const line of found.lines) {
+        length += line.length + 1;
+        if (full || lines.length >= MAX_FIND_MATCHES || length > MAX_FIND_CHARS) {
+          full = true;
+          return;
+        }
+        lines.push(line);
+        if (prefix !== "") frames[prefix] = document;
+      }
+    };
+    show(top, "", top.document);
+    for (const found of inFrames) {
+      if (found === undefined) continue;
+      total += found.total;
+      show(found, found.prefix, found.document);
+    }
+    return { lines, total, document: top.document, frames };
+  }
+
+  /**
    * Calls the page engine's `method` with `arg` in the tab's top frame, under
    * Read consent for its Site, and returns its answer. Reads only the document
    * the policy allowed: if the tab moved on since, it refuses rather than read the new page.
@@ -306,18 +357,8 @@ export class AgentTabs {
     if (top === undefined) throw changed();
     if ("failed" in top) return top as Answer;
 
-    const frames = await allFrames(tabId);
-    const readable = [...frames]
-      .filter(([frameId]) => {
-        const siteUrl = frameId === 0 ? undefined : effectiveUrl(frames, frameId);
-        return siteUrl !== undefined && frameReadable(topUrl, siteUrl);
-      })
-      .slice(0, MAX_FRAMES);
-    const prefixes = readable.length === 0 ? [] : await runInFrame(tabId, 0, topUrl, "frameNumbers", readable.map(([id]) => id));
-    if (prefixes === undefined) throw changed();
     const inFrames = await Promise.all(
-      readable.map(async ([frameId, { url }], i) => {
-        const prefix = prefixes[i]!;
+      (await readableFrames(tabId, topUrl)).map(async ({ frameId, url, prefix }) => {
         const answer = await runInFrame(tabId, frameId, url, "matchAll", { target, prefix });
         return answer !== undefined && "ok" in answer ? { frameId, url, prefix, ...answer.ok } : undefined;
       }),
@@ -524,6 +565,25 @@ function cutText(text: string, max: number): string {
   if (lineEnd > max / 2) end = lineEnd;
   if (/[\uD800-\uDBFF]/.test(text[end - 1] ?? "")) end--;
   return text.slice(0, end);
+}
+
+/**
+ * The frames other than the top one that the Snapshot would read, at most
+ * MAX_FRAMES, each with its number from the top frame. Throws PageChanged if
+ * the top frame no longer shows `topUrl`.
+ */
+async function readableFrames(tabId: number, topUrl: string): Promise<{ frameId: number; url: string; prefix: string }[]> {
+  const frames = await allFrames(tabId);
+  const readable = [...frames]
+    .filter(([frameId]) => {
+      const siteUrl = frameId === 0 ? undefined : effectiveUrl(frames, frameId);
+      return siteUrl !== undefined && frameReadable(topUrl, siteUrl);
+    })
+    .slice(0, MAX_FRAMES);
+  if (readable.length === 0) return [];
+  const prefixes = await runInFrame(tabId, 0, topUrl, "frameNumbers", readable.map(([id]) => id));
+  if (prefixes === undefined) throw new RpcError(ErrorCodes.navigationFailed, new PageChanged().message);
+  return readable.map(([frameId, { url }], i) => ({ frameId, url, prefix: prefixes[i]! }));
 }
 
 /** Every frame in the tab, by frame id. */

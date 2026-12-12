@@ -10,6 +10,7 @@
  */
 import { describeTarget, type LocatorTarget, type Target } from "@quickbrownfox/protocol";
 import type { FrameSlot, FrameSnapshot } from "../frames.ts";
+import { findMatches, formatElementMatch, formatMatch, narrowTo, nodeElements, normalizeQuery } from "./find.ts";
 import { locate, textOf } from "./locate.ts";
 import { formatOutline, keepInteractive, limitDepth } from "./outline.ts";
 import { FrameNumbers, RefRegistry } from "./refs.ts";
@@ -58,9 +59,20 @@ export type PageAnswer<T> =
   /** `what` says what the secret field is, such as "a card number field". */
   | { failed: "secret"; target: string; what: string };
 
+export interface FindOptions {
+  /** The text to look for. */
+  query: string;
+  /** How many matches to write out: the rest are only counted, and get no Ref. */
+  max: number;
+  /** Put before each Ref: the frame's number, such as `f1`, or nothing in the top frame. */
+  prefix?: string;
+}
+
 export interface PageEngine {
   /** This frame's own Snapshot: each iframe is its line alone, and `slots` says where. */
   snapshot(options: SnapshotOptions): FrameSnapshot;
+  /** The first `max` matches for the text, as outline lines with Refs, and how many there are in all. */
+  find(options: FindOptions): { lines: string[]; total: number; document: string };
   /** The visible text of the target, or of the whole page. */
   text(target?: Target): PageAnswer<string>;
   value(target: Target): PageAnswer<FieldValue>;
@@ -145,6 +157,21 @@ if (globalThis.qbfPage === undefined) {
     },
     frameId(number) {
       return frames.frameId(number) ?? null;
+    },
+    find({ query, max, prefix = "" }) {
+      const outline = walkDocument(document);
+      const root = document.body ?? document.documentElement;
+      const wanted = normalizeQuery(query);
+      const nodes = nodeElements(outline);
+      const matches = findMatches(outline, root, wanted, (container) => narrowTo(container, wanted, nodes));
+      // Narrowed elements are found after the nodes beside them: put them all in page order.
+      const at = (match: (typeof matches)[number]) => ("node" in match ? match.node.element : match.element);
+      matches.sort((a, b) => (at(a).compareDocumentPosition(at(b)) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
+      const refFor = (element: Element) => prefix + refs.refFor(element);
+      const lines = matches
+        .slice(0, max)
+        .map((match) => ("node" in match ? formatMatch(match.node, refFor) : formatElementMatch(match.element, visibleText(match.element), refFor)));
+      return { lines, total: matches.length, document: refs.document };
     },
     text(target) {
       if (target === undefined) return { ok: visibleText(document.body ?? document.documentElement) };
