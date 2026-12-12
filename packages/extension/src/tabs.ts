@@ -36,7 +36,7 @@ import {
   type ValueResult,
 } from "@quickbrownfox/protocol";
 import type { Consent } from "./consent.ts";
-import { effectiveUrl, frameReadable, MAX_FRAMES, PageChanged, snapshotFrames, splitRef, type FrameFacts } from "./frames.ts";
+import { effectiveUrl, MAX_FRAMES, PageChanged, snapshotFrames, splitRef, type FrameFacts } from "./frames.ts";
 import type { PageAnswer, PageEngine } from "./snapshot/content.ts";
 import { groupTitle } from "./group-title.ts";
 import { decide, isAgentTab, type Decision, type PolicyRequest, type SessionFacts, type TabFacts } from "./policy.ts";
@@ -65,7 +65,8 @@ const HISTORY_START_MS = 2_000;
 /** A policy request, with the tab as the WebExtension API gives it; `check` fills in the facts. */
 type PolicyCheck =
   | Extract<PolicyRequest, { action: "navigate" }>
-  | { action: Exclude<PolicyRequest["action"], "navigate">; tab: browser.tabs.Tab };
+  | { action: Exclude<PolicyRequest["action"], "navigate" | "read-frame">; tab: browser.tabs.Tab }
+  | { action: "read-frame"; tab: browser.tabs.Tab; frame: { url: string } };
 
 export class AgentTabs {
   /** Each live Session's agent tab group. Sessions live only as long as the Daemon's link. */
@@ -221,6 +222,8 @@ export class AgentTabs {
     try {
       const page = await snapshotFrames(
         {
+          // The Snapshot shows a refused frame's line, so a frame the user could allow becomes a request.
+          decide: (frameUrl) => this.check(session, { action: "read-frame", tab, frame: { url: frameUrl } }),
           frames: () => allFrames(tabId),
           snapshot: (frameId, url, frameOptions) => runInFrame(tabId, frameId, url, "snapshot", frameOptions),
           prefixes: async (frameIds) => {
@@ -253,7 +256,7 @@ export class AgentTabs {
     if (top === undefined) throw new RpcError(ErrorCodes.navigationFailed, new PageChanged().message);
     // Then every frame the Snapshot would read, each with its own Refs.
     const inFrames = await Promise.all(
-      (await readableFrames(tabId, topUrl)).map(async ({ frameId, url, prefix }) => {
+      (await this.readableFrames(tab)).map(async ({ frameId, url, prefix }) => {
         const found = await runInFrame(tabId, frameId, url, "find", { query, max: MAX_FIND_MATCHES, prefix });
         return found === undefined ? undefined : { prefix, ...found };
       }),
@@ -328,7 +331,9 @@ export class AgentTabs {
     const frames = await allFrames(tabId);
     const url = frames.get(frameId)?.url;
     const siteUrl = effectiveUrl(frames, frameId);
-    if (url === undefined || siteUrl === undefined || !frameReadable(topUrl, siteUrl)) return failed("gone");
+    if (url === undefined || siteUrl === undefined) return failed("gone");
+    // A Ref names one element of one frame: reading it needs that frame's own Site's consent.
+    enforce(await this.check(session, { action: "read-frame", tab, frame: { url: siteUrl } }));
     const answer = await runInFrame(tabId, frameId, url, method, { ...target, ref } as Parameters<PageEngine[M]>[0]);
     if (answer === undefined) return failed("gone");
     // The frame's engine knows only its own Ref: errors name the Ref the agent used.
@@ -358,7 +363,7 @@ export class AgentTabs {
     if ("failed" in top) return top as Answer;
 
     const inFrames = await Promise.all(
-      (await readableFrames(tabId, topUrl)).map(async ({ frameId, url, prefix }) => {
+      (await this.readableFrames(tab)).map(async ({ frameId, url, prefix }) => {
         const answer = await runInFrame(tabId, frameId, url, "matchAll", { target, prefix });
         return answer !== undefined && "ok" in answer ? { frameId, url, prefix, ...answer.ok } : undefined;
       }),
@@ -389,6 +394,32 @@ export class AgentTabs {
   }
 
   /**
+   * The frames other than the top one that the policy lets the agent read in
+   * `tab`'s page, at most MAX_FRAMES, each with its number from the top frame.
+   * A frame it refuses is skipped without a request: unlike the Snapshot,
+   * `find` and locators show nothing of it. Throws if the top frame no longer
+   * shows the tab's URL.
+   */
+  private async readableFrames(tab: browser.tabs.Tab): Promise<{ frameId: number; url: string; prefix: string }[]> {
+    const tabId = tab.id!;
+    const topUrl = tab.url ?? "";
+    const frames = await allFrames(tabId);
+    // Asks `decide` directly, not through `check`: a refusal here must not become a consent request.
+    const state = await this.consent.state();
+    const top = tabFacts(tab);
+    const readable = [...frames]
+      .filter(([frameId]) => {
+        const siteUrl = frameId === 0 ? undefined : effectiveUrl(frames, frameId);
+        return siteUrl !== undefined && decide(state, { action: "read-frame", tab: top, frame: { url: siteUrl } }).allow;
+      })
+      .slice(0, MAX_FRAMES);
+    if (readable.length === 0) return [];
+    const prefixes = await runInFrame(tabId, 0, topUrl, "frameNumbers", readable.map(([id]) => id));
+    if (prefixes === undefined) throw new RpcError(ErrorCodes.navigationFailed, new PageChanged().message);
+    return readable.map(([frameId, { url }], i) => ({ frameId, url, prefix: prefixes[i]! }));
+  }
+
+  /**
    * Ask the policy, from the current consent and the Session's agent tab group.
    * A refusal for want of consent is shown to the user as a request.
    */
@@ -396,7 +427,7 @@ export class AgentTabs {
     const facts = await this.sessionFacts(session);
     const decision = decide(
       await this.consent.state(),
-      "tab" in request ? { ...request, session: facts, tab: tabFacts(request.tab) } : request,
+      "tab" in request ? ({ ...request, session: facts, tab: tabFacts(request.tab) } as PolicyRequest) : request,
     );
     // Only a Site the user could allow becomes a request: never a Blocked one.
     if (!decision.allow && decision.code === ErrorCodes.noConsent && decision.site !== undefined) {
@@ -565,25 +596,6 @@ function cutText(text: string, max: number): string {
   if (lineEnd > max / 2) end = lineEnd;
   if (/[\uD800-\uDBFF]/.test(text[end - 1] ?? "")) end--;
   return text.slice(0, end);
-}
-
-/**
- * The frames other than the top one that the Snapshot would read, at most
- * MAX_FRAMES, each with its number from the top frame. Throws PageChanged if
- * the top frame no longer shows `topUrl`.
- */
-async function readableFrames(tabId: number, topUrl: string): Promise<{ frameId: number; url: string; prefix: string }[]> {
-  const frames = await allFrames(tabId);
-  const readable = [...frames]
-    .filter(([frameId]) => {
-      const siteUrl = frameId === 0 ? undefined : effectiveUrl(frames, frameId);
-      return siteUrl !== undefined && frameReadable(topUrl, siteUrl);
-    })
-    .slice(0, MAX_FRAMES);
-  if (readable.length === 0) return [];
-  const prefixes = await runInFrame(tabId, 0, topUrl, "frameNumbers", readable.map(([id]) => id));
-  if (prefixes === undefined) throw new RpcError(ErrorCodes.navigationFailed, new PageChanged().message);
-  return readable.map(([frameId, { url }], i) => ({ frameId, url, prefix: prefixes[i]! }));
 }
 
 /** Every frame in the tab, by frame id. */

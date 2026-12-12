@@ -46,8 +46,14 @@ export type PolicyRequest =
   | { action: "close"; session: SessionFacts; tab: TabFacts }
   /** Read a tab's URL and title. */
   | { action: "read-tab-info"; session: SessionFacts; tab: TabFacts }
-  /** Read the page's content: its text, for now. */
-  | { action: "read"; tab: TabFacts };
+  /** Read the page's content: its text, its Snapshot, what a target names. */
+  | { action: "read"; tab: TabFacts }
+  /**
+   * Read the content of a frame in the tab's page. `frame.url` is the URL its
+   * content belongs to (its parent's, for an `about:blank` frame). The top
+   * page's consent never covers a frame from another Site (ADR 0006).
+   */
+  | { action: "read-frame"; tab: TabFacts; frame: { url: string } };
 
 export type ErrorCode = (typeof ErrorCodes)[keyof typeof ErrorCodes];
 
@@ -146,11 +152,16 @@ export function decide(state: PolicyState, request: PolicyRequest): Decision {
       return requireReadConsent(state, request.tab.url);
     case "read":
       return requireReadConsent(state, request.tab.url);
+    case "read-frame": {
+      const top = requireReadConsent(state, request.tab.url);
+      if (!top.allow) return top;
+      return requireReadConsent(state, request.frame.url, "frame");
+    }
   }
 }
 
-/** Reading needs the user's Read consent for the page's Site, or Read any site. */
-function requireReadConsent(state: PolicyState, url: string): Decision {
+/** Reading needs the user's Read consent for the page's (or the frame's) Site, or Read any site. */
+function requireReadConsent(state: PolicyState, url: string, what: "page" | "frame" = "page"): Decision {
   const refusal = refusePage(state, url);
   if (refusal) return refusal;
   if (state.readAnySite === true) return ALLOW;
@@ -161,7 +172,8 @@ function requireReadConsent(state: PolicyState, url: string): Decision {
     code: ErrorCodes.noConsent,
     site,
     message:
-      `no Read consent for ${site}. Ask the user to allow it: they click the QuickBrownFox button ` +
+      `no Read consent for ${site}${what === "frame" ? ", which a frame on this page shows" : ""}. ` +
+      `Ask the user to allow it: they click the QuickBrownFox button ` +
       `in the Firefox toolbar and choose Allow Read for ${site}. Then try again.`,
   };
 }

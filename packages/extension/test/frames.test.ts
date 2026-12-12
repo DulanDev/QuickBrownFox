@@ -1,7 +1,7 @@
+import { decide, type PolicyState } from "../src/policy.ts";
 import { describe, expect, it } from "vitest";
 import {
   effectiveUrl,
-  frameReadable,
   nestFrames,
   snapshotFrames,
   splitRef,
@@ -49,6 +49,12 @@ describe("nestFrames", () => {
   it("leaves a frame with nothing to show, or not read, as its line alone", () => {
     expect(nestFrames(page, ["", undefined])).toBe(page.text);
   });
+
+  it("puts a refused frame's mark at the end of its line", () => {
+    expect(nestFrames(page, [{ mark: "[no consent for ads.example]" }, undefined]).split("\n")[2]).toBe(
+      '  - iframe "Payment" [no consent for ads.example]',
+    );
+  });
 });
 
 describe("effectiveUrl", () => {
@@ -73,26 +79,15 @@ describe("effectiveUrl", () => {
   });
 });
 
-describe("frameReadable", () => {
-  it("reads a frame on the top page's Site, subdomains included", () => {
-    expect(frameReadable("https://shop.example/", "https://shop.example/a")).toBe(true);
-    expect(frameReadable("https://shop.example/", "https://pay.shop.example/")).toBe(true);
-  });
-
-  it("does not read a frame from another Site, or a page QuickBrownFox never reads", () => {
-    expect(frameReadable("https://shop.example/", "https://ads.example/")).toBe(false);
-    expect(frameReadable("https://shop.example/", "data:text/html,hi")).toBe(false);
-    expect(frameReadable("https://shop.example/", "moz-extension://abc/page.html")).toBe(false);
-  });
-});
-
 describe("snapshotFrames", () => {
   const TOP = "https://shop.example/";
   /**
    * A page in frames: the top frame (0) has a same-Site iframe (5) with one
    * nested in it (7), a cross-Site iframe (6), and an iframe that is not ready (8).
    */
-  function page(): { io: FrameIO; calls: { frameId: number; prefix: string; depth?: number }[] } {
+  function page(
+    state: PolicyState = { grants: [{ site: "shop.example", level: "read" }], blocked: [] },
+  ): { io: FrameIO; calls: { frameId: number; prefix: string; depth?: number }[]; asked: string[] } {
     const snapshots: Record<number, FrameSnapshot> = {
       0: {
         text: ['- button "Top" [ref=e1]', '- iframe "Pay"', '- iframe "Ad"', '- iframe "Late"'].join("\n"),
@@ -108,6 +103,7 @@ describe("snapshotFrames", () => {
         document: "doc-pay",
         slots: [{ line: 1, indent: "", frameId: 7, depth: 2 }],
       },
+      6: { text: '- button "Buy now" [ref=f9e1]', document: "doc-ad", slots: [] },
       7: { text: '- button "Confirm" [ref=f3e1]', document: "doc-inner", slots: [] },
     };
     const frames = new Map([
@@ -119,7 +115,12 @@ describe("snapshotFrames", () => {
     ]);
     const numbers = new Map<number, string>();
     const calls: { frameId: number; prefix: string; depth?: number }[] = [];
+    const asked: string[] = [];
     const io: FrameIO = {
+      async decide(frameUrl) {
+        asked.push(frameUrl);
+        return decide(state, { action: "read-frame", tab: { url: TOP }, frame: { url: frameUrl } });
+      },
       frames: async () => frames,
       async snapshot(frameId, url, { prefix, depth }) {
         calls.push({ frameId, prefix, ...(depth !== undefined ? { depth } : {}) });
@@ -133,7 +134,7 @@ describe("snapshotFrames", () => {
         });
       },
     };
-    return { io, calls };
+    return { io, calls, asked };
   }
 
   it("nests each readable frame's Snapshot, and gives each frame its prefix and document", async () => {
@@ -148,7 +149,7 @@ describe("snapshotFrames", () => {
         '  - textbox "Card" [ref=f1e1]',
         '  - iframe "Inner":',
         '    - button "Confirm" [ref=f3e1]',
-        '- iframe "Ad"',
+        '- iframe "Ad" [no consent for ads.example]',
         '- iframe "Late"',
       ].join("\n"),
       document: "doc-top",
@@ -162,12 +163,41 @@ describe("snapshotFrames", () => {
     ]);
   });
 
-  it("never reads a frame from another Site", async () => {
-    const { io, calls } = page();
+  it("asks the policy about each frame with the URL its content belongs to", async () => {
+    const { io, asked } = page();
 
     await snapshotFrames(io, TOP, { interactive: false });
 
+    // The about:srcdoc frame's content is its parent's.
+    expect(asked.sort()).toEqual(["https://ads.example/", "https://shop.example/late", "https://shop.example/pay", "https://shop.example/pay"]);
+  });
+
+  it("never reads a frame from another Site without its consent, and marks its line", async () => {
+    const { io, calls } = page();
+
+    const { text } = await snapshotFrames(io, TOP, { interactive: false });
+
     expect(calls.map((c) => c.frameId)).not.toContain(6);
+    expect(text).toMatch(/^- iframe "Ad" \[no consent for ads\.example\]$/m);
+    expect(text).not.toContain("Buy now");
+  });
+
+  it("marks a frame from a Blocked site as blocked, and never reads it", async () => {
+    const { io, calls } = page({ grants: [{ site: "shop.example", level: "read" }], blocked: ["ads.example"] });
+
+    const { text } = await snapshotFrames(io, TOP, { interactive: false });
+
+    expect(calls.map((c) => c.frameId)).not.toContain(6);
+    expect(text).toMatch(/^- iframe "Ad" \[blocked: ads\.example\]$/m);
+  });
+
+  it("reads a frame from another Site once the policy allows it, with its own prefix and document", async () => {
+    const { io } = page({ grants: [{ site: "shop.example", level: "read" }, { site: "ads.example", level: "read" }], blocked: [] });
+
+    const result = await snapshotFrames(io, TOP, { interactive: false });
+
+    expect(result.text).toContain('- iframe "Ad":\n  - button "Buy now" [ref=f9e1]');
+    expect(Object.values(result.frames)).toContain("doc-ad");
   });
 
   it("fails when the top frame can't be read", async () => {

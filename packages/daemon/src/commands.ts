@@ -257,7 +257,9 @@ const snapshot: CommandSpec = {
     "keeps its Ref across snapshots until the tab goes to another page. Needs the user's Read consent\n" +
     "for the page's Site. The outline is cut at 20,000 characters: use -i or --depth to see less.\n" +
     "An iframe is a line, `- iframe \"name\"`, with the frame's own outline under it; its Refs start\n" +
-    "with the frame, such as f1e3. A frame not loaded yet, or from another Site, is its line alone.\n" +
+    "with the frame, such as f1e3. A frame not loaded yet is its line alone. A frame from another Site\n" +
+    "needs that Site's own Read consent: without it, its line ends `[no consent for site]` and the user\n" +
+    "is asked; a frame from a Blocked site ends `[blocked: site]`. Neither stops the snapshot.\n" +
     "Shadow DOM is not included yet.",
   flags: [
     { name: "interactive", short: "i", summary: "only interactive elements and their labelled ancestors" },
@@ -296,7 +298,8 @@ const find: CommandSpec = {
     "loose in a container shows as a generic element. Long text is cut short. The Refs are the page's\n" +
     "own: the same ones snapshot gives, good in any later step such as `get text e12`. No match prints\n" +
     "\"nothing found\" and the call goes on. At most 100 matches are shown: the rest are counted. Needs\n" +
-    "the user's Read consent for the page's Site. Iframes and shadow DOM are not searched yet.",
+    "the user's Read consent for the page's Site. Frames are searched too, each only with its own\n" +
+    "Site's Read consent. Shadow DOM is not searched yet.",
   args: [{ name: "text", required: true, rest: true }],
   check({ args }) {
     const query = args.join(" ");
