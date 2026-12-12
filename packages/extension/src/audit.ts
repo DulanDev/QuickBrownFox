@@ -7,7 +7,16 @@
  * The pure parts (describing a call, keeping the log within its limits)
  * make no WebExtension calls, so they can be tested on their own.
  */
-import { ExtensionMethods, RpcError, isRef, isSnapshotDepth, type ErrorCode, type RpcHandler, type SessionRef } from "@quickbrownfox/protocol";
+import {
+  ExtensionMethods,
+  RpcError,
+  describeTarget as writeTarget,
+  isSnapshotDepth,
+  isTarget,
+  type ErrorCode,
+  type RpcHandler,
+  type SessionRef,
+} from "@quickbrownfox/protocol";
 import type { AuditEntry, AuditView } from "./audit-view.ts";
 import { siteOf } from "./policy.ts";
 
@@ -49,6 +58,8 @@ export function describeCall(method: string, params: unknown): string {
       return p.target === undefined ? "get text" : `get text ${describeTarget(p.target)}`;
     case ExtensionMethods.value:
       return `get value ${describeTarget(p.target)}`;
+    case ExtensionMethods.count:
+      return `get count ${describeTarget(p.target)}`;
     case ExtensionMethods.snapshot: {
       const words = ["snapshot"];
       if (p.interactive === true) words.push("-i");
@@ -78,10 +89,9 @@ function describeQuery(query: unknown): string {
   return JSON.stringify(query.length > MAX_QUERY_CHARS ? `${query.slice(0, MAX_QUERY_CHARS)}…` : query);
 }
 
-/** A target as the agent wrote it: only a well-formed Ref, never anything else the call holds. */
+/** A target as the agent wrote it, if well formed: never anything else the call holds. */
 function describeTarget(target: unknown): string {
-  const ref = typeof target === "object" && target !== null ? (target as Record<string, unknown>).ref : undefined;
-  return typeof ref === "string" && isRef(ref) ? ref : "?";
+  return isTarget(target) ? writeTarget(target) : "?";
 }
 
 /** The entry for a call that ended with `error`, or with none if it succeeded. */
