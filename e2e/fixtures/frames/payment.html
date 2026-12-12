@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+  <head><meta charset="utf-8"><title>Payment</title></head>
+  <body>
+    <label>Name on card <input value="Ada Lovelace"></label>
+    <button>Pay</button>
+    <iframe title="Inner" src="/frames/inner.html"></iframe>
+    <script>
+      // Reloads itself when the test raises the signal, as a frame on a real page may.
+      setInterval(async () => {
+        if ((await (await fetch("/signal/reload-payment")).text()) === "yes") location.reload();
+      }, 100);
+    </script>
+  </body>
+</html>

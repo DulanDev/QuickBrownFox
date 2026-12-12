@@ -148,3 +148,40 @@ describe("limitDepth", () => {
     );
   });
 });
+
+describe("iframes", () => {
+  /** An iframe's node: a line the frame's own Snapshot goes under. */
+  const frame = (name: string) => node("iframe", name, [], { frame: true });
+
+  /** The outline as text, and where each iframe's line is. */
+  function formatWithFrames(children: OutlineChild<string>[]) {
+    const frames: { element: string; line: number; indent: string; level: number }[] = [];
+    const text = formatOutline(children, refs(), (element, at) => frames.push({ element, ...at }));
+    return { text, frames };
+  }
+
+  it("writes an iframe as its line alone, and says where it is and at what level", () => {
+    const page = [control("button", "Before"), node("form", "Pay", [frame("Payment")]), frame("")];
+
+    expect(formatWithFrames(page)).toEqual({
+      text: ['- button "Before" [ref=e1]', '- form "Pay":', '  - iframe "Payment"', "- iframe"].join("\n"),
+      frames: [
+        { element: "iframe:Payment", line: 2, indent: "  ", level: 2 },
+        { element: "iframe:", line: 3, indent: "", level: 1 },
+      ],
+    });
+  });
+
+  it("keeps iframes under -i, as their content may be interactive", () => {
+    const page = [node("paragraph", "", ["Hi"]), node("region", "Checkout", [frame("Payment")])];
+
+    expect(format(keepInteractive(page))).toBe(['- region "Checkout":', '  - iframe "Payment"'].join("\n"));
+  });
+
+  it("keeps an iframe within the depth, and drops one below it", () => {
+    const page = [node("form", "Pay", [frame("Payment")])];
+
+    expect(format(limitDepth(page, 1))).toBe('- form "Pay"');
+    expect(format(limitDepth(page, 2))).toBe(['- form "Pay":', '  - iframe "Payment"'].join("\n"));
+  });
+});

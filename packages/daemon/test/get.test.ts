@@ -88,6 +88,59 @@ describe("get text with a target", () => {
   });
 });
 
+describe("Refs in frames", () => {
+  const FRAMED = {
+    text: '- button "Go" [ref=e1]\n- iframe "Pay":\n  - textbox "Card" [ref=f1e1]\n  - iframe:\n    - button "Pay" [ref=f2e1]',
+    cut: 0,
+    document: "doc-top",
+    frames: { f1: "doc-pay", f2: "doc-inner" },
+  };
+
+  it("sends a frame's Ref with the document of the frame that gave it", async () => {
+    const { calls, browser } = fixture({
+      [ExtensionMethods.snapshot]: FRAMED,
+      [ExtensionMethods.text]: { text: "Pay", cut: 0 },
+    });
+
+    const reply = await browser("snapshot\nget text f2e1\nget text f1e1\nget text e1");
+
+    expect(reply.isError).toBe(false);
+    expect(calls.filter((c) => c.method === ExtensionMethods.text).map((c) => c.params.target)).toEqual([
+      { kind: "ref", ref: "f2e1", document: "doc-inner" },
+      { kind: "ref", ref: "f1e1", document: "doc-pay" },
+      { kind: "ref", ref: "e1", document: "doc-top" },
+    ]);
+  });
+
+  it("sends a Ref without a document for a frame the Session's Snapshot did not show", async () => {
+    const { calls, browser } = fixture({
+      [ExtensionMethods.snapshot]: FRAMED,
+      [ExtensionMethods.value]: { kind: "text", text: "", cut: 0 },
+    });
+
+    await browser("snapshot\nget value f9e1");
+
+    expect(calls.at(-1)!.params.target).toEqual({ kind: "ref", ref: "f9e1" });
+  });
+
+  it("forgets a frame's document once a later Snapshot no longer shows it", async () => {
+    let snapshot: unknown = FRAMED;
+    const { calls, browser } = fixture({
+      [ExtensionMethods.snapshot]: () => snapshot,
+      [ExtensionMethods.text]: { text: "x", cut: 0 },
+    });
+    await browser("snapshot");
+    snapshot = { ...FRAMED, frames: { f1: "doc-pay-2" } };
+
+    await browser("snapshot\nget text f1e1\nget text f2e1");
+
+    expect(calls.filter((c) => c.method === ExtensionMethods.text).map((c) => c.params.target)).toEqual([
+      { kind: "ref", ref: "f1e1", document: "doc-pay-2" },
+      { kind: "ref", ref: "f2e1" },
+    ]);
+  });
+});
+
 describe("get value", () => {
   const value = (result: unknown) => fixture({ [ExtensionMethods.value]: result });
 
@@ -140,6 +193,8 @@ describe("get's arguments are checked before any step runs", () => {
     ["get title e1", /get title: takes no target/],
     ["get text button", /"button" is not a target: name an element by its Ref, such as e12, from a snapshot/],
     ["get value e0", /"e0" is not a target/],
+    ["get value f1", /"f1" is not a target/],
+    ["get value f0e1", /"f0e1" is not a target/],
     ["get text e1 e2", /too many arguments/],
   ])("%s", async (line, message) => {
     const { calls, browser } = fixture();

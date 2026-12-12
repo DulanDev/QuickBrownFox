@@ -97,6 +97,12 @@ export interface Harness {
   siteUrl(host: (typeof TEST_HOSTS)[number], path?: string): string;
   connectApp(name: string): Promise<App>;
   launchFirefox(options?: LaunchOptions): Promise<Firefox>;
+  /**
+   * Raise a signal for fixture pages: the next request for `/signal/<name>`
+   * answers "yes", and later ones "no" until it is raised again. A fixture
+   * page polls it to act when the test says, such as a frame reloading itself.
+   */
+  signal(name: string): void;
   /** A new empty folder, removed when the harness closes. */
   tempDir(prefix: string): Promise<string>;
   daemonInfo(): Promise<DaemonInfo>;
@@ -123,6 +129,7 @@ export async function startHarness(): Promise<Harness> {
 
     fixtureUrl: (path = "/") => new URL(path, fixtures.url).href,
     siteUrl: (host, path = "/") => new URL(path, `http://${host}:${new URL(fixtures.url).port}/`).href,
+    signal: (name) => fixtures.signals.add(name),
 
     async connectApp(name) {
       const transport = new StdioClientTransport({
@@ -333,9 +340,20 @@ const CONTENT_TYPES: Record<string, string> = {
   ".css": "text/css",
 };
 
-async function serveFixtures(): Promise<{ url: string; close(): Promise<void> }> {
+async function serveFixtures(): Promise<{ url: string; signals: Set<string>; close(): Promise<void> }> {
+  const signals = new Set<string>();
   const server: Server = createServer(async (req, res) => {
     const path = new URL(req.url ?? "/", "http://x").pathname;
+    if (path === "/hang") {
+      // A page that never arrives, such as a frame that hasn't loaded yet. Closing the server ends it.
+      return;
+    }
+    if (path.startsWith("/signal/")) {
+      const raised = signals.delete(path.slice("/signal/".length));
+      res.writeHead(200, { "content-type": "text/plain", "cache-control": "no-store" });
+      res.end(raised ? "yes" : "no");
+      return;
+    }
     if (path === "/slow-image") {
       // An image that takes a second, so a page using it finishes loading late.
       await new Promise((r) => setTimeout(r, 1_000));
@@ -360,6 +378,11 @@ async function serveFixtures(): Promise<{ url: string; close(): Promise<void> }>
   const { port } = server.address() as AddressInfo;
   return {
     url: `http://127.0.0.1:${port}/`,
-    close: () => new Promise((resolve) => server.close(() => resolve())),
+    signals,
+    close: () =>
+      new Promise((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections();
+      }),
   };
 }

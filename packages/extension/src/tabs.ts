@@ -17,6 +17,7 @@ import {
   type SnapshotParams,
   type SnapshotResult,
   type TabInfo,
+  type Target,
   type TabInfoParams,
   type TabListParams,
   type TabListResult,
@@ -27,6 +28,7 @@ import {
   type ValueResult,
 } from "@quickbrownfox/protocol";
 import type { Consent } from "./consent.ts";
+import { effectiveUrl, frameReadable, PageChanged, snapshotFrames, splitRef, type FrameFacts } from "./frames.ts";
 import type { PageAnswer, PageEngine } from "./snapshot/content.ts";
 import { groupTitle } from "./group-title.ts";
 import { decide, isAgentTab, type Decision, type PolicyRequest, type SessionFacts, type TabFacts } from "./policy.ts";
@@ -38,6 +40,8 @@ export const MAX_SNAPSHOT_CHARS = 20_000;
 /** The most of a field's text one `page.value` call returns. */
 export const MAX_VALUE_CHARS = 20_000;
 
+/** How long a frame other than the top one has to answer: one that is still loading is shown as its line alone. */
+const FRAME_ANSWER_MS = 3_000;
 /** How long `back` and `forward` wait for a navigation to start before saying there is none. */
 const HISTORY_START_MS = 2_000;
 
@@ -166,27 +170,50 @@ export class AgentTabs {
   /** The visible text of the page or of one element, under Read consent for its Site, cut at MAX_TEXT_CHARS. */
   async text({ session, tabId, target }: TextParams): Promise<TextResult> {
     if (target !== undefined) checkTarget(target);
-    const text = answered(await this.readPage(session, tabId, "text", target));
+    const text = answered(
+      target === undefined ? await this.readPage(session, tabId, "text", target) : await this.readTarget(session, tabId, "text", target),
+    );
     return capText(text, MAX_TEXT_CHARS);
   }
 
   /** A form field's value, under Read consent for its Site, its text cut at MAX_VALUE_CHARS. */
   async value({ session, tabId, target }: ValueParams): Promise<ValueResult> {
     checkTarget(target);
-    const value = answered(await this.readPage(session, tabId, "value", target));
+    const value = answered(await this.readTarget(session, tabId, "value", target));
     if (value.kind === "text") return { kind: "text", ...capText(value.text, MAX_VALUE_CHARS) };
     if (value.kind === "options") return capOptions(value.selected, MAX_VALUE_CHARS);
     return value;
   }
 
   /**
-   * A Snapshot of the page's top frame, under Read consent for its Site, cut at
-   * MAX_SNAPSHOT_CHARS. The engine and its Ref registry live in the page.
+   * A Snapshot of the page, under Read consent for its Site, with each
+   * readable frame's own Snapshot under its iframe's line, cut at
+   * MAX_SNAPSHOT_CHARS. The engine and its Ref registries live in the frames.
    */
   async snapshot({ session, tabId, interactive, depth }: SnapshotParams): Promise<SnapshotResult> {
     const options = { interactive: interactive === true, ...(isSnapshotDepth(depth) ? { depth } : {}) };
-    const { text, document } = await this.readPage(session, tabId, "snapshot", options);
-    return { ...capText(text, MAX_SNAPSHOT_CHARS), document };
+    const tab = await requireTab(tabId);
+    enforce(await this.check(session, { action: "read", tab }));
+    const topUrl = tab.url ?? "";
+    try {
+      const page = await snapshotFrames(
+        {
+          frames: () => allFrames(tabId),
+          snapshot: (frameId, url, frameOptions) => runInFrame(tabId, frameId, url, "snapshot", frameOptions),
+          prefixes: async (frameIds) => {
+            const numbers = await runInFrame(tabId, 0, topUrl, "frameNumbers", frameIds);
+            if (numbers === undefined) throw new PageChanged();
+            return numbers;
+          },
+        },
+        topUrl,
+        options,
+      );
+      return { ...capText(page.text, MAX_SNAPSHOT_CHARS), document: page.document, frames: page.frames };
+    } catch (error) {
+      if (error instanceof PageChanged) throw new RpcError(ErrorCodes.navigationFailed, error.message);
+      throw error;
+    }
   }
 
   /**
@@ -202,15 +229,41 @@ export class AgentTabs {
   ): Promise<ReturnType<PageEngine[M]>> {
     const tab = await requireTab(tabId);
     enforce(await this.check(session, { action: "read", tab }));
-    await browser.tabs.executeScript(tabId, { file: "/snapshot.js", runAt: "document_idle" });
-    const [result] = await browser.tabs.executeScript(tabId, {
-      code: `location.href === ${JSON.stringify(tab.url)} && typeof qbfPage === "object" ? { answer: qbfPage[${JSON.stringify(method)}](${arg === undefined ? "" : JSON.stringify(arg)}) } : null`,
-      runAt: "document_idle",
-    });
-    if (typeof result !== "object" || result === null) {
-      throw new RpcError(ErrorCodes.navigationFailed, "the page changed while it was being read. Try again.");
-    }
-    return (result as { answer: ReturnType<PageEngine[M]> }).answer;
+    const answer = await runInFrame(tabId, 0, tab.url ?? "", method, arg);
+    if (answer === undefined) throw new RpcError(ErrorCodes.navigationFailed, new PageChanged().message);
+    return answer;
+  }
+
+  /**
+   * Calls `text` or `value` on the element a target names, in whichever frame
+   * gave out its Ref, under Read consent for the page's Site. A frame's Ref
+   * is gone once its frame is gone, has loaded another document, or is one
+   * the Snapshot would not read.
+   */
+  private async readTarget<M extends "text" | "value">(
+    session: SessionRef,
+    tabId: number,
+    method: M,
+    target: Target,
+  ): Promise<ReturnType<PageEngine[M]>> {
+    const { frame, ref } = splitRef(target.ref);
+    if (frame === undefined) return this.readPage(session, tabId, method, target);
+    const tab = await requireTab(tabId);
+    enforce(await this.check(session, { action: "read", tab }));
+    const topUrl = tab.url ?? "";
+    const failed = (why: "gone" | "unknown") => ({ failed: why, ref: target.ref }) as ReturnType<PageEngine[M]>;
+    if (target.document === undefined) return failed("unknown");
+    const frameId = await runInFrame(tabId, 0, topUrl, "frameId", frame);
+    if (frameId === undefined) throw new RpcError(ErrorCodes.navigationFailed, new PageChanged().message);
+    if (frameId === null) return failed("gone");
+    const frames = await allFrames(tabId);
+    const url = frames.get(frameId)?.url;
+    const siteUrl = effectiveUrl(frames, frameId);
+    if (url === undefined || siteUrl === undefined || !frameReadable(topUrl, siteUrl)) return failed("gone");
+    const answer = await runInFrame(tabId, frameId, url, method, { ...target, ref } as Parameters<PageEngine[M]>[0]);
+    if (answer === undefined) return failed("gone");
+    // The frame's engine knows only its own Ref: errors name the Ref the agent used.
+    return ("failed" in answer ? { ...answer, ref: target.ref } : answer) as ReturnType<PageEngine[M]>;
   }
 
   /**
@@ -376,6 +429,47 @@ function cutText(text: string, max: number): string {
   if (lineEnd > max / 2) end = lineEnd;
   if (/[\uD800-\uDBFF]/.test(text[end - 1] ?? "")) end--;
   return text.slice(0, end);
+}
+
+/** Every frame in the tab, by frame id. */
+async function allFrames(tabId: number): Promise<Map<number, FrameFacts>> {
+  const frames = (await browser.webNavigation.getAllFrames({ tabId })) ?? [];
+  return new Map(frames.map((f) => [f.frameId, { url: f.url, parentFrameId: f.parentFrameId }]));
+}
+
+/**
+ * Calls the page engine's `method` with `arg` in one frame, injecting the
+ * engine first if the frame has none, and returns its answer. Undefined if
+ * the frame no longer shows `url`, so a document the caller did not check is
+ * never read. A frame other than the top one is also undefined if it is gone
+ * or doesn't answer within FRAME_ANSWER_MS, as one still loading may not.
+ */
+async function runInFrame<M extends keyof PageEngine>(
+  tabId: number,
+  frameId: number,
+  url: string,
+  method: M,
+  arg: Parameters<PageEngine[M]>[0],
+): Promise<ReturnType<PageEngine[M]> | undefined> {
+  const where = frameId === 0 ? { frameId } : { frameId, matchAboutBlank: true };
+  const run = async () => {
+    await browser.tabs.executeScript(tabId, { file: "/snapshot.js", runAt: "document_idle", ...where });
+    const [result] = await browser.tabs.executeScript(tabId, {
+      code: `location.href === ${JSON.stringify(url)} && typeof qbfPage === "object" ? { answer: qbfPage[${JSON.stringify(method)}](${arg === undefined ? "" : JSON.stringify(arg)}) } : null`,
+      runAt: "document_idle",
+      ...where,
+    });
+    if (typeof result !== "object" || result === null) return undefined;
+    return (result as { answer: ReturnType<PageEngine[M]> }).answer;
+  };
+  if (frameId === 0) return run();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<undefined>((resolve) => (timer = setTimeout(() => resolve(undefined), FRAME_ANSWER_MS)));
+  try {
+    return await Promise.race([run().catch(() => undefined), late]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 class NotStarted extends Error {}

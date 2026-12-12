@@ -117,17 +117,23 @@ export interface TextResult {
   cut: number;
 }
 
-/** A Snapshot, and the document its Refs belong to. */
+/** A Snapshot, and the documents its Refs belong to. */
 export interface SnapshotResult extends TextResult {
-  /** The id of the document that gave out the Refs: a Ref is good only in that document. */
+  /** The id of the top frame's document, which gave out its Refs: a Ref is good only in that document. */
   document: string;
+  /**
+   * For each frame the Snapshot showed the content of, by its prefix (`f1`),
+   * the id of its document: Refs such as `f1e3` are good only in that one.
+   */
+  frames: Record<string, string>;
 }
 
 /**
  * An element, as an agent names it. For now only by Ref. `document` is the id
  * of the document the Session got the Ref from, if it took a Snapshot of the
  * tab: in any other document the Ref is gone, even if that document gave out
- * the same name. Without it, the Session has no Refs for the tab.
+ * the same name. Without it, the Session has no Refs for the tab. A frame's
+ * Ref (`f1e3`) carries its frame's document, not the top frame's.
  */
 export interface RefTarget {
   kind: "ref";
@@ -144,9 +150,9 @@ export function isTarget(value: unknown): value is Target {
   return t.kind === "ref" && typeof t.ref === "string" && isRef(t.ref) && (t.document === undefined || typeof t.document === "string");
 }
 
-/** A Ref as the Snapshot shows it, such as `e12`. */
+/** A Ref as the Snapshot shows it: `e12` in the top frame, or `f1e3` in a frame. */
 export function isRef(word: string): boolean {
-  return /^e[1-9]\d*$/.test(word);
+  return /^(?:f[1-9]\d*)?e[1-9]\d*$/.test(word);
 }
 
 export interface TextParams extends TabParams {

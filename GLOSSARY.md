@@ -35,7 +35,7 @@ A compact, indented outline of a page's accessible elements (role, name, value),
 _Avoid_: DOM dump, page tree, aria tree
 
 **Ref**:
-A short name (such as `e12`) for one element in one loaded document. The same element keeps the same Ref across snapshots, and navigating away ends every Ref of that document.
+A short name (such as `e12`) for one element in one loaded document. The same element keeps the same Ref across snapshots, and navigating away ends every Ref of that document. Each frame is a document of its own, so a Ref from an iframe starts with the frame's number, as in `f1e3`, and a frame that navigates or reloads ends only its own Refs.
 _Avoid_: id, handle, element id
 
 ## Control

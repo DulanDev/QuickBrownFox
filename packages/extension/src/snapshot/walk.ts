@@ -5,7 +5,8 @@
  *
  * Hidden content (`display: none`, `visibility: hidden`, `aria-hidden`) is
  * left out. Elements without a meaningful role give way to their children.
- * Iframes and shadow roots are not walked yet.
+ * An iframe is a node of its own with no children: its frame has its own
+ * engine, whose Snapshot goes under it. Shadow roots are not walked yet.
  */
 import { computeAccessibleName, getRole, isDisabled } from "dom-accessibility-api";
 import type { OutlineChild, OutlineNode } from "./outline.ts";
@@ -39,7 +40,7 @@ const TRANSPARENT_ROLES = new Set(["generic", "none", "presentation", "document"
 const VALUE_ROLES = new Set(["textbox", "searchbox", "combobox", "spinbutton", "slider"]);
 
 /** Elements whose contents are never page content. */
-const SKIPPED = new Set(["script", "style", "noscript", "template", "head", "iframe", "frame", "object", "embed"]);
+const SKIPPED = new Set(["script", "style", "noscript", "template", "head", "object", "embed"]);
 
 /** Outline the document's body. */
 export function walkDocument(doc: Document): OutlineChild[] {
@@ -84,6 +85,12 @@ function walkElement(element: Element, withText: boolean): OutlineChild[] {
   if (element instanceof HTMLInputElement && element.type === "hidden") return [];
   // A `visibility: hidden` element is not shown, but a child of it may be.
   const visible = style.visibility !== "hidden" && style.visibility !== "collapse";
+
+  if (element instanceof HTMLIFrameElement || element instanceof HTMLFrameElement) {
+    if (!visible) return [];
+    const name = computeAccessibleName(element).replace(/\s+/g, " ").trim();
+    return [{ role: "iframe", name, props: [], interactive: false, frame: true, element, children: [] }];
+  }
 
   const role = roleOf(element);
   if (!visible || role === undefined) {
