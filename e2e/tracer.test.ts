@@ -1,3 +1,6 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { isProcessAlive, pairThroughPopup, startHarness, type Harness } from "./harness.ts";
 
@@ -57,6 +60,30 @@ describe("the browser tool reaches Firefox", () => {
 
     expect((await harness.daemonInfo()).pid).toBe(pid);
     expect((await second.browser("status")).text).toMatch(/extension not connected/i);
+  });
+
+  it("quits when the App closes its stdin, even after a call opened its link to the Daemon", async () => {
+    harness = await startHarness();
+    const cli = fileURLToPath(new URL("../packages/daemon/dist/cli.js", import.meta.url));
+    const forwarder = spawn(process.execPath, [cli], {
+      env: { ...process.env, QUICKBROWNFOX_HOME: harness.home, QUICKBROWNFOX_PORT: String(harness.extensionPort) },
+      stdio: ["pipe", "pipe", "inherit"],
+    });
+    const send = (message: object) => forwarder.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+    try {
+      send({ id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "Raw App", version: "1.0.0" } } });
+      await once(forwarder.stdout, "data");
+      send({ method: "notifications/initialized" });
+      send({ id: 2, method: "tools/call", params: { name: "browser", arguments: { commands: "help" } } });
+      await once(forwarder.stdout, "data");
+
+      const exited = once(forwarder, "exit").then(() => true);
+      forwarder.stdin.end();
+
+      expect(await Promise.race([exited, new Promise((r) => setTimeout(() => r(false), 1_000))])).toBe(true);
+    } finally {
+      forwarder.kill("SIGKILL");
+    }
   });
 
   it("reports the extension connected, after it retried while the Daemon was down", async () => {
