@@ -11,6 +11,8 @@ import {
   type ListedTab,
   type PingResult,
   type RpcPeer,
+  type AmbiguousTargetData,
+  type CountResult,
   type TabInfo,
   type SnapshotResult,
   type TabListResult,
@@ -19,7 +21,7 @@ import {
 } from "@quickbrownfox/protocol";
 import { ParseError, unknownCommand, type CommandShape, type FlagSpec, type ParsedCommand } from "./parse.ts";
 import type { Session } from "./session.ts";
-import { checkTarget, TARGETS_HELP, toTarget } from "./target.ts";
+import { checkTarget, SEE_TARGETS, TARGETS_HELP, toTarget } from "./target.ts";
 
 export interface EngineContext {
   /**
@@ -96,21 +98,26 @@ const SECRET = '"***"';
 
 function quote(word: string): string {
   if (word !== "" && !/[\s"'\\]/.test(word)) return word;
+  // A locator reads back as one word as it is: see `tokenize`.
+  if (/^getBy\w*\(.*\)$/s.test(word) && !/[\r\n]/.test(word)) return word;
   return `"${word.replace(/[\\"]/g, (c) => `\\${c}`)}"`;
 }
 
 const OVERVIEW = [
   "Send one command per line. Steps run in order, and the call stops at the first error.",
   'Quote arguments that contain spaces: "a b". Flags look like --name or -x.',
-  "Run `help <command>` for a command's usage.",
+  "Run `help <command>` for a command's usage, and `help targets` for the ways to name an element.",
 ];
+
+/** Help topics that are not commands. */
+const TOPICS: Record<string, string> = { targets: TARGETS_HELP };
 
 const help: CommandSpec = {
   name: "help",
   summary: "List the commands, or show how to use one.",
   args: [{ name: "command" }],
   check({ args: [name] }, lookup) {
-    if (name !== undefined && !lookup(name)) throw unknownCommand(name);
+    if (name !== undefined && !lookup(name) && !Object.hasOwn(TOPICS, name)) throw unknownCommand(name);
   },
   async run({ commands }, { args: [name] }) {
     if (name === undefined) {
@@ -118,6 +125,7 @@ const help: CommandSpec = {
       const list = [...commands.values()].map((c) => `  ${c.name.padEnd(width)}  ${c.summary}`);
       return [...OVERVIEW, "", "Commands:", ...list].join("\n");
     }
+    if (Object.hasOwn(TOPICS, name) && !commands.has(name)) return TOPICS[name];
     const command = commands.get(name);
     if (!command) throw unknownCommand(name);
     const lines = [`Usage: ${usage(command)}`, "", command.summary];
@@ -176,11 +184,11 @@ const historyCommand = (action: HistoryAction, summary: string): CommandSpec => 
   },
 });
 
-const GET_WHAT = ["url", "title", "text", "value"] as const;
+const GET_WHAT = ["url", "title", "text", "value", "count"] as const;
 
 const get: CommandSpec = {
   name: "get",
-  summary: "Read the current tab's url or title, or the text or value of the page or one element.",
+  summary: "Read the current tab's url or title, the text or value of the page or one element, or count elements.",
   details:
     "get url             the current tab's URL\n" +
     "get title           the current tab's title\n" +
@@ -189,9 +197,11 @@ const get: CommandSpec = {
     "get value <target>  a form field's current value: a textbox's or textarea's text, a select's chosen\n" +
     "                    options, checked or unchecked for a checkbox or radio. A password, card number,\n" +
     "                    card security code or one-time code is never read.\n" +
+    "get count <target>  how many elements the target matches, 0 included. The one place where a target\n" +
+    "                    may match several elements.\n" +
     "Text and values are cut at 20,000 characters. All but url and title need the user's Read consent\n" +
     "for the page's Site; without it the step fails and says what to ask the user.\n\n" +
-    TARGETS_HELP,
+    SEE_TARGETS,
   args: [{ name: "what", required: true }, { name: "target" }],
   check({ args: [what, target] }) {
     if (!(GET_WHAT as readonly string[]).includes(what!)) {
@@ -200,8 +210,8 @@ const get: CommandSpec = {
     if ((what === "url" || what === "title") && target !== undefined) {
       throw new ParseError(`get ${what}: takes no target. Run \`help get\` for usage.`);
     }
-    if (what === "value" && target === undefined) {
-      throw new ParseError("get value: missing <target>. Run `help get` for usage.");
+    if ((what === "value" || what === "count") && target === undefined) {
+      throw new ParseError(`get ${what}: missing <target>. Run \`help get\` for usage.`);
     }
     if (target !== undefined) checkTarget("get", target);
   },
@@ -221,6 +231,10 @@ const get: CommandSpec = {
         return [...value.selected, ...note].join("\n");
       }
       return value.text === "" && value.cut === 0 ? "(empty)" : withCut(value.text, value.cut, "value");
+    }
+    if (what === "count") {
+      const { count } = await callTab<CountResult>(engine, ExtensionMethods.count, { tabId, ...targetParams });
+      return String(count);
     }
     const page = await callTab<TabInfo>(engine, ExtensionMethods.tabInfo, { tabId, what });
     return what === "url" ? page.url : page.title;
@@ -340,6 +354,11 @@ async function callTab<T>(engine: EngineContext, method: string, params: Record<
     // selected, to be read; goto declines to reuse it by itself. Another tab being gone changes nothing.
     if (error instanceof RpcError && error.code === ErrorCodes.tabClosed && params.tabId === engine.session.currentTab) {
       engine.session.currentTab = undefined;
+    }
+    // The error lists the matches with their Refs: they are the Session's now, as if from a Snapshot.
+    if (error instanceof RpcError && error.code === ErrorCodes.ambiguousTarget && typeof params.tabId === "number") {
+      const document = (error.data as Partial<AmbiguousTargetData> | undefined)?.document;
+      if (typeof document === "string") engine.session.tookSnapshot(params.tabId, document);
     }
     throw error;
   }

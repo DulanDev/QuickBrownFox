@@ -195,3 +195,47 @@ function valueOf(element: Element): string | undefined {
   const now = element.getAttribute("aria-valuenow") ?? undefined;
   return element.getAttribute("aria-valuetext") ?? now;
 }
+
+/**
+ * One element as a lone outline node, without its children, as a list of
+ * matches shows it. An element of no role of its own shows as `generic`.
+ */
+export function nodeOf(element: Element): OutlineNode {
+  const role = roleOf(element) ?? "generic";
+  const node: OutlineNode = {
+    role,
+    name: computeAccessibleName(element).replace(/\s+/g, " ").trim(),
+    props: propsOf(element, role),
+    interactive: true,
+    element,
+    children: [],
+  };
+  const value = VALUE_ROLES.has(role) ? valueOf(element) : undefined;
+  if (value !== undefined) node.value = value;
+  return node;
+}
+
+/**
+ * Whether the walk shows the element: neither it nor an ancestor hides its
+ * contents, and it is not `visibility: hidden` itself.
+ */
+export function isShown(element: Element): boolean {
+  for (let at: Element | null = element; at !== null; at = at.parentElement) {
+    if (hidesContents(at)) return false;
+  }
+  return !isInvisible(element);
+}
+
+/** The walk leaves out the element and all it holds: `display: none`, `aria-hidden`, never page content. */
+export function hidesContents(element: Element): boolean {
+  if (SKIPPED.has(element.localName) || element.getAttribute("aria-hidden") === "true") return true;
+  if (element instanceof HTMLInputElement && element.type === "hidden") return true;
+  const style = element.ownerDocument.defaultView?.getComputedStyle(element);
+  return !style || style.display === "none";
+}
+
+/** `visibility: hidden`: the element is not shown, though a child of it may be. */
+export function isInvisible(element: Element): boolean {
+  const visibility = element.ownerDocument.defaultView?.getComputedStyle(element)?.visibility;
+  return visibility === "hidden" || visibility === "collapse";
+}

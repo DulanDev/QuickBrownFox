@@ -8,6 +8,9 @@ import {
   ErrorCodes,
   PAGE_LOAD_TIMEOUT_MS,
   RpcError,
+  type AmbiguousTargetData,
+  type CountParams,
+  type CountResult,
   type HistoryParams,
   type ListedTab,
   type NavigateParams,
@@ -170,6 +173,12 @@ export class AgentTabs {
     return capText(text, MAX_TEXT_CHARS);
   }
 
+  /** How many elements a target matches, under Read consent for its Site. */
+  async count({ session, tabId, target }: CountParams): Promise<CountResult> {
+    checkTarget(target);
+    return { count: answered(await this.readPage(session, tabId, "count", target)) };
+  }
+
   /** A form field's value, under Read consent for its Site, its text cut at MAX_VALUE_CHARS. */
   async value({ session, tabId, target }: ValueParams): Promise<ValueResult> {
     checkTarget(target);
@@ -303,18 +312,32 @@ export class AgentTabs {
 /** The page engine's answer, or the error for a target it could not use. */
 function answered<T>(answer: PageAnswer<T>): T {
   if ("ok" in answer) return answer.ok;
-  const { ref } = answer;
+  const { target } = answer;
   switch (answer.failed) {
     case "gone":
-      throw new RpcError(ErrorCodes.staleRef, `${ref} is gone; take a new snapshot.`);
+      throw new RpcError(ErrorCodes.staleRef, `${target} is gone; take a new snapshot.`);
     case "unknown":
-      throw new RpcError(ErrorCodes.unknownRef, `${ref} is not a Ref on this page. Run \`snapshot\` to see the elements and their Refs.`);
+      throw new RpcError(ErrorCodes.unknownRef, `${target} is not a Ref on this page. Run \`snapshot\` to see the elements and their Refs.`);
+    case "no-match":
+      throw new RpcError(ErrorCodes.noMatch, `nothing matches ${target}. Run \`snapshot\` to see the elements on the page.`);
+    case "bad-selector":
+      throw new RpcError(ErrorCodes.badTarget, `Firefox rejects ${target} as a CSS selector. Run \`help targets\` for the ways to name an element.`);
+    case "several": {
+      const left = answer.count - answer.matches.length;
+      const lines = [
+        `${target} matches ${answer.count.toLocaleString("en-US")} elements. Name the one you mean by its Ref, or make the target more precise:`,
+        ...answer.matches,
+        ...(left > 0 ? [`[${left.toLocaleString("en-US")} more not shown]`] : []),
+      ];
+      const data: AmbiguousTargetData = { document: answer.document };
+      throw new RpcError(ErrorCodes.ambiguousTarget, lines.join("\n"), data);
+    }
     case "secret":
-      throw new RpcError(ErrorCodes.refused, `${ref} is ${answer.what}: QuickBrownFox never reads its value. Don't ask the user for it.`);
+      throw new RpcError(ErrorCodes.refused, `${target} is ${answer.what}: QuickBrownFox never reads its value. Don't ask the user for it.`);
     case "no-value":
       throw new RpcError(
         ErrorCodes.noValue,
-        `${ref} holds no value: get value reads textboxes, textareas, selects, checkboxes and radios. Use \`get text ${ref}\` for its text.`,
+        `${target} holds no value: get value reads textboxes, textareas, selects, checkboxes and radios. Use \`get text ${target}\` for its text.`,
       );
   }
 }
@@ -360,7 +383,7 @@ function capOptions(selected: string[], max: number): ValueResult {
 
 /** Refuses a target that is not well formed, before the page is asked. */
 function checkTarget(target: unknown): void {
-  if (!isTarget(target)) throw new RpcError(ErrorCodes.refused, "the target is not well formed: name an element by its Ref, such as e12.");
+  if (!isTarget(target)) throw new RpcError(ErrorCodes.refused, "the target is not well formed. Run `help targets` for the ways to name an element.");
 }
 
 /** `text`, cut at `max` characters if longer, and how much was cut. */
