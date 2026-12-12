@@ -9,12 +9,13 @@
  * frame ids, so a frame keeps its number while the top document lives, and
  * a frame's Refs carry its number as their prefix.
  *
- * Which frames are read is `frameReadable`'s call. For now, that is frames on
- * the top page's Site, which the top page's Read consent covers. Frames from
- * other Sites need their own Site's consent (ADR 0006): until that is built
- * they are never read, and show as their line alone.
+ * Which frames are read is the policy's call: a frame needs its own Site's
+ * Read consent, which the top page's never covers (ADR 0006). A frame the
+ * policy refuses shows as its line alone, marked with why when the refusal is
+ * about its Site (`[no consent for ads.example]`, `[blocked: ads.example]`).
  */
-import { siteOf } from "./policy.ts";
+import { ErrorCodes } from "@quickbrownfox/protocol";
+import type { Decision } from "./policy.ts";
 
 /** Where an iframe's line is in its parent frame's Snapshot text, and which frame it holds. */
 export interface FrameSlot {
@@ -50,6 +51,12 @@ export interface FrameFacts {
 
 /** What `snapshotFrames` needs from the tab. */
 export interface FrameIO {
+  /**
+   * The policy's decision on reading a frame whose content belongs to
+   * `frameUrl`, in the page being read. The caller may show a refusal for
+   * want of consent to the user as a request.
+   */
+  decide(frameUrl: string): Promise<Decision>;
   /** Every frame in the tab, by frame id. */
   frames(): Promise<Map<number, FrameFacts>>;
   /**
@@ -95,19 +102,33 @@ export async function snapshotFrames(io: FrameIO, topUrl: string, options: Frame
 
   /** A frame's Snapshot with its own frames' Snapshots nested in it. */
   const nest = async (snapshot: FrameSnapshot, url: string): Promise<string> => {
-    const readable = snapshot.slots.map((slot) => {
-      if (slot.frameId === undefined || budget <= 0) return undefined;
-      const frameUrl = frames.get(slot.frameId)?.url;
-      const siteUrl = effectiveUrl(frames, slot.frameId, url);
-      if (frameUrl === undefined || siteUrl === undefined || !frameReadable(topUrl, siteUrl)) return undefined;
+    const decided = await Promise.all(
+      snapshot.slots.map(async (slot): Promise<FrameChild | RefusedFrame | undefined> => {
+        // Past the budget, a frame is neither read nor asked about.
+        if (slot.frameId === undefined || budget <= 0) return undefined;
+        const frameUrl = frames.get(slot.frameId)?.url;
+        const siteUrl = effectiveUrl(frames, slot.frameId, url);
+        if (frameUrl === undefined || siteUrl === undefined) return undefined;
+        const decision = await io.decide(siteUrl);
+        if (!decision.allow) {
+          const mark = frameMark(decision);
+          return mark === undefined ? undefined : { mark };
+        }
+        return { frameId: slot.frameId, frameUrl, siteUrl, ...(slot.depth === undefined ? {} : { depth: slot.depth }) };
+      }),
+    );
+    // The budget goes to the frames that will be read, in page order.
+    const readable = decided.map((d) => {
+      if (d === undefined || "mark" in d) return d;
+      if (budget <= 0) return undefined;
       budget--;
-      return { frameId: slot.frameId, frameUrl, siteUrl, depth: slot.depth };
+      return d;
     });
-    const wanted = readable.filter((r) => r !== undefined);
+    const wanted = readable.filter((r): r is FrameChild => r !== undefined && !("mark" in r));
     const prefixes = wanted.length === 0 ? [] : await io.prefixes(wanted.map((r) => r.frameId));
     const children = await Promise.all(
       readable.map(async (child) => {
-        if (child === undefined) return undefined;
+        if (child === undefined || "mark" in child) return child;
         const prefix = prefixes[wanted.indexOf(child)]!;
         const depth = child.depth === undefined ? {} : { depth: child.depth };
         const own = await io.snapshot(child.frameId, child.frameUrl, { interactive: options.interactive, ...depth, prefix });
@@ -123,18 +144,50 @@ export async function snapshotFrames(io: FrameIO, topUrl: string, options: Frame
   return { text, document: top.document, frames: documents };
 }
 
+/** A child frame the policy lets the Snapshot read. */
+interface FrameChild {
+  frameId: number;
+  frameUrl: string;
+  siteUrl: string;
+  depth?: number;
+}
+
+/** A child frame the policy refused, with the mark its line ends with. */
+interface RefusedFrame {
+  mark: string;
+}
+
+/**
+ * The mark on a refused frame's line: why it shows nothing, when the refusal
+ * is about its Site. Other refusals (a frame on no Site) leave the line bare.
+ */
+export function frameMark(decision: Extract<Decision, { allow: false }>): string | undefined {
+  if (decision.site === undefined) return undefined;
+  if (decision.code === ErrorCodes.noConsent) return `[no consent for ${decision.site}]`;
+  if (decision.code === ErrorCodes.blocked) return `[blocked: ${decision.site}]`;
+  return undefined;
+}
+
 /**
  * A frame's Snapshot text with each child frame's text under its iframe's
  * line, one level deeper. `children` follows `snapshot.slots`; a child with
- * nothing to show, or not read, leaves its line alone.
+ * nothing to show, or not read, leaves its line alone, and a `mark` goes at
+ * the end of its line.
  */
-export function nestFrames(snapshot: Pick<FrameSnapshot, "text" | "slots">, children: readonly (string | undefined)[]): string {
+export function nestFrames(
+  snapshot: Pick<FrameSnapshot, "text" | "slots">,
+  children: readonly (string | RefusedFrame | undefined)[],
+): string {
   const lines = snapshot.text.split("\n");
   // From the last slot back, so each slot's line index still holds.
   for (let i = snapshot.slots.length - 1; i >= 0; i--) {
     const child = children[i];
     if (child === undefined || child === "") continue;
     const { line, indent } = snapshot.slots[i]!;
+    if (typeof child !== "string") {
+      lines[line] += ` ${child.mark}`;
+      continue;
+    }
     lines[line] += ":";
     lines.splice(line + 1, 0, ...child.split("\n").map((l) => `${indent}  ${l}`));
   }
@@ -148,6 +201,25 @@ export function splitRef(ref: string): { frame?: string; ref: string } {
 }
 
 /**
+ * The URLs whose Sites a frame's content is reached through: its own content's
+ * (as `effectiveUrl` gives it), then each enclosing frame's, up to but not
+ * including the top frame. A frame is read only when every one is allowed, as
+ * the Snapshot never goes into a frame it may not read. Undefined if a frame
+ * on the way is not there.
+ */
+export function frameChain(frames: Map<number, FrameFacts>, frameId: number): string[] | undefined {
+  const urls: string[] = [];
+  for (let id = frameId; id !== 0; ) {
+    const frame = frames.get(id);
+    const url = effectiveUrl(frames, id);
+    if (frame === undefined || url === undefined || urls.length > frames.size) return undefined;
+    urls.push(url);
+    id = frame.parentFrameId;
+  }
+  return urls;
+}
+
+/**
  * The URL whose Site a frame's content belongs to: its own, or for an
  * `about:blank` or `about:srcdoc` frame, which its parent made and fills,
  * its parent's. `parentUrl` stands in for the parent's when the caller knows it.
@@ -157,15 +229,4 @@ export function effectiveUrl(frames: Map<number, FrameFacts>, frameId: number, p
   if (frame === undefined) return undefined;
   if (frame.url !== "about:blank" && frame.url !== "about:srcdoc") return frame.url;
   return parentUrl ?? effectiveUrl(frames, frame.parentFrameId);
-}
-
-/**
- * Whether a frame whose content belongs to `frameUrl` is read along with the
- * top page at `topUrl`, whose Read consent the policy has checked: only when
- * both are on one Site. Frames from other Sites need their own Site's consent
- * (ADR 0006), which is not built yet.
- */
-export function frameReadable(topUrl: string, frameUrl: string): boolean {
-  const site = siteOf(frameUrl);
-  return site !== undefined && site === siteOf(topUrl);
 }
