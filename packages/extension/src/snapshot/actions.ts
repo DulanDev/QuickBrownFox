@@ -5,10 +5,11 @@
  *
  * Before it acts, an action checks that a user could do the same: the element
  * is attached, visible, enabled and not covered at the point the pointer goes
- * to (`aim`). Each action that takes an element, such as `fill` later, calls
+ * to (`aim`). Each action that takes an element, such as `fill`, calls
  * `aim` with the checks it needs, then acts on the element and point it gives.
  */
 import { computeAccessibleName } from "dom-accessibility-api";
+import { pressEnterToSubmit, type NotSubmitted } from "./keyboard.ts";
 import { renderedElements, shadowRootOf } from "./rendered.ts";
 
 /** Where an element is aimed at, in its frame's viewport. */
@@ -131,7 +132,9 @@ export type ActionSpec =
   /** Choose these options, by value or label, and no others. */
   | { action: "select"; options: string[] }
   /** Bring a checkbox, radio or switch to this state. */
-  | { action: "check"; checked: boolean };
+  | { action: "check"; checked: boolean }
+  /** Replace a field's text with this, then maybe submit its form as Enter would. The text is never echoed. */
+  | { action: "fill"; text: string; submit?: boolean };
 
 /** Why an action can't be done on its element, as `perform` says. */
 export type ActionFailure =
@@ -140,7 +143,13 @@ export type ActionFailure =
   /** Options the select lacks; `options` lists the first of those it has, `count` how many it has in all. */
   | { failed: "no-option"; missing: string[]; options: string[]; count: number }
   /** The control was clicked but stayed `checked`: the page undid or ignored the click. */
-  | { failed: "unchanged"; checked: boolean };
+  | { failed: "unchanged"; checked: boolean }
+  /** Not a place to type: no text input, textarea or contenteditable editor. */
+  | { failed: "not-editable" | "read-only" }
+  /** An input of this type, such as number or date, would not take the text. */
+  | { failed: "rejected"; type: string }
+  /** The field was filled, but Enter in it submits nothing. */
+  | NotSubmitted;
 
 /** How many of a select's options a missing-option failure lists. */
 const MAX_OPTIONS_LISTED = 30;
@@ -168,7 +177,98 @@ export function perform(element: Element, spec: ActionSpec): ActionFailure | und
       return select(element, spec.options);
     case "check":
       return check(element, spec.checked);
+    case "fill":
+      return fill(element, spec.text, spec.submit === true);
   }
+}
+
+/** Input types that hold text a user types. */
+const TEXT_TYPES = new Set(["text", "search", "email", "url", "tel", "password"]);
+/** Input types that take typed text only in one form, such as a number or a date. */
+const FORMATTED_TYPES = new Set(["number", "date", "time", "datetime-local", "month", "week"]);
+
+/**
+ * Replaces the field's text with `text`, as a user who selects all of it and
+ * types would, so that a framework sees it: an input's or textarea's value
+ * goes through the browser's own setter, around anything the page put on the
+ * element (React tracks values there), then `beforeinput`, `input` and
+ * `change` fire. A contenteditable editor gets the text through the editor's
+ * own insert command, so its `beforeinput` and `input` are the browser's.
+ * Then, with `submit`, Enter is pressed in it to submit its form.
+ */
+function fill(element: Element, text: string, submit: boolean): ActionFailure | undefined {
+  const field = textField(element);
+  const host = field === undefined ? editingHost(element) : undefined;
+  if (field === undefined && host === undefined) return { failed: "not-editable" };
+  const target = field ?? host!;
+  const aimed = aim(target, { enabled: true, uncovered: false });
+  if ("failed" in aimed) return aimed;
+  if (field?.readOnly) return { failed: "read-only" };
+  if (target.ownerDocument.activeElement !== target) target.focus({ preventScroll: true });
+  const failed = field === undefined ? fillEditor(host!, text) : fillField(field, text);
+  if (failed !== undefined) return failed;
+  return submit ? pressEnterToSubmit(target) : undefined;
+}
+
+/** The element as a field that holds typed text, if it is one. */
+function textField(element: Element): HTMLInputElement | HTMLTextAreaElement | undefined {
+  if (element instanceof HTMLTextAreaElement) return element;
+  if (element instanceof HTMLInputElement && (TEXT_TYPES.has(element.type) || FORMATTED_TYPES.has(element.type))) return element;
+  return undefined;
+}
+
+/** The outermost contenteditable element the element is in, if it is in one. */
+function editingHost(element: Element): HTMLElement | undefined {
+  if (!(element instanceof HTMLElement) || !element.isContentEditable) return undefined;
+  let host = element;
+  while (host.parentElement?.isContentEditable) host = host.parentElement;
+  return host;
+}
+
+/** Sets an input's or textarea's value through the browser's own setter, then fires what typing fires. */
+function fillField(field: HTMLInputElement | HTMLTextAreaElement, text: string): ActionFailure | undefined {
+  const proto = field instanceof HTMLInputElement ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype;
+  const setValue = Object.getOwnPropertyDescriptor(proto, "value")!.set!;
+  const before = field.value;
+  if (field instanceof HTMLInputElement && FORMATTED_TYPES.has(field.type)) {
+    // A number or date field drops a value it can't hold: try it before any event fires.
+    setValue.call(field, text);
+    const taken = field.value === text;
+    setValue.call(field, before);
+    if (!taken) return { failed: "rejected", type: field.type };
+  }
+  const inputType = text === "" ? "deleteContentBackward" : "insertText";
+  const data = text === "" ? null : text;
+  if (!field.dispatchEvent(new InputEvent("beforeinput", { bubbles: true, cancelable: true, composed: true, inputType, data }))) return undefined;
+  setValue.call(field, text);
+  field.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, inputType, data }));
+  field.dispatchEvent(new Event("change", { bubbles: true }));
+  return undefined;
+}
+
+/**
+ * Replaces an editor's content with the text: all of it is selected, then the
+ * browser's insert command types over it, as for a user's typing, so that
+ * editors that handle `beforeinput` themselves see it. If the command does
+ * nothing, the text replaces the content, with synthetic events.
+ */
+function fillEditor(host: HTMLElement, text: string): undefined {
+  const doc = host.ownerDocument;
+  const selection = doc.getSelection();
+  if (selection !== null) {
+    const range = doc.createRange();
+    range.selectNodeContents(host);
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }
+  const done = text === "" ? doc.execCommand("delete") : doc.execCommand("insertText", false, text);
+  if (done) return undefined;
+  const inputType = text === "" ? "deleteContentBackward" : "insertText";
+  const data = text === "" ? null : text;
+  if (!host.dispatchEvent(new InputEvent("beforeinput", { bubbles: true, cancelable: true, composed: true, inputType, data }))) return undefined;
+  host.replaceChildren(doc.createTextNode(text));
+  host.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, inputType, data }));
+  return undefined;
 }
 
 /**

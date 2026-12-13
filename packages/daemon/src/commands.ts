@@ -10,6 +10,7 @@ import {
   MAX_CALL_MS,
   MAX_FIND_QUERY_CHARS,
   MAX_SELECT_OPTIONS,
+  MAX_TYPED_CHARS,
   RpcError,
   type HistoryAction,
   type ListedTab,
@@ -81,26 +82,37 @@ function flagUsage(flag: FlagSpec): string {
 }
 
 /**
- * A parsed step as one command line, for its `✓` line.
- * Secret arguments and flag values show as `"***"`.
+ * A parsed step as one command line, for its `✓` line. Secret arguments
+ * (typed text) are left out, and a secret flag shows by its name alone, so
+ * not even the text's length shows: `fill e5 "x" --submit` is `fill e5 --submit`.
  */
 export function describeStep(command: ParsedCommand, spec: CommandShape): string {
-  const argSpecs = spec.args ?? [];
   const words = [command.name];
   command.args.forEach((arg, index) => {
-    // Words past the last argument belong to it: it is a rest argument.
-    const argSpec = argSpecs[Math.min(index, argSpecs.length - 1)];
-    words.push(argSpec?.secret ? SECRET : quote(arg));
+    if (!argSpecAt(spec, index)?.secret) words.push(quote(arg));
   });
   for (const [name, value] of Object.entries(command.flags)) {
     const flagSpec = spec.flags?.find((f) => f.name === name);
-    if (value === true) words.push(`--${name}`);
-    else words.push(`--${name} ${flagSpec?.secret ? SECRET : quote(value)}`);
+    words.push(value === true || flagSpec?.secret ? `--${name}` : `--${name} ${quote(value)}`);
   }
   return words.join(" ");
 }
 
-const SECRET = '"***"';
+/** The spec of the `index`th argument. Words past the last argument belong to it: it is a rest argument. */
+function argSpecAt(spec: CommandShape, index: number) {
+  const argSpecs = spec.args ?? [];
+  return argSpecs[Math.min(index, argSpecs.length - 1)];
+}
+
+/** The step's typed text: the values of its secret arguments and flags. */
+export function secretsOf(command: ParsedCommand, spec: CommandShape): string[] {
+  const secrets = command.args.filter((_, index) => argSpecAt(spec, index)?.secret);
+  for (const [name, value] of Object.entries(command.flags)) {
+    if (value !== true && spec.flags?.find((f) => f.name === name)?.secret) secrets.push(value);
+  }
+  return secrets;
+}
+
 
 function quote(word: string): string {
   if (word !== "" && !/[\s"'\\]/.test(word)) return word;
@@ -495,6 +507,54 @@ const setChecked = (checked: boolean): CommandSpec => {
   };
 };
 
+/** What every command that types text says about it in its help. */
+const TYPED_TEXT_HELP =
+  "The text is never echoed: not in the step's line, which shows `✓ fill e5`, not in any error, and not\n" +
+  "in the user's audit log. Where it would show, such as in a URL a form sent with GET, it shows as ***.\n" +
+  `Quote text with spaces or a leading "-". At most ${MAX_TYPED_CHARS.toLocaleString("en-US")} characters.`;
+
+const fill: CommandSpec = {
+  name: "fill",
+  summary: "Replace a text field's text, so that the page's framework sees it, and optionally submit its form.",
+  details:
+    'fill e5 "Jane Doe"            focuses the field, replaces its text with this, and fires input and change,\n' +
+    "                              as a user's typing would: React, Vue and other frameworks see the new value.\n" +
+    'fill e5 ""                    empties the field.\n' +
+    'fill e5 "cats" --submit       then submits the field\'s form, as pressing Enter in it would: the page gets\n' +
+    "                              the Enter key's events and, unless it handles them itself, the form's\n" +
+    "                              submit button is clicked or, without one, the form is submitted. In a\n" +
+    "                              textarea or editor, --submit sends the Enter key but adds no new line.\n" +
+    "Works on text inputs (text, search, email, url, tel, password, number, and the date and time kinds,\n" +
+    "with values such as 2024-12-31 or 13:45), textareas and contenteditable editors. A field that is not\n" +
+    "one of these, is read-only, or rejects the text (a number field given words) fails with WRONG_ELEMENT.\n" +
+    "For a key-by-key typist such as an autocomplete, use `type`.\n\n" +
+    `${TYPED_TEXT_HELP}\n\n` +
+    "It checks the field is visible and enabled, waiting up to 3 s, but not that it is uncovered: a\n" +
+    "styled field often sits under its own floating label.\n\n" +
+    `${ACTION_RULES}\n\n${AFTER_ACTION_HELP}\n\n${SEE_TARGETS}`,
+  args: [
+    { name: "target", required: true },
+    { name: "text", required: true, secret: true },
+  ],
+  flags: [{ name: "submit", summary: "then submit the field's form, as pressing Enter would" }],
+  check({ args: [target, text] }) {
+    checkTarget("fill", target!);
+    checkTyped("fill", text!);
+  },
+  async run({ engine }, { args: [target, text], flags }) {
+    const tabId = engine.session.requireTab();
+    const params = { tabId, target: toTarget(engine.session, tabId, target!), text, ...(flags.submit === true ? { submit: true } : {}) };
+    return describeSideEffects(await callTab<ActionResult>(engine, ExtensionMethods.fill, params));
+  },
+};
+
+/** Rejects typed text that is too long, without repeating it. */
+function checkTyped(command: string, text: string): void {
+  if (text.length > MAX_TYPED_CHARS) {
+    throw new ParseError(`${command}: the text is longer than ${MAX_TYPED_CHARS.toLocaleString("en-US")} characters. Run \`help ${command}\` for usage.`);
+  }
+}
+
 const TAB_ACTIONS = ["list", "select", "close"] as const;
 
 const tab: CommandSpec = {
@@ -611,5 +671,6 @@ export const COMMANDS: Registry = createRegistry([
   select,
   setChecked(true),
   setChecked(false),
+  fill,
   tab,
 ]);

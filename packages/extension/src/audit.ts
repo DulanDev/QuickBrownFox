@@ -13,6 +13,7 @@ import {
   describeTarget as writeTarget,
   isSnapshotDepth,
   isTarget,
+  redact,
   type ErrorCode,
   type RpcHandler,
   type SessionRef,
@@ -81,6 +82,9 @@ export function describeCall(method: string, params: unknown): string {
     }
     case ExtensionMethods.check:
       return `${p.checked === false ? "uncheck" : "check"} ${describeTarget(p.target)}`;
+    case ExtensionMethods.fill:
+      // Never the text: only where it went.
+      return `fill ${describeTarget(p.target)}${p.submit === true ? " --submit" : ""}`;
     case ExtensionMethods.tabList:
       return typeof p.tabId === "number" ? `tab select ${p.tabId}` : "tab list";
     case ExtensionMethods.tabClose:
@@ -121,7 +125,8 @@ export function entryFor(call: AuditedCall, error?: unknown): AuditEntry {
         : {
             ok: false,
             code: error instanceof RpcError ? error.code : ("INTERNAL" satisfies ErrorCode),
-            reason: cap(error instanceof Error ? error.message : String(error)),
+            // Errors never repeat typed text; this makes sure, before the log keeps the reason.
+            reason: cap(redact(error instanceof Error ? error.message : String(error), typedText(call.params))),
           },
   };
 }
@@ -140,6 +145,12 @@ export function insert(entries: readonly AuditEntry[], entry: AuditEntry): Audit
 export function trim(entries: readonly AuditEntry[], now: number): AuditEntry[] {
   const kept = entries.filter((e) => now - e.time <= MAX_AGE_MS);
   return kept.length > MAX_ENTRIES ? kept.slice(kept.length - MAX_ENTRIES) : kept;
+}
+
+/** The text a call types into a page, which no entry may hold. */
+function typedText(params: unknown): string[] {
+  const text = (params as { text?: unknown } | null | undefined)?.text;
+  return typeof text === "string" ? [text] : [];
 }
 
 function cap(text: string): string {

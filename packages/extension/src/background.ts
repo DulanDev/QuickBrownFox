@@ -49,6 +49,7 @@ const agentCalls: RpcHandlers = {
   [ExtensionMethods.hover]: (params) => tabs.act(params, { action: "hover" }),
   [ExtensionMethods.select]: (params) => tabs.select(params),
   [ExtensionMethods.check]: (params) => tabs.setChecked(params),
+  [ExtensionMethods.fill]: (params) => tabs.fill(params),
   [ExtensionMethods.tabList]: (params) => tabs.list(params),
   [ExtensionMethods.tabClose]: (params) => tabs.close(params),
 };
