@@ -6,30 +6,27 @@
  * which consent can never be granted (kept in storage until unblocked), and
  * the Read any site switch (ADR 0005).
  */
-import { siteOfInput, type ConsentLevel, type Grant, type PolicyState } from "./policy.ts";
+import { siteOfInput, type ConsentLevel, type Grant, type PolicyState, type SessionOwner } from "./policy.ts";
 
-/** A Site an agent asked to read or to act on, and which Apps asked. */
+/** A Site an agent asked to read or to act on, which Apps asked, and which of their Sessions still wait. */
 export interface PendingRequest {
   site: string;
   level: ConsentLevel;
   apps: string[];
+  /** The live Sessions that asked: a "This session" grant goes to each of them. */
+  sessions: SessionOwner[];
 }
 
 /** How long an Interact grant lasts: until revoked, or only for the Sessions that asked. */
 export type InteractDuration = "always" | "session";
 
-/** Who asked, as a consent request needs it. */
-export interface Asker {
-  /** The Session's id. */
-  id: string;
-  app: string;
-}
-
-/** A pending request, with the Sessions that asked, which a "This session" grant goes to. */
+/** A pending request, as the Consent keeps it. */
 interface Pending {
   site: string;
   level: ConsentLevel;
-  /** The asking Sessions, by id: their Apps. */
+  /** Every App that asked, even if its Session has ended since. */
+  apps: Set<string>;
+  /** The live Sessions that asked, by id: their Apps. */
   sessions: Map<string, string>;
 }
 
@@ -78,10 +75,11 @@ export class Consent {
   async view(): Promise<ConsentView> {
     await this.loaded;
     return {
-      pending: [...this.pending.values()].map(({ site, level, sessions }) => ({
+      pending: [...this.pending.values()].map(({ site, level, apps, sessions }) => ({
         site,
         level,
-        apps: [...new Set(sessions.values())],
+        apps: [...apps],
+        sessions: [...sessions].map(([id, app]) => ({ id, app })),
       })),
       grants: [...this.grants],
       blocked: [...this.blocked],
@@ -102,12 +100,13 @@ export class Consent {
   }
 
   /** An agent's Session needs `level` consent for `site`: show it to the user. */
-  async request(site: string, level: ConsentLevel, session: Asker): Promise<void> {
+  async request(site: string, level: ConsentLevel, session: SessionOwner): Promise<void> {
     await this.loaded;
     // The user may have blocked the Site since the policy refused the call: then there is nothing to ask.
     if (this.blocked.includes(site)) return;
     const key = pendingKey(site, level);
-    const pending = this.pending.get(key) ?? { site, level, sessions: new Map<string, string>() };
+    const pending = this.pending.get(key) ?? { site, level, apps: new Set<string>(), sessions: new Map<string, string>() };
+    pending.apps.add(session.app);
     pending.sessions.set(session.id, session.app);
     this.pending.set(key, pending);
     await this.changed();
@@ -136,21 +135,18 @@ export class Consent {
     this.pending.delete(pendingKey(site, "interact"));
     if (this.blocked.includes(site)) return this.changed();
     const sessions = [...(asked?.sessions ?? [])].map(([id, app]) => ({ id, app }));
+    const has = (session?: string) => this.grants.some((g) => isInteractGrant(g, site) && g.session?.id === session);
     if (duration === "always") {
-      this.grants = this.grants.filter((g) => !(g.site === site && g.level === "interact"));
-      this.grants.push({ site, level: "interact" });
+      if (!has(undefined)) this.grants.push({ site, level: "interact" });
     } else {
-      for (const session of sessions) {
-        if (!this.grants.some((g) => g.site === site && g.level === "interact" && g.session?.id === session.id)) {
-          this.grants.push({ site, level: "interact", session });
-        }
-      }
+      for (const session of sessions) if (!has(session.id)) this.grants.push({ site, level: "interact", session });
     }
+    // A Read request is answered too once every Session still waiting on it can now read.
     const read = this.pending.get(pendingKey(site, "read"));
     if (read) {
-      if (duration === "always") read.sessions.clear();
-      else for (const { id } of sessions) read.sessions.delete(id);
-      if (read.sessions.size === 0) this.pending.delete(pendingKey(site, "read"));
+      let covered = false;
+      for (const { id } of sessions) covered = read.sessions.delete(id) || covered;
+      if (duration === "always" || (covered && read.sessions.size === 0)) this.pending.delete(pendingKey(site, "read"));
     }
     await this.save();
     await this.changed();
@@ -165,15 +161,13 @@ export class Consent {
 
   /**
    * Revoke the Site's grants. Revoking Read revokes Interact too, as
-   * Interact implies Read. Revoking Interact revokes the grant for one
-   * Session if `session` names it, else every Interact grant for the Site.
+   * Interact implies Read. Revoking Interact revokes one grant: the "This
+   * session" grant of the Session `session` names, else the "Always" grant.
    */
   async revoke(site: string, level: ConsentLevel = "read", session?: string): Promise<void> {
     await this.loaded;
-    this.grants = this.grants.filter(
-      (g) =>
-        g.site !== site ||
-        (level === "interact" && (g.level === "read" || (session !== undefined && g.session?.id !== session))),
+    this.grants = this.grants.filter((g) =>
+      level === "read" ? g.site !== site : !(isInteractGrant(g, site) && g.session?.id === session),
     );
     await this.save();
     await this.changed();
@@ -186,7 +180,7 @@ export class Consent {
   async endSession(id: string): Promise<void> {
     await this.loaded;
     const before = this.grants.length;
-    this.grants = this.grants.filter((g) => g.level !== "interact" || g.session?.id !== id);
+    this.grants = this.grants.filter((g) => !(g.level === "interact" && g.session?.id === id));
     let dropped = false;
     for (const [key, p] of this.pending) {
       if (!p.sessions.delete(id)) continue;
@@ -272,6 +266,11 @@ export class Consent {
     await browser.browserAction.setBadgeText({ text: count > 0 ? String(count) : on ? "ANY" : "" });
     await browser.browserAction.setTitle({ title: on ? "QuickBrownFox: agents may read any site" : null });
   }
+}
+
+/** Whether `grant` is an Interact grant for `site`, of either duration. */
+function isInteractGrant(grant: Grant, site: string): grant is Extract<Grant, { level: "interact" }> {
+  return grant.site === site && grant.level === "interact";
 }
 
 function pendingKey(site: string, level: ConsentLevel): string {

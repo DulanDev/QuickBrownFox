@@ -6,6 +6,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, Clock, Infinity as Always, MousePointerClick, Power } from "lucide-react";
 import type { BlockResult, ConsentView, ReadAnySite as ReadAnyMode } from "../consent.ts";
+import type { SessionOwner } from "../policy.ts";
 import type { PopupRequest } from "../popup-messages.ts";
 import { ask } from "./background.ts";
 import { Button, Item, Section, State, shortSession } from "./ui.tsx";
@@ -20,7 +21,7 @@ export function Requests({ view, show }: { view: ConsentView; show: Show }) {
   return (
     <Section id="requests" title="Requests" urgent>
       <ul className="list">
-        {view.pending.map(({ site, level, apps }) =>
+        {view.pending.map(({ site, level, apps, sessions }) =>
           level === "read" ? (
             <Item
               key={`read ${site}`}
@@ -33,7 +34,7 @@ export function Requests({ view, show }: { view: ConsentView; show: Show }) {
           ) : (
             <Item
               key={`interact ${site}`}
-              text={`${apps.join(", ")} asks to interact with ${site}. Allow Interact:`}
+              text={`${askers(sessions, apps)} asks to interact with ${site}. Allow Interact:`}
               actions={[
                 {
                   icon: MousePointerClick,
@@ -51,6 +52,16 @@ export function Requests({ view, show }: { view: ConsentView; show: Show }) {
       </ul>
     </Section>
   );
+}
+
+/**
+ * Who waits on an Interact request: each App, and each Session's short id
+ * where one App has several, so the user sees every Session "This session" covers.
+ */
+function askers(sessions: SessionOwner[], apps: string[]): string {
+  if (sessions.length === 0) return apps.join(", ");
+  const several = (app: string) => sessions.filter((s) => s.app === app).length > 1;
+  return sessions.map(({ id, app }) => (several(app) ? `${app} (${shortSession(id)})` : app)).filter((t, i, all) => all.indexOf(t) === i).join(", ");
 }
 
 const READ_ANY_TEXT: Record<ReadAnyMode, string> = {

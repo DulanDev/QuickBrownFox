@@ -12,7 +12,6 @@ function when(at: number): string {
   return today ? time.format(date) : `${day.format(date)} ${time.format(date)}`;
 }
 
-/** The first characters of a Session's id ("s-" and 6 hex digits): enough to tell one App's Sessions apart. */
 
 export function Audit({ audit }: { audit?: AuditView }) {
   const entries = audit?.entries ?? [];

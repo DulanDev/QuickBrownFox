@@ -28,7 +28,7 @@ async function onPage(): Promise<{ app: App; firefox: Firefox; harness: Harness;
 
 /**
  * Click once to raise an Interact request for `site`, and have the user allow
- * it in the popup: `button` is "always" or "this session".
+ * it in the popup, for this session or always.
  */
 async function allowInteract(app: App, firefox: Firefox, site: string, duration: "always" | "this session", asker = "Test App") {
   const reply = await app.browser(`click ${COUNT}`);
@@ -153,6 +153,16 @@ describe("click", () => {
     await popup.click("Revoke Interact for qbf.test");
     await popup.waitForText(/Sites agents may act on\n+None\./i);
 
+    expect((await app.browser(`click ${COUNT}`)).text).toBe(`✗ click ${COUNT}\n${NO_INTERACT}`);
+
+    // A This session grant is revoked on its own row.
+    await allowInteract(app, firefox, "qbf.test", "this session");
+    const listed = await (await firefox.openPopup()).text();
+    const session = /qbf\.test · this session of Test App \((s-[0-9a-f]{6})\)/.exec(listed)?.[1];
+    expect(session, listed).toBeDefined();
+    const again = await firefox.openPopup();
+    await again.click(`Revoke Interact for qbf.test, session ${session}`);
+    await again.waitForText(/Sites agents may act on\n+None\./i);
     expect((await app.browser(`click ${COUNT}`)).text).toBe(`✗ click ${COUNT}\n${NO_INTERACT}`);
   });
 

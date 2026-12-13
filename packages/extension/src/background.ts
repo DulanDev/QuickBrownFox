@@ -13,6 +13,7 @@ import {
 import { AuditLog } from "./audit.ts";
 import { Consent, READ_ANY_SITE_MODES, type ConsentView, type ReadAnySite } from "./consent.ts";
 import { DaemonLink, type LinkStatus } from "./daemon-link.ts";
+import type { ConsentLevel } from "./policy.ts";
 import { AgentTabs } from "./tabs.ts";
 import type { PopupNotice, PopupRequest } from "./popup-messages.ts";
 
@@ -90,12 +91,12 @@ browser.runtime.onMessage.addListener((message: PopupRequest, sender) => {
       if (message.duration !== "always" && message.duration !== "session") return undefined;
       return consent.allowInteract(String(message.site), message.duration).then(() => consent.view());
     case "deny":
-      return consent.deny(String(message.site), message.level === "interact" ? "interact" : "read").then(() => consent.view());
+      return consent.deny(String(message.site), levelOf(message.level)).then(() => consent.view());
     case "revoke":
       return consent
         .revoke(
           String(message.site),
-          message.level === "interact" ? "interact" : "read",
+          levelOf(message.level),
           typeof message.session === "string" ? message.session : undefined,
         )
         .then(() => consent.view());
@@ -112,5 +113,10 @@ browser.runtime.onMessage.addListener((message: PopupRequest, sender) => {
       return undefined;
   }
 });
+
+/** The consent level a popup message names: Read unless it says Interact. */
+function levelOf(level: unknown): ConsentLevel {
+  return level === "interact" ? "interact" : "read";
+}
 
 link.start();

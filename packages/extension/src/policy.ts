@@ -8,6 +8,14 @@
 import { ErrorCodes } from "@quickbrownfox/protocol";
 import { getDomain, parse } from "tldts";
 
+/** A Session, as a "This session" grant or a consent request names it. */
+export interface SessionOwner {
+  /** The Session's id. */
+  id: string;
+  /** Its App's name. */
+  app: string;
+}
+
 /** A consent the user gave for a Site, as `siteOf` gives it. */
 export type Grant =
   | { site: string; level: "read" }
@@ -15,7 +23,7 @@ export type Grant =
    * Interact consent, which implies Read consent. Given "Always" it has no
    * `session`; given "This session" it covers only that Session, and ends with it.
    */
-  | { site: string; level: "interact"; session?: { id: string; app: string } };
+  | { site: string; level: "interact"; session?: SessionOwner };
 
 /** A consent level: Interact implies Read. */
 export type ConsentLevel = Grant["level"];
