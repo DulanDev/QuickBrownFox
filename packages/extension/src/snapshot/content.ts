@@ -10,7 +10,7 @@
  */
 import { describeTarget, type LocatorTarget, type ScrollDirection, type ScrollResult, type Target } from "@quickbrownfox/protocol";
 import type { FrameSlot, FrameSnapshot } from "../frames.ts";
-import { isVisible, perform, scrollIntoView, scrollPage, scrollWithin, type ActionFailure, type ActionSpec, type ScrollFailure } from "./actions.ts";
+import { isVisible, perform, pressFocused, scrollIntoView, scrollPage, scrollWithin, type ActionFailure, type ActionSpec, type ScrollFailure } from "./actions.ts";
 import { findMatches, formatElementMatch, formatMatch, narrowTo, nodeElements, normalizeQuery } from "./find.ts";
 import { locate, textOf } from "./locate.ts";
 import { compactOutline, formatOutline, keepInteractive, limitDepth, type OutlineChild } from "./outline.ts";
@@ -94,6 +94,8 @@ export interface PageEngine {
    * action's checks: scrolled into view, visible, enabled and not covered.
    */
   act(action: PageAction): Promise<PageAnswer<true>>;
+  /** Press the key, such as `Enter`, on the element that has focus in this frame, or on the page. */
+  pressFocused(key: string): PageAnswer<true>;
   /**
    * Scroll the page, or inside the one element the target names, up or down
    * by `pixels` or by a page; or, with a target and no direction, scroll that
@@ -257,6 +259,10 @@ if (globalThis.qbfPage === undefined) {
     },
     hasText(query) {
       return normalizeQuery(visibleText(document.body ?? document.documentElement)).includes(normalizeQuery(query));
+    },
+    pressFocused(key) {
+      const failed = pressFocused(document, key);
+      return failed === undefined ? { ok: true } : { ...failed, target: "the focused element" };
     },
     matchAll({ target, prefix }) {
       const found = locate(document, target);

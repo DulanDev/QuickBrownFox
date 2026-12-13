@@ -5,11 +5,14 @@
  *
  * Before it acts, an action checks that a user could do the same: the element
  * is attached, visible, enabled and not covered at the point the pointer goes
- * to (`aim`). Each action that takes an element, such as `fill` later, calls
+ * to (`aim`). Each action that takes an element, such as `fill`, calls
  * `aim` with the checks it needs, then acts on the element and point it gives.
  */
 import type { ScrollDirection, ScrollResult } from "@quickbrownfox/protocol";
 import { computeAccessibleName } from "dom-accessibility-api";
+import { characterKey, parseKey } from "@quickbrownfox/protocol";
+import { caretToEnd, editingHost, isFormatted, replaceEditorText, replaceFieldText, textField, type TextField } from "./editing.ts";
+import { ENTER, focusedElement, pressKey, type NotSubmitted } from "./keyboard.ts";
 import { renderedElements, shadowRootOf } from "./rendered.ts";
 
 /** Where an element is aimed at, in its frame's viewport. */
@@ -132,7 +135,13 @@ export type ActionSpec =
   /** Choose these options, by value or label, and no others. */
   | { action: "select"; options: string[] }
   /** Bring a checkbox, radio or switch to this state. */
-  | { action: "check"; checked: boolean };
+  | { action: "check"; checked: boolean }
+  /** Replace a field's text with this, then maybe submit its form as Enter would. The text is never echoed. */
+  | { action: "fill"; text: string; submit?: boolean }
+  /** Type this at the end of a field's text, key by key. Never echoed. */
+  | { action: "type"; text: string }
+  /** Press this key, such as `Shift+Tab`, on the element. */
+  | { action: "press"; key: string };
 
 /** Why an action can't be done on its element, as `perform` says. */
 export type ActionFailure =
@@ -141,7 +150,15 @@ export type ActionFailure =
   /** Options the select lacks; `options` lists the first of those it has, `count` how many it has in all. */
   | { failed: "no-option"; missing: string[]; options: string[]; count: number }
   /** The control was clicked but stayed `checked`: the page undid or ignored the click. */
-  | { failed: "unchanged"; checked: boolean };
+  | { failed: "unchanged"; checked: boolean }
+  /** Not a place to type: no text input, textarea or contenteditable editor. */
+  | { failed: "not-editable" | "read-only" }
+  /** An input of this type, such as number or date, would not take the text, or can't be typed into key by key. */
+  | { failed: "rejected" | "type-formatted"; type: string }
+  /** The key name is not one `parseKey` knows; or, pressing on the focused element, focus is inside a frame. */
+  | { failed: "bad-key" | "focus-in-frame" }
+  /** Enter in the field submits nothing; `filled` if `fill` put its text in first. */
+  | (NotSubmitted & { filled?: true });
 
 /** How many of a select's options a missing-option failure lists. */
 const MAX_OPTIONS_LISTED = 30;
@@ -169,7 +186,104 @@ export function perform(element: Element, spec: ActionSpec): ActionFailure | und
       return select(element, spec.options);
     case "check":
       return check(element, spec.checked);
+    case "fill":
+      return fill(element, spec.text, spec.submit === true);
+    case "type":
+      return type(element, spec.text);
+    case "press":
+      return pressOn(element, spec.key);
   }
+}
+
+/**
+ * Replaces the field's text with `text`, as a user who selects all of it and
+ * types would, so that a framework sees it (see `replaceFieldText` and
+ * `replaceEditorText`). Then, with `submit`, Enter is pressed in it to submit its form.
+ */
+function fill(element: Element, text: string, submit: boolean): ActionFailure | undefined {
+  const found = editableOf(element);
+  if ("failed" in found) return found;
+  const { field, host } = found;
+  const target = field ?? host!;
+  const aimed = aim(target, { enabled: true, uncovered: false });
+  if ("failed" in aimed) return aimed;
+  if (field?.readOnly) return { failed: "read-only" };
+  focusField(target);
+  if (field !== undefined) {
+    const failed = replaceFieldText(field, text);
+    if (failed !== undefined) return failed;
+  } else {
+    replaceEditorText(host!, text);
+  }
+  if (!submit) return undefined;
+  const failed = pressKey(target, ENTER, { enterSubmits: true });
+  return failed === undefined ? undefined : { ...failed, filled: true };
+}
+
+/**
+ * Types the text at the end of what the field holds, key by key, then fires
+ * `change` once, as leaving the field would. A number or date field takes
+ * its value whole, so `type` refuses it.
+ */
+function type(element: Element, text: string): ActionFailure | undefined {
+  const found = editableOf(element);
+  if ("failed" in found) return found;
+  const { field, host } = found;
+  const target = field ?? host!;
+  if (field !== undefined && isFormatted(field)) return { failed: "type-formatted", type: field.type };
+  const aimed = aim(target, { enabled: true, uncovered: false });
+  if ("failed" in aimed) return aimed;
+  if (field?.readOnly) return { failed: "read-only" };
+  // Typing goes on from the end, not from wherever focusing put the caret.
+  const anchor = target.ownerDocument.getSelection()?.anchorNode ?? null;
+  if (focusField(target) || (field === undefined && (anchor === null || !target.contains(anchor)))) caretToEnd(target);
+  const before = field?.value;
+  for (const char of text) pressKey(target, { ...characterKey(char), ctrl: false, shift: false, alt: false, meta: false }, { enterSubmits: false });
+  // As leaving the field would, once, if the text changed.
+  if (field !== undefined && field.value !== before) field.dispatchEvent(new Event("change", { bubbles: true }));
+  return undefined;
+}
+
+/**
+ * Presses the key on the element, focusing it first: its editing host, if
+ * it is inside an editor. The element must be visible and enabled.
+ */
+function pressOn(element: Element, key: string): ActionFailure | undefined {
+  const press = parseKey(key);
+  if (press === undefined) return { failed: "bad-key" };
+  const target = editingHost(element) ?? element;
+  const aimed = aim(target, { enabled: true, uncovered: false });
+  if ("failed" in aimed) return aimed;
+  focusField(target);
+  return pressKey(target, press, { enterSubmits: false });
+}
+
+/**
+ * Presses the key on the element that has focus, inside shadow roots too, or
+ * on the page if none has. Focus inside a frame can't be followed from here.
+ */
+export function pressFocused(doc: Document, key: string): ActionFailure | undefined {
+  const press = parseKey(key);
+  if (press === undefined) return { failed: "bad-key" };
+  const focused = focusedElement(doc);
+  if (focused instanceof HTMLIFrameElement || focused instanceof HTMLFrameElement) return { failed: "focus-in-frame" };
+  const element = focused ?? doc.body ?? doc.documentElement;
+  return pressKey(editingHost(element) ?? element, press, { enterSubmits: false });
+}
+
+/** The field or editor the element is, or why it is none. */
+function editableOf(element: Element): { field?: TextField; host?: HTMLElement } | ActionFailure {
+  const field = textField(element);
+  if (field !== undefined) return { field };
+  const host = editingHost(element);
+  return host === undefined ? { failed: "not-editable" } : { host };
+}
+
+/** Focuses the element unless it has focus. True if it had to. */
+function focusField(element: Element): boolean {
+  if (element.ownerDocument.activeElement === element || !(element instanceof HTMLElement || element instanceof SVGElement)) return false;
+  element.focus({ preventScroll: true });
+  return true;
 }
 
 /**

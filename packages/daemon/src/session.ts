@@ -9,6 +9,8 @@ export class Session {
   readonly ref: SessionRef;
   /** The tab the Session's commands act on, once it has one. */
   currentTab: number | undefined;
+  /** The App disconnected: a call still running starts no more steps. */
+  ended = false;
   /**
    * For each tab, the documents its latest Snapshot came from: the top frame's,
    * and each shown frame's by its prefix (`f1`). The Session's Refs belong to them.

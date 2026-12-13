@@ -15,6 +15,12 @@ import {
   type CheckParams,
   type ClickParams,
   isSelectOptions,
+  isTypedText,
+  MAX_TYPED_CHARS,
+  type FillParams,
+  type TypeParams,
+  type PressParams,
+  parseKey,
   MAX_SELECT_OPTION_CHARS,
   MAX_SELECT_OPTIONS,
   type SelectParams,
@@ -570,6 +576,43 @@ export class AgentTabs {
     return this.act(params, { action: "select", options: params.options });
   }
 
+  /** Replaces a field's text: `act` with the text, once it is checked to be well formed. The text is never echoed. */
+  async fill(params: FillParams): Promise<ActionResult> {
+    if (!isTypedText(params.text)) {
+      throw new RpcError(ErrorCodes.refused, `fill takes text of at most ${MAX_TYPED_CHARS.toLocaleString("en-US")} characters.`);
+    }
+    if (params.submit !== undefined && typeof params.submit !== "boolean") throw new RpcError(ErrorCodes.refused, "fill takes submit: true or false.");
+    return this.act(params, { action: "fill", text: params.text, submit: params.submit === true });
+  }
+
+  /** Types text into a field key by key: `act` with the text, once it is checked to be well formed. Never echoed. */
+  async type(params: TypeParams): Promise<ActionResult> {
+    if (!isTypedText(params.text)) {
+      throw new RpcError(ErrorCodes.refused, `type takes text of at most ${MAX_TYPED_CHARS.toLocaleString("en-US")} characters.`);
+    }
+    return this.act(params, { action: "type", text: params.text });
+  }
+
+  /**
+   * Presses a key on what the target names, as `act` does, or with no target
+   * on the element that has focus in the top frame, under the same policy.
+   */
+  async press(params: PressParams): Promise<ActionResult> {
+    if (typeof params.key !== "string" || parseKey(params.key) === undefined) {
+      throw new RpcError(ErrorCodes.refused, "that is not a key name. Run `help press` for the key names.");
+    }
+    if (params.target !== undefined) return this.act({ ...params, target: params.target }, { action: "press", key: params.key });
+    const { session, tabId, key } = params;
+    return this.withSideEffects(session, tabId, async (watch) => {
+      const tab = await requireTab(tabId);
+      enforce(await this.check(session, { action: "interact", tab }));
+      watch();
+      const answer = await runInFrame(tabId, 0, tab.url ?? "", "pressFocused", key);
+      if (answer === undefined) throw pageChanged();
+      answered(answer);
+    });
+  }
+
   /** Checks or unchecks a checkbox, radio or switch: `act` with the state wanted. */
   async setChecked(params: CheckParams): Promise<ActionResult> {
     if (typeof params.checked !== "boolean") throw new RpcError(ErrorCodes.refused, "check takes checked: true or false.");
@@ -911,6 +954,15 @@ function isPassing(error: unknown): boolean {
   if (error instanceof RpcError) return error.code === ErrorCodes.navigationFailed;
   return !(error instanceof RpcError);
 }
+/** What a formatted input holds, by its type, for the error when it rejects a text. */
+const FORMATS: Record<string, { what: string; example: string }> = {
+  number: { what: "number", example: "a number, such as 42 or -1.5" },
+  date: { what: "date", example: "a date as 2024-12-31" },
+  time: { what: "time", example: "a time as 13:45" },
+  "datetime-local": { what: "date and time", example: "a date and time as 2024-12-31T13:45" },
+  month: { what: "month", example: "a month as 2024-12" },
+  week: { what: "week", example: "a week as 2024-W52" },
+};
 
 /** A wait as an error message says it, in whole seconds: an action's wait is ACTIONABLE_WAIT_MS or a little more. */
 function seconds(ms: number): string {
@@ -1005,6 +1057,38 @@ function answered<T>(answer: PageAnswer<T>, waitedMs = ACTIONABLE_WAIT_MS): T {
         ErrorCodes.wrongElement,
         `${target} can't be scrolled, and nor can any box around it: its content fits. Use \`scroll down\` or \`scroll up\` for the page.`,
       );
+    case "not-editable":
+      throw new RpcError(
+        ErrorCodes.wrongElement,
+        `${target} is not a field you can type into: fill works on text inputs, textareas and contenteditable editors. ` +
+          "Use `select` for a <select>, and `check` for a checkbox or radio.",
+      );
+    case "read-only":
+      throw new RpcError(ErrorCodes.wrongElement, `${target} is read-only: the page doesn't let a user type into it.`);
+    case "rejected":
+      // Says what the field takes, never what it was given.
+      throw new RpcError(ErrorCodes.wrongElement, `${target} is a ${FORMATS[answer.type]?.what ?? answer.type} field, and does not take that text. Give it ${FORMATS[answer.type]?.example ?? "a value it holds"}.`);
+    case "not-submitted": {
+      const head = answer.filled ? `${target} was filled, but` : `${target}:`;
+      throw new RpcError(
+        ErrorCodes.wrongElement,
+        answer.why === "no-button"
+          ? `${head} its form has no submit button and more than one field, so pressing Enter in it submits nothing. Click the form's own control to send it.`
+          : `${head} its form's submit button is disabled, so pressing Enter in it submits nothing. The page may want another field filled first.`,
+      );
+    }
+    case "type-formatted":
+      throw new RpcError(
+        ErrorCodes.wrongElement,
+        `${target} is a ${FORMATS[answer.type]?.what ?? answer.type} field, which takes its value whole: use \`fill\` to set it.`,
+      );
+    case "focus-in-frame":
+      throw new RpcError(
+        ErrorCodes.wrongElement,
+        "focus is inside a frame, which press can't follow without a target: name the element, such as `press f1e3 Enter`.",
+      );
+    case "bad-key":
+      throw new RpcError(ErrorCodes.refused, `that is not a key name. Run \`help press\` for the key names.`);
     case "secret":
       throw new RpcError(ErrorCodes.refused, `${target} is ${answer.what}: QuickBrownFox never reads its value. Don't ask the user for it.`);
     case "no-value":

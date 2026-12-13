@@ -51,6 +51,9 @@ const agentCalls: RpcHandlers = {
   [ExtensionMethods.check]: (params) => tabs.setChecked(params),
   [ExtensionMethods.scroll]: (params) => tabs.scroll(params),
   [ExtensionMethods.wait]: (params) => tabs.wait(params),
+  [ExtensionMethods.fill]: (params) => tabs.fill(params),
+  [ExtensionMethods.type]: (params) => tabs.type(params),
+  [ExtensionMethods.press]: (params) => tabs.press(params),
   [ExtensionMethods.tabList]: (params) => tabs.list(params),
   [ExtensionMethods.tabClose]: (params) => tabs.close(params),
 };

@@ -54,6 +54,12 @@ describe("describeCall", () => {
     ["page.wait", { session, ms: 500 }, "wait 500"],
     ["page.wait", { session, tabId: 3, text: "Item 40" }, 'wait --text "Item 40"'],
     ["page.wait", { session, tabId: 3, target: { kind: "ref", ref: "e9", document: "d1" } }, "wait e9"],
+    ["page.fill", { session, tabId: 3, target: { kind: "ref", ref: "e5", document: "d1" }, text: "Jane" }, "fill e5"],
+    ["page.fill", { session, tabId: 3, target: { kind: "label", text: "Search" }, text: "cats", submit: true }, "fill getByLabel('Search') --submit"],
+    ["page.type", { session, tabId: 3, target: { kind: "ref", ref: "e5", document: "d1" }, text: "Jane" }, "type e5"],
+    ["page.press", { session, tabId: 3, key: "Enter" }, "press Enter"],
+    ["page.press", { session, tabId: 3, target: { kind: "ref", ref: "e5" }, key: "Shift+Tab" }, "press e5 Shift+Tab"],
+    ["page.press", { session, tabId: 3, key: "Shift+Tab; rm -rf" }, "press ?"],
     ["tab.list", { session }, "tab list"],
     ["tab.list", { session, tabId: 3 }, "tab select 3"],
     ["tab.close", { session, tabId: 3 }, "tab close 3"],
@@ -95,6 +101,13 @@ describe("entryFor", () => {
 
   it("leaves out the Site of a call about none", () => {
     expect(entryFor({ ...call, site: undefined })).not.toHaveProperty("site");
+  });
+
+  it("leaves a call's typed text out of its reason, even if an error repeats it", () => {
+    const typed = 'my "secret" pass';
+    const fill = { ...call, method: "page.fill", params: { session, tabId: 3, target: { kind: "ref", ref: "e5" }, text: typed } };
+    const { result } = entryFor(fill, new Error(`could not type ${typed} (${JSON.stringify(typed)})`));
+    expect(result).toEqual({ ok: false, code: "INTERNAL", reason: "could not type *** (\"***\")" });
   });
 
   it("caps a long reason", () => {

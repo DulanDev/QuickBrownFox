@@ -40,6 +40,16 @@ export const ExtensionMethods = {
   scroll: "page.scroll",
   /** Wait a time, or until text or an element shows on the page. Needs Read consent for its Site, but for a plain time. */
   wait: "page.wait",
+  /**
+   * Replace a text field's or contenteditable editor's text, as `click` checks
+   * and consents it, then maybe submit its form as Enter would. The text is
+   * typed text: it never appears in an error or in the audit log.
+   */
+  fill: "page.fill",
+  /** Type text key by key into a field, as `fill` checks and consents it. The text is typed text, never echoed. */
+  type: "page.type",
+  /** Press a key, with modifiers, on an element or on the focused one, as `click` consents it; the engine does the key's default action. */
+  press: "page.press",
   /** Every tab an agent may know of, user tabs without Read consent cut to their Site. With `tabId`, that tab only. */
   tabList: "tab.list",
   /** Close one of the Session's agent tabs. */
@@ -364,8 +374,8 @@ export type WaitParams =
 /** How long a wait for text or an element lasts unless the agent says otherwise. */
 export const DEFAULT_WAIT_MS = 10_000;
 /**
- * The longest wait. A whole call to the `browser` tool must end within the
- * thin forwarder's 30 s, so a wait stays well under it.
+ * The longest wait. A whole call to the `browser` tool stops starting steps
+ * after MAX_CALL_MS, so one wait stays well under that.
  */
 export const MAX_WAIT_MS = 20_000;
 
@@ -377,6 +387,33 @@ export function isWaitMs(value: unknown): value is number {
 /** What a wait for text or an element waited: how long, in milliseconds. */
 export interface WaitResult {
   waitedMs: number;
+}
+
+export interface FillParams extends ClickParams {
+  /** The text to put in the field, in place of what it holds. Typed text: never echoed. */
+  text: string;
+  /** Submit the field's form afterwards, as pressing Enter in it would. */
+  submit?: boolean;
+}
+
+export interface TypeParams extends ClickParams {
+  /** The text to type, one key per character. Typed text: never echoed. */
+  text: string;
+}
+
+export interface PressParams extends TabParams {
+  /** The element to press the key on; the focused element if left out. */
+  target?: Target;
+  /** The key, as `parseKey` reads it, such as `Enter` or `Shift+Tab`. */
+  key: string;
+}
+
+/** The longest text one `fill` or `type` puts in a field. */
+export const MAX_TYPED_CHARS = 100_000;
+
+/** Text an action can type: a string of at most MAX_TYPED_CHARS characters, empty included. */
+export function isTypedText(value: unknown): value is string {
+  return typeof value === "string" && value.length <= MAX_TYPED_CHARS;
 }
 
 export interface CountParams extends TabParams {
@@ -455,6 +492,7 @@ export const DaemonMethods = {
   callTool: "tools.call",
 } as const;
 
+
 /** How long the extension waits for a page to load. */
 export const PAGE_LOAD_TIMEOUT_MS = 30_000;
 
@@ -477,6 +515,25 @@ export const METHOD_TIMEOUTS: Record<string, number> = {
   [ExtensionMethods.scroll]: DEFAULT_TIMEOUT_MS,
   // Longer than the longest wait, so the extension's clearer TIMEOUT arrives first.
   [ExtensionMethods.wait]: MAX_WAIT_MS + 5_000,
+  [ExtensionMethods.fill]: DEFAULT_TIMEOUT_MS + ACTION_LOAD_WAIT_MS,
+  [ExtensionMethods.type]: DEFAULT_TIMEOUT_MS + ACTION_LOAD_WAIT_MS,
+  [ExtensionMethods.press]: DEFAULT_TIMEOUT_MS + ACTION_LOAD_WAIT_MS,
+};
+
+/**
+ * How long a `browser` call may run before the Daemon starts no more of its
+ * steps. A step already running when the cap passes still runs to its own limit.
+ */
+export const MAX_CALL_MS = 120_000;
+
+/**
+ * The thin forwarder's timeouts for its calls to the Daemon. The Daemon owns a
+ * `browser` call's limits: each step's, and the call's overall cap. So the
+ * forwarder waits as long as the Daemon can be working, the cap plus its
+ * longest step plus a margin, and gives up only on a Daemon that hangs.
+ */
+export const DAEMON_METHOD_TIMEOUTS: Record<string, number> = {
+  [DaemonMethods.callTool]: MAX_CALL_MS + Math.max(DEFAULT_TIMEOUT_MS, ...Object.values(METHOD_TIMEOUTS)) + 30_000,
 };
 
 /** Loopback port the extension connects to unless the user picks another. */
