@@ -11,6 +11,7 @@ import {
   type FindParams,
   type FindResult,
   type AmbiguousTargetData,
+  type ActionResult,
   type ClickParams,
   type CountParams,
   describeTarget,
@@ -51,7 +52,8 @@ import {
 } from "./frames.ts";
 import type { FrameMatches, PageAnswer, PageEngine } from "./snapshot/content.ts";
 import { groupTitle } from "./group-title.ts";
-import { decide, isAgentTab, type Decision, type PolicyRequest, type SessionFacts, type TabFacts } from "./policy.ts";
+import { decide, isAgentTab, type Decision, type PolicyRequest, type PolicyState, type SessionFacts, type TabFacts } from "./policy.ts";
+import { watchAction, type ActionWatch, type Observed } from "./side-effects.ts";
 
 /** The most page text one `page.text` call returns. */
 export const MAX_TEXT_CHARS = 20_000;
@@ -179,23 +181,7 @@ export class AgentTabs {
     const state = await this.consent.state();
     const sessionFacts = await this.sessionFacts(session);
     const frontWindow = (await browser.windows.getLastFocused()).id;
-    const tabs: ListedTab[] = [];
-    for (const tab of candidates) {
-      const facts = tabFacts(tab);
-      const decision = decide(state, { action: "read-tab-info", session: sessionFacts, tab: facts });
-      if (decision.allow) {
-        tabs.push({
-          kind: "full",
-          tabId: tab.id!,
-          agent: isAgentTab(sessionFacts, facts),
-          inFront: tab.active && tab.windowId === frontWindow,
-          url: tab.url ?? "",
-          title: tab.title ?? "",
-        });
-      } else if (decision.site !== undefined) {
-        tabs.push({ kind: "site", tabId: tab.id!, site: decision.site });
-      }
-    }
+    const tabs = candidates.map((tab) => listedTab(state, sessionFacts, tab, frontWindow)).filter((t) => t !== undefined);
     return { tabs };
   }
 
@@ -351,15 +337,62 @@ export class AgentTabs {
    * Interact consent for the page's Site and, in a frame, for the frame's
    * Site and every frame it sits in (ADR 0002, ADR 0006).
    */
-  async click({ session, tabId, target }: ClickParams): Promise<void> {
+  async click({ session, tabId, target }: ClickParams): Promise<ActionResult> {
     checkTarget(target);
-    answered(
-      await this.readTarget(session, tabId, target, "interact", async (frame, t) => {
-        // Ask again right before clicking: the user may have pressed Stop, or revoked consent, while the target was found.
-        enforce(await this.check(session, { action: "interact", tab: await requireTab(tabId) }));
-        return askFrame(tabId, "click")(frame, t);
-      }),
+    return this.withSideEffects(session, tabId, async (watch) =>
+      answered(
+        await this.readTarget(session, tabId, target, "interact", async (frame, t) => {
+          // Ask again right before clicking: the user may have pressed Stop, or revoked consent, while the target was found.
+          enforce(await this.check(session, { action: "interact", tab: await requireTab(tabId) }));
+          watch();
+          return askFrame(tabId, "click")(frame, t);
+        }),
+      ),
     );
+  }
+
+  /**
+   * Runs an action on the tab's page, and reports what it set off: a
+   * navigation, which it waits for (see `watchAction`), and tabs the page
+   * opened. `act` calls `watch` right before it acts, so that nothing
+   * before the action counts as its doing.
+   */
+  private async withSideEffects(session: SessionRef, tabId: number, act: (watch: () => void) => Promise<unknown>): Promise<ActionResult> {
+    let watching: ActionWatch | undefined;
+    try {
+      await act(() => (watching ??= watchAction(tabId)));
+    } catch (error) {
+      watching?.cancel();
+      throw error;
+    }
+    if (watching === undefined) return { opened: [] };
+    return this.describeObserved(session, tabId, await watching.settle());
+  }
+
+  /**
+   * What an action set off, as far as the policy lets the agent know it:
+   * the new page's URL unless its Site is blocked, and each opened tab as
+   * `tab list` would show it. Asks the user for nothing.
+   */
+  private async describeObserved(session: SessionRef, tabId: number, observed: Observed): Promise<ActionResult> {
+    const state = await this.consent.state();
+    const sessionFacts = await this.sessionFacts(session);
+    const result: ActionResult = { opened: [] };
+    const tab = await getTab(tabId);
+    if (observed.navigation !== undefined && tab !== undefined) {
+      const { navigation } = observed;
+      const decision = decide(state, { action: "read-tab-info", session: sessionFacts, tab: { ...tabFacts(tab), url: navigation.url } });
+      result.navigation = decision.allow ? navigation : { state: "hidden", reason: decision.message };
+    }
+    const frontWindow = (await browser.windows.getLastFocused()).id;
+    for (const { tabId: openedId, url } of observed.opened) {
+      const opened = await getTab(openedId);
+      if (opened === undefined) continue;
+      // Until it commits, a new tab shows about:blank: the page it set out for is what it is about.
+      const listed = listedTab(state, sessionFacts, opened.url === "about:blank" ? { ...opened, url } : opened, frontWindow);
+      if (listed !== undefined) result.opened.push(listed);
+    }
+    return result;
   }
 
   /**
@@ -643,6 +676,27 @@ function answered<T>(answer: PageAnswer<T>): T {
         `${target} holds no value: get value reads textboxes, textareas, selects, checkboxes and radios. Use \`get text ${target}\` for its text.`,
       );
   }
+}
+
+/**
+ * A tab as `tab list` shows it to the Session: in full if the policy lets the
+ * agent read its URL and title, else only its Site, or nothing at all on a
+ * page QuickBrownFox never reads.
+ */
+function listedTab(state: PolicyState, session: SessionFacts, tab: browser.tabs.Tab, frontWindow: number | undefined): ListedTab | undefined {
+  const facts = tabFacts(tab);
+  const decision = decide(state, { action: "read-tab-info", session, tab: facts });
+  if (decision.allow) {
+    return {
+      kind: "full",
+      tabId: tab.id!,
+      agent: isAgentTab(session, facts),
+      inFront: tab.active && tab.windowId === frontWindow,
+      url: tab.url ?? "",
+      title: tab.title ?? "",
+    };
+  }
+  return decision.site === undefined ? undefined : { kind: "site", tabId: tab.id!, site: decision.site };
 }
 
 function enforce(decision: Decision): void {

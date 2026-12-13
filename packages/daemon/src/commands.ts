@@ -14,6 +14,7 @@ import {
   type RpcPeer,
   type FindResult,
   type AmbiguousTargetData,
+  type ActionResult,
   type CountResult,
   type TabInfo,
   type SnapshotResult,
@@ -342,6 +343,13 @@ const find: CommandSpec = {
   },
 };
 
+/** What every action's help says about what happens after it. */
+const AFTER_ACTION_HELP =
+  "If the action starts a navigation, the step waits up to 10 s for the new page to load, so the next\n" +
+  "step sees it, and says `navigated to <url>`. If the page has not loaded by then it adds \"page still\n" +
+  "loading\": take a snapshot in a moment. Refs from the old page are gone after a navigation. A tab\n" +
+  "the page opens shows as `opened tab <id>`; `tab select <id>` makes it the current tab.";
+
 const click: CommandSpec = {
   name: "click",
   summary: "Click an element: scroll it into view, then press and release the mouse on it.",
@@ -355,6 +363,8 @@ const click: CommandSpec = {
     "Site needs that Site's own Interact consent. The target must name exactly one element, and may be\n" +
     "in a frame or a shadow root. The events are synthetic: a page that insists on trusted input may\n" +
     "ignore them.\n\n" +
+    AFTER_ACTION_HELP +
+    "\n\n" +
     SEE_TARGETS,
   args: [{ name: "target", required: true }],
   check({ args: [target] }) {
@@ -362,9 +372,31 @@ const click: CommandSpec = {
   },
   async run({ engine }, { args: [target] }) {
     const tabId = engine.session.requireTab();
-    await callTab(engine, ExtensionMethods.click, { tabId, target: toTarget(engine.session, tabId, target!) });
+    const result = await callTab<ActionResult>(engine, ExtensionMethods.click, { tabId, target: toTarget(engine.session, tabId, target!) });
+    return describeSideEffects(result);
   },
 };
+
+/** The lines an action's step adds for what it set off: a navigation, and tabs the page opened. */
+function describeSideEffects({ navigation, opened }: ActionResult): string {
+  const lines: string[] = [];
+  switch (navigation?.state) {
+    case "loaded":
+      lines.push(`navigated to ${navigation.url}`);
+      break;
+    case "loading":
+      lines.push(`navigated to ${navigation.url}: page still loading. Take a snapshot in a moment to see it.`);
+      break;
+    case "failed":
+      lines.push(`navigated to ${navigation.url}, but the page failed to load (${navigation.error}).`);
+      break;
+    case "hidden":
+      lines.push(`navigated: ${navigation.reason}`);
+      break;
+  }
+  for (const tab of opened) lines.push(`opened ${describeTab(tab)}`);
+  return lines.join("\n");
+}
 
 const TAB_ACTIONS = ["list", "select", "close"] as const;
 
