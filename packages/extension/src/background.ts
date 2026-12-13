@@ -44,7 +44,9 @@ const agentCalls: RpcHandlers = {
   [ExtensionMethods.count]: (params) => tabs.count(params),
   [ExtensionMethods.snapshot]: (params) => tabs.snapshot(params),
   [ExtensionMethods.find]: (params) => tabs.find(params),
-  [ExtensionMethods.click]: (params) => tabs.click(params),
+  [ExtensionMethods.click]: (params) => tabs.act(params, "click"),
+  [ExtensionMethods.dblclick]: (params) => tabs.act(params, "dblclick"),
+  [ExtensionMethods.hover]: (params) => tabs.act(params, "hover"),
   [ExtensionMethods.tabList]: (params) => tabs.list(params),
   [ExtensionMethods.tabClose]: (params) => tabs.close(params),
 };

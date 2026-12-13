@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Actions</title>
+    <style>
+      .cover { position: relative; display: inline-block; }
+      #banner { position: absolute; inset: 0; background: #eee; }
+      /* A custom checkbox: the input takes no room and shows nothing, its label draws the box. */
+      .fancy input { position: absolute; opacity: 0; width: 0; height: 0; margin: 0; }
+      .fancy .box { display: inline-block; width: 1em; height: 1em; border: 1px solid; }
+      .fancy input:checked + .box { background: black; }
+    </style>
+  </head>
+  <body>
+    <h1>Actions</h1>
+    <p id="status">Nothing yet</p>
+
+    <button id="vanishing">Vanishing</button>
+    <button id="hide">Hide the vanishing button</button>
+
+    <button id="disabled" disabled>Disabled</button>
+
+    <!-- A banner laid over a button, as a cookie banner might be. -->
+    <div class="cover">
+      <button id="covered">Under the banner</button>
+      <div id="banner" aria-label="Cookie banner"><span>We use cookies</span></div>
+    </div>
+
+    <button id="reveal">Reveal in a moment</button>
+    <button id="late" hidden>Latecomer</button>
+
+    <label class="fancy"><input type="checkbox" id="news"><span class="box"></span> Newsletter</label>
+
+    <button id="double">Double</button>
+
+    <!-- A menu that opens while the pointer is in it, from mouse events, not CSS :hover. -->
+    <nav id="nav">
+      <button id="products">Products</button>
+      <ul id="menu" hidden><li><a href="#laptops" id="laptops">Laptops</a></li></ul>
+    </nav>
+
+    <script>
+      const status = document.getElementById("status");
+      const show = (text) => (status.textContent = text);
+      const on = (id, type, handler) => document.getElementById(id).addEventListener(type, handler);
+
+      for (const id of ["vanishing", "disabled", "covered", "late"]) on(id, "click", () => show(`${id} clicked`));
+      on("banner", "click", () => show("banner clicked"));
+      on("hide", "click", () => (document.getElementById("vanishing").style.display = "none"));
+      on("reveal", "click", () => setTimeout(() => (document.getElementById("late").hidden = false), 600));
+      on("news", "change", (event) => show(`Newsletter ${event.target.checked ? "checked" : "unchecked"}`));
+
+      // Each click and dblclick the Double button gets, with its click count.
+      const seen = [];
+      for (const type of ["click", "dblclick"]) on("double", type, (event) => seen.push(`${type}:${event.detail}`));
+      on("double", "dblclick", () => show(`Double: ${seen.join(" ")}`));
+
+      const menu = document.getElementById("menu");
+      on("nav", "mouseenter", () => (menu.hidden = false));
+      on("nav", "mouseleave", () => (menu.hidden = true));
+      on("laptops", "click", (event) => {
+        event.preventDefault();
+        show("Laptops clicked");
+      });
+    </script>
+  </body>
+</html>
