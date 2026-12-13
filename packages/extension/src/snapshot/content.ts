@@ -8,9 +8,9 @@
  * Answers are plain objects, so they cross back to the background page as
  * they are; the background page turns a failure into an RPC error.
  */
-import { describeTarget, type LocatorTarget, type Target } from "@quickbrownfox/protocol";
+import { describeTarget, type LocatorTarget, type ScrollDirection, type ScrollResult, type Target } from "@quickbrownfox/protocol";
 import type { FrameSlot, FrameSnapshot } from "../frames.ts";
-import { perform, pressFocused, type ActionFailure, type ActionSpec } from "./actions.ts";
+import { isVisible, perform, pressFocused, scrollIntoView, scrollPage, scrollWithin, type ActionFailure, type ActionSpec, type ScrollFailure } from "./actions.ts";
 import { findMatches, formatElementMatch, formatMatch, narrowTo, nodeElements, normalizeQuery } from "./find.ts";
 import { locate, textOf } from "./locate.ts";
 import { compactOutline, formatOutline, keepInteractive, limitDepth, type OutlineChild } from "./outline.ts";
@@ -61,7 +61,7 @@ export type PageAnswer<T> =
   | { ok: T }
   | TargetFailure
   /** The element can't take the action: hidden, disabled, covered by what `by` describes, or the wrong kind. */
-  | (ActionFailure & { target: string })
+  | ((ActionFailure | ScrollFailure) & { target: string })
   | { failed: "no-value"; target: string }
   /** `what` says what the secret field is, such as "a card number field". */
   | { failed: "secret"; target: string; what: string };
@@ -96,6 +96,16 @@ export interface PageEngine {
   act(action: PageAction): Promise<PageAnswer<true>>;
   /** Press the key, such as `Enter`, on the element that has focus in this frame, or on the page. */
   pressFocused(key: string): PageAnswer<true>;
+  /**
+   * Scroll the page, or inside the one element the target names, up or down
+   * by `pixels` or by a page; or, with a target and no direction, scroll that
+   * element into view.
+   */
+  scroll(arg: { target?: Target; direction?: ScrollDirection; pixels?: number }): PageAnswer<ScrollResult>;
+  /** Whether the target names an element that is attached and visible. Several matches count. */
+  shows(target: Target): PageAnswer<boolean>;
+  /** Whether the page's visible text holds `query`, case and runs of white space ignored. */
+  hasText(query: string): boolean;
   /**
    * The elements a locator matches in this frame: how many, the first few as
    * outline lines with Refs (each with `prefix`), and this frame's document.
@@ -234,6 +244,21 @@ if (globalThis.qbfPage === undefined) {
       if ("failed" in found) return found;
       const failed = await perform(found.element, spec as ActionSpec);
       return failed === undefined ? { ok: true } : { ...failed, target: describeTarget(target) };
+    },
+    scroll({ target, direction, pixels }) {
+      if (target === undefined) return { ok: scrollPage(document, direction ?? "down", pixels) };
+      const found = resolve(target);
+      if ("failed" in found) return found;
+      const scrolled = direction === undefined ? scrollIntoView(found.element) : scrollWithin(found.element, direction, pixels);
+      return "failed" in scrolled ? { ...scrolled, target: describeTarget(target) } : { ok: scrolled };
+    },
+    shows(target) {
+      const found = matches(target);
+      if ("failed" in found) return found;
+      return { ok: found.elements.some((element) => element.isConnected && isVisible(element)) };
+    },
+    hasText(query) {
+      return normalizeQuery(visibleText(document.body ?? document.documentElement)).includes(normalizeQuery(query));
     },
     pressFocused(key) {
       const failed = pressFocused(document, key);

@@ -10,10 +10,15 @@ import {
   MAX_CALL_MS,
   MAX_FIND_QUERY_CHARS,
   MAX_SELECT_OPTIONS,
+  MAX_SCROLL_PIXELS,
+  DEFAULT_WAIT_MS,
+  MAX_WAIT_MS,
   MAX_TYPED_CHARS,
   KEY_NAMES_HELP,
   parseKey,
   RpcError,
+  type ScrollResult,
+  type WaitResult,
   type HistoryAction,
   type ListedTab,
   type PingResult,
@@ -509,6 +514,136 @@ const setChecked = (checked: boolean): CommandSpec => {
   };
 };
 
+/** What `help scroll` and `help wait` say about background tabs. */
+const BACKGROUND_TABS_HELP =
+  "Agent tabs are background tabs, and Firefox slows down timers, animation frames and the\n" +
+  "IntersectionObserver in background tabs. Content a page loads as you scroll may take a second or more\n" +
+  'to show there: after `scroll down`, use `wait --text "..."` or `wait <target>` for it, rather than a\n' +
+  "snapshot at once.";
+
+const DIRECTIONS = ["down", "up"] as const;
+const isDirection = (word: string | undefined): word is (typeof DIRECTIONS)[number] => (DIRECTIONS as readonly string[]).includes(word ?? "");
+
+/** A scroll's arguments, read from its words: a target, a direction, pixels, or some of them, and any word too many. */
+function scrollArgs([first, second, third]: string[]): { target?: string; direction?: "up" | "down"; pixels?: string; extra?: string } {
+  if (isDirection(first)) return { direction: first, pixels: second, extra: third };
+  if (isDirection(second)) return { target: first, direction: second, pixels: third };
+  return { target: first, pixels: second, extra: third };
+}
+
+const scroll: CommandSpec = {
+  name: "scroll",
+  summary: "Scroll the page or inside an element up or down, or scroll an element into view, as to load lazy content.",
+  details:
+    "scroll down              scroll the page down by a page: most of the view's height, so a few lines you\n" +
+    "                         saw stay in view. scroll up goes back up.\n" +
+    "scroll down 500          scroll the page down by 500 pixels.\n" +
+    "scroll e12               scroll the element into the middle of the view.\n" +
+    "scroll e12 down [500]    scroll inside the element, such as a list in its own scrolling box, by a page of\n" +
+    "                         its height or by 500 pixels. An element that doesn't scroll itself scrolls the\n" +
+    "                         nearest box around it that does.\n" +
+    "Scrolling is at once, as a mouse wheel's, and the step says how far it moved and how far down it is,\n" +
+    "such as `moved down 720 px: at 1,440 of 3,600 px`, or that it is already at the bottom. A page that\n" +
+    "doesn't scroll itself, such as an app with its own scrolling panel, scrolls the box in the middle of\n" +
+    "the view. Click, fill and the other actions scroll their element into view by themselves.\n\n" +
+    BACKGROUND_TABS_HELP +
+    "\n\nScrolling acts on the page: it works only in this Session's own agent tabs, and needs the user's\n" +
+    "Interact consent for the page's Site, which Read consent and Read any site do not give. Without it\n" +
+    "the step fails at once and says what to ask the user. A target must name exactly one element, and\n" +
+    "waits up to 3 s for it to show.\n\n" +
+    SEE_TARGETS,
+  args: [{ name: "down|up|target", required: true }, { name: "down|up|pixels" }, { name: "pixels" }],
+  check({ args }) {
+    const { target, direction, pixels, extra } = scrollArgs(args);
+    if (extra !== undefined) throw new ParseError(`scroll: too many arguments. Run \`help scroll\` for usage.`);
+    if (target !== undefined) checkTarget("scroll", target);
+    if (pixels !== undefined && direction === undefined) {
+      throw new ParseError(`scroll: give a direction, down or up, before the pixels. Run \`help scroll\` for usage.`);
+    }
+    if (pixels !== undefined && !(/^[1-9]\d*$/.test(pixels) && Number(pixels) <= MAX_SCROLL_PIXELS)) {
+      throw new ParseError(
+        `scroll: "${pixels}" is not a number of pixels from 1 to ${MAX_SCROLL_PIXELS.toLocaleString("en-US")}. Run \`help scroll\` for usage.`,
+      );
+    }
+  },
+  async run({ engine }, { args }) {
+    const { target, direction, pixels } = scrollArgs(args);
+    const tabId = engine.session.requireTab();
+    const result = await callTab<ScrollResult>(engine, ExtensionMethods.scroll, {
+      tabId,
+      ...(target !== undefined ? { target: toTarget(engine.session, tabId, target) } : {}),
+      ...(direction !== undefined ? { direction } : {}),
+      ...(pixels !== undefined ? { pixels: Number(pixels) } : {}),
+    });
+    return describeScroll(result, direction);
+  },
+};
+
+/** Where a scroll left the page or element, for its step's output. */
+function describeScroll(result: ScrollResult, direction: "up" | "down" | undefined): string {
+  if (result.kind === "into-view") return "";
+  const px = (n: number) => `${n.toLocaleString("en-US")} px`;
+  if (result.max === 0) return "nothing to scroll: it all fits in view.";
+  const end = result.top >= result.max ? "the bottom" : result.top === 0 ? "the top" : undefined;
+  if (result.moved === 0) {
+    const up = direction === "up";
+    if (up ? result.top === 0 : result.top >= result.max) return `already at the ${up ? "top" : "bottom"}: ${px(result.max)} in all.`;
+    return `didn't move: the page held it at ${result.top.toLocaleString("en-US")} of ${px(result.max)}.`;
+  }
+  return `moved ${direction ?? "down"} ${px(result.moved)}: at ${result.top.toLocaleString("en-US")} of ${px(result.max)}${end ? `, ${end}` : ""}.`;
+}
+
+const wait: CommandSpec = {
+  name: "wait",
+  summary: "Wait a time, or until some text or an element shows on the page.",
+  details:
+    "wait 500                 wait 500 milliseconds.\n" +
+    'wait --text "Saved"      wait until the page\'s visible text contains "Saved", ignoring case and runs\n' +
+    "                         of white space, as find does.\n" +
+    "wait e12                 wait until the element shows: a locator such as getByRole('dialog') waits\n" +
+    "                         until it matches a visible element (several are fine); a Ref until its\n" +
+    "                         element is visible. A Ref whose element is gone fails at once.\n" +
+    `Waiting for text or an element returns as soon as it shows, and fails with TIMEOUT after the limit:\n` +
+    `${DEFAULT_WAIT_MS / 1000} s, or --timeout <ms>. No wait lasts more than ${MAX_WAIT_MS / 1000} s. Prefer waiting for what you expect to a\n` +
+    "fixed time. Frames count, each with its own Site's Read consent.\n\n" +
+    BACKGROUND_TABS_HELP +
+    "\n\nWaiting only reads: it needs the user's Read consent for the page's Site (a plain time needs none),\n" +
+    "and works in any tab, not only agent tabs.\n\n" +
+    SEE_TARGETS,
+  args: [{ name: "ms|target" }],
+  flags: [
+    { name: "text", value: "<text>", summary: "wait until the page shows this text" },
+    { name: "timeout", value: "<ms>", summary: `the longest to wait for text or an element: ${DEFAULT_WAIT_MS.toLocaleString("en-US")} ms unless given` },
+  ],
+  check({ args: [what], flags: { text, timeout } }) {
+    const isMs = what !== undefined && /^\d+$/.test(what);
+    if ((what === undefined) === (text === undefined)) {
+      throw new ParseError("wait: give a time in milliseconds, a target, or --text, and only one. Run `help wait` for usage.");
+    }
+    const maxMs = `${MAX_WAIT_MS.toLocaleString("en-US")} ms`;
+    if (isMs && Number(what) > MAX_WAIT_MS) throw new ParseError(`wait: at most ${maxMs}. Run \`help wait\` for usage.`);
+    if (isMs && timeout !== undefined) throw new ParseError("wait: --timeout is for waiting on text or an element, not a time. Run `help wait` for usage.");
+    if (what !== undefined && !isMs) checkTarget("wait", what);
+    if (text !== undefined && (typeof text !== "string" || text.trim() === "" || text.length > MAX_FIND_QUERY_CHARS)) {
+      throw new ParseError(`wait: --text takes some text, at most ${MAX_FIND_QUERY_CHARS.toLocaleString("en-US")} characters. Run \`help wait\` for usage.`);
+    }
+    if (timeout !== undefined && !(typeof timeout === "string" && /^\d+$/.test(timeout) && Number(timeout) <= MAX_WAIT_MS)) {
+      throw new ParseError(`wait: --timeout takes 0 to ${maxMs}. Run \`help wait\` for usage.`);
+    }
+  },
+  async run({ engine }, { args: [what], flags: { text, timeout } }) {
+    if (what !== undefined && /^\d+$/.test(what)) {
+      await callTab<WaitResult>(engine, ExtensionMethods.wait, { ms: Number(what) });
+      return;
+    }
+    const tabId = engine.session.requireTab();
+    const limit = typeof timeout === "string" ? { timeoutMs: Number(timeout) } : {};
+    const on = typeof text === "string" ? { text } : { target: toTarget(engine.session, tabId, what!) };
+    const { waitedMs } = await callTab<WaitResult>(engine, ExtensionMethods.wait, { tabId, ...on, ...limit });
+    return `showed after ${(waitedMs / 1000).toFixed(1)} s`;
+  },
+};
+
 /** What every command that types text says about it in its help. */
 const typedTextHelp = (name: string) =>
   `The text is never echoed: not in the step's line, which shows \`✓ ${name} e5\`, not in any error, and not\n` +
@@ -738,6 +873,8 @@ export const COMMANDS: Registry = createRegistry([
   select,
   setChecked(true),
   setChecked(false),
+  scroll,
+  wait,
   fill,
   type,
   press,

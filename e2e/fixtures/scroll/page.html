@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Scroll</title>
+    <style>
+      #box { height: 200px; overflow: auto; border: 1px solid; }
+      #box p { margin: 0; height: 40px; }
+      #items li { height: 100px; }
+    </style>
+  </head>
+  <body>
+    <h1>Scroll</h1>
+    <p id="status">Nothing yet</p>
+    <button id="later">Show later</button>
+
+    <!-- A box with its own scroll bar: 25 lines of 40 px in 200 px. -->
+    <div id="box"></div>
+
+    <!-- A list that loads 20 more items each time its end comes into view, up to 60. -->
+    <ul id="items"></ul>
+    <p id="sentinel">Loading more…</p>
+
+    <script>
+      const box = document.getElementById("box");
+      for (let i = 1; i <= 25; i++) {
+        const line = document.createElement("p");
+        line.textContent = `Line ${i}`;
+        if (i === 25) line.id = "box-end";
+        box.append(line);
+      }
+
+      const items = document.getElementById("items");
+      const sentinel = document.getElementById("sentinel");
+      const addItems = () => {
+        const from = items.children.length + 1;
+        for (let i = from; i < from + 20; i++) {
+          const item = document.createElement("li");
+          item.textContent = `Item ${i}`;
+          items.append(item);
+        }
+        if (items.children.length >= 60) {
+          observer.disconnect();
+          sentinel.textContent = "No more items";
+        }
+      };
+      const observer = new IntersectionObserver((entries) => {
+        if (entries.some((e) => e.isIntersecting)) addItems();
+      });
+      addItems();
+      observer.observe(sentinel);
+
+      // Shows a paragraph a second after the click, as a slow page might.
+      document.getElementById("later").addEventListener("click", () => {
+        setTimeout(() => {
+          const late = document.createElement("p");
+          late.id = "late";
+          late.textContent = "Arrived at last";
+          document.body.append(late);
+        }, 1000);
+      });
+    </script>
+  </body>
+</html>
