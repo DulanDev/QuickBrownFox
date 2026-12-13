@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+  <head><meta charset="utf-8"><title>Components</title></head>
+  <body>
+    <h1>Components</h1>
+    <!-- An open shadow root: its default slot shows the paragraph; nothing fills the footer slot. -->
+    <open-card>
+      <p>Slotted note</p>
+      <span slot="nowhere">Never shown</span>
+    </open-card>
+    <!-- A closed shadow root, with another closed one nested in it. -->
+    <closed-card></closed-card>
+    <!-- Frames inside a shadow root: one same-Site, one from other.test. -->
+    <framed-card></framed-card>
+    <script>
+      customElements.define(
+        "open-card",
+        class extends HTMLElement {
+          constructor() {
+            super();
+            this.attachShadow({ mode: "open" }).innerHTML =
+              '<h2>Open card</h2><slot></slot><label>Email <input value="ada@example.com"></label>' +
+              '<button class="action">Open action</button><slot name="footer"><p>No footer</p></slot>';
+          }
+        },
+      );
+      customElements.define(
+        "closed-card",
+        class extends HTMLElement {
+          constructor() {
+            super();
+            this.attachShadow({ mode: "closed" }).innerHTML = '<button class="action">Closed action</button><inner-widget></inner-widget>';
+          }
+        },
+      );
+      customElements.define(
+        "inner-widget",
+        class extends HTMLElement {
+          constructor() {
+            super();
+            this.attachShadow({ mode: "closed" }).innerHTML = '<label>Nested field <input value="deep"></label><button>Nested action</button>';
+          }
+        },
+      );
+      customElements.define(
+        "framed-card",
+        class extends HTMLElement {
+          constructor() {
+            super();
+            const root = this.attachShadow({ mode: "open" });
+            root.innerHTML = '<iframe title="Inside shadow" src="/frames/inner.html"></iframe>';
+            const ad = document.createElement("iframe");
+            ad.title = "Shadow ad";
+            ad.src = `${location.protocol}//other.test:${location.port}/frames/ad.html`;
+            root.append(ad);
+          }
+        },
+      );
+      // The test removes the closed card's host by going to #remove.
+      addEventListener("hashchange", () => {
+        if (location.hash === "#remove") document.querySelector("closed-card").remove();
+      });
+    </script>
+  </body>
+</html>

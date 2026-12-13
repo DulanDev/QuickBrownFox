@@ -6,10 +6,13 @@
  * Hidden content (`display: none`, `visibility: hidden`, `aria-hidden`) is
  * left out. Elements without a meaningful role give way to their children.
  * An iframe is a node of its own with no children: its frame has its own
- * engine, whose Snapshot goes under it. Shadow roots are not walked yet.
+ * engine, whose Snapshot goes under it. Shadow roots, open and closed, are
+ * walked where the page renders them, and slotted content in its slot (see
+ * `rendered.ts`).
  */
 import { computeAccessibleName, getRole, isDisabled } from "dom-accessibility-api";
 import type { OutlineChild, OutlineNode } from "./outline.ts";
+import { flowsInline, renderedChildren, renderedParent } from "./rendered.ts";
 import { secretField } from "./value.ts";
 
 /** Roles of elements an agent can act on: each gets a Ref. */
@@ -69,7 +72,7 @@ export function walkScope(element: Element): OutlineNode | undefined {
  */
 function walkChildren(parent: Element, withText: boolean): OutlineChild[] {
   const children: OutlineChild[] = [];
-  for (const child of parent.childNodes) {
+  for (const child of renderedChildren(parent)) {
     if (child.nodeType === Node.TEXT_NODE) {
       if (withText) addText(children, child.textContent ?? "");
     } else if (child.nodeType === Node.ELEMENT_NODE) {
@@ -112,8 +115,8 @@ function walkElement(element: Element, withText: boolean): OutlineChild[] {
     // A label's text is the name of its field, and a legend's the name of its fieldset: shown there.
     const namesSomething = (element instanceof HTMLLabelElement && element.control !== null) || element.localName === "legend";
     const children = walkChildren(element, visible && withText && !namesSomething);
-    // A block element's text does not run into the text around it.
-    if (visible && style.display !== "inline" && children.length > 0) return [" ", ...children, " "];
+    // A block element's text does not run into the text around it. A slot, `display: contents`, has no box of its own.
+    if (visible && !flowsInline(style.display) && children.length > 0) return [" ", ...children, " "];
     return children;
   }
   return [nodeFor(element, role)];
@@ -238,12 +241,16 @@ export function nodeOf(element: Element): OutlineNode {
 }
 
 /**
- * Whether the walk shows the element: neither it nor an ancestor hides its
- * contents, and it is not `visibility: hidden` itself.
+ * Whether the walk shows the element: the page renders it (a host's child
+ * that no slot takes is not rendered), neither it nor an element that
+ * renders it hides its contents, and it is not `visibility: hidden` itself.
  */
 export function isShown(element: Element): boolean {
-  for (let at: Element | null = element; at !== null; at = at.parentElement) {
+  for (let at: Element | null = element; at !== null; ) {
     if (hidesContents(at)) return false;
+    const parent = renderedParent(at);
+    if (parent === "unrendered") return false;
+    at = parent;
   }
   return !isInvisible(element);
 }

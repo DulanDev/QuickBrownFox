@@ -260,7 +260,7 @@ const snapshot: CommandSpec = {
     "with the frame, such as f1e3. A frame not loaded yet is its line alone. A frame from another Site\n" +
     "needs that Site's own Read consent: without it, its line ends `[no consent for site]` and the user\n" +
     "is asked; a frame from a Blocked site ends `[blocked: site]`. Neither stops the snapshot.\n" +
-    "Shadow DOM is not included yet.\n\n" +
+    "Shadow roots, open and closed, show where the page renders them, with Refs like any other.\n\n" +
     "snapshot <target>   only that element's part of the page: its own line first, then what it holds.\n" +
     "                    --depth counts from it, so --depth 1 is its line alone. With -i its own line\n" +
     "                    stays, interactive or not. Its Refs are the page's own, the same as a full\n" +
@@ -315,7 +315,7 @@ const find: CommandSpec = {
     "own: the same ones snapshot gives, good in any later step such as `get text e12`. No match prints\n" +
     "\"nothing found\" and the call goes on. At most 100 matches are shown: the rest are counted. Needs\n" +
     "the user's Read consent for the page's Site. Frames are searched too, each only with its own\n" +
-    "Site's Read consent. Shadow DOM is not searched yet.",
+    "Site's Read consent. Shadow roots, open and closed, are searched too.",
   args: [{ name: "text", required: true, rest: true }],
   check({ args }) {
     const query = args.join(" ");
