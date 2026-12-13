@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Profile</title>
+    <style>
+      /* A custom modal, as a component library draws one: a backdrop over the whole page, the dialog on it. */
+      #backdrop { position: fixed; inset: 0; background: rgb(0 0 0 / 0.4); display: flex; align-items: center; justify-content: center; }
+      #backdrop[hidden] { display: none; }
+      #editor { background: white; padding: 1em; min-width: 20em; }
+    </style>
+  </head>
+  <body>
+    <h1>Profile</h1>
+    <p id="shown">Display name: Ada</p>
+    <p id="theme">Theme: light</p>
+    <label>Note to self <input id="note"></label>
+    <button id="edit">Edit profile</button>
+    <button id="delete">Delete account</button>
+    <p id="status" role="status"></p>
+
+    <div id="backdrop" hidden>
+      <div id="editor" role="dialog" aria-modal="true" aria-labelledby="editor-title">
+        <h2 id="editor-title">Edit profile</h2>
+        <form id="profile">
+          <label>Display name <input id="display"></label>
+          <label>Theme
+            <select id="theme-choice">
+              <option value="light">Light</option>
+              <option value="dark">Dark</option>
+            </select>
+          </label>
+          <button>Save</button>
+          <button type="button" id="cancel">Cancel</button>
+        </form>
+      </div>
+    </div>
+
+    <!-- The browser's own modal dialog, for the question that can't be undone. -->
+    <dialog id="confirm" aria-labelledby="confirm-title">
+      <h2 id="confirm-title">Delete your account?</h2>
+      <form method="dialog">
+        <button value="keep">Keep it</button>
+        <button value="delete">Delete</button>
+      </form>
+    </dialog>
+
+    <script src="framework.js"></script>
+    <script>
+      const state = { display: "Ada", theme: "light" };
+      const draft = { ...state };
+      const backdrop = document.getElementById("backdrop");
+      const display = document.getElementById("display");
+      const theme = document.getElementById("theme-choice");
+      const setDisplay = bind(display, (value) => { draft.display = value; });
+      const setTheme = bind(theme, (value) => { draft.theme = value; });
+      const status = (text) => (document.getElementById("status").textContent = text);
+
+      const open = () => {
+        Object.assign(draft, state);
+        setDisplay(draft.display);
+        setTheme(draft.theme);
+        backdrop.hidden = false;
+        display.focus();
+      };
+      const close = () => {
+        backdrop.hidden = true;
+        document.getElementById("edit").focus();
+      };
+      const render = () => {
+        document.getElementById("shown").textContent = `Display name: ${state.display}`;
+        document.getElementById("theme").textContent = `Theme: ${state.theme}`;
+      };
+
+      document.getElementById("edit").addEventListener("click", () => {
+        status("Editing");
+        open();
+      });
+      document.getElementById("cancel").addEventListener("click", () => {
+        status("Edit cancelled");
+        close();
+      });
+      document.addEventListener("keydown", (event) => {
+        if (event.key === "Escape" && !backdrop.hidden) {
+          status("Edit cancelled");
+          close();
+        }
+      });
+      // A click on the backdrop itself, outside the dialog, closes nothing: the edit must be saved or cancelled.
+      document.getElementById("profile").addEventListener("submit", (event) => {
+        event.preventDefault();
+        Object.assign(state, draft);
+        render();
+        status("Saved");
+        close();
+      });
+
+      const confirm = document.getElementById("confirm");
+      document.getElementById("delete").addEventListener("click", () => confirm.showModal());
+      confirm.addEventListener("close", () => {
+        status(confirm.returnValue === "delete" ? "Account deleted" : "Account kept");
+      });
+    </script>
+  </body>
+</html>

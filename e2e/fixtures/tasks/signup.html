@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Sign up</title>
+    <style>
+      label { display: block; margin: 0.4em 0; }
+      /* A custom checkbox: the input takes no room and shows nothing, its label draws the box. */
+      .fancy input { position: absolute; opacity: 0; width: 0; height: 0; margin: 0; }
+      .fancy .box { display: inline-block; width: 1em; height: 1em; border: 1px solid; }
+      .fancy input:checked + .box { background: black; }
+    </style>
+  </head>
+  <body>
+    <!--
+      A sign-up form as a framework app makes one: every field is controlled
+      (see framework.js), the app keeps its own state, enables Create account
+      only when that state is complete, and sends the state, not the fields.
+    -->
+    <h1>Create your account</h1>
+    <form id="signup" novalidate>
+      <label>Full name <input id="name" autocomplete="name"></label>
+      <label>Email <input id="email" type="email"></label>
+      <label>Phone <input id="phone" type="tel"></label>
+      <label>Age <input id="age" type="number" min="13"></label>
+      <label>Start date <input id="start" type="date"></label>
+      <label>Country
+        <select id="country">
+          <option value="">Choose…</option>
+          <option value="nz">New Zealand</option>
+          <option value="lk">Sri Lanka</option>
+          <option value="ca">Canada</option>
+        </select>
+      </label>
+      <fieldset>
+        <legend>Plan</legend>
+        <label><input type="radio" name="plan" value="free" checked> Free</label>
+        <label><input type="radio" name="plan" value="pro"> Pro</label>
+      </fieldset>
+      <label>Topics
+        <select id="topics" multiple>
+          <option value="news">News</option>
+          <option value="sport">Sport</option>
+          <option value="tech">Tech</option>
+        </select>
+      </label>
+      <label><input type="checkbox" id="updates" role="switch" checked> Email me updates</label>
+      <label>About you <textarea id="about"></textarea></label>
+      <label class="fancy"><input type="checkbox" id="terms"><span class="box"></span> I accept the terms</label>
+      <p id="missing" role="status"></p>
+      <button id="create" disabled>Create account</button>
+    </form>
+
+    <script src="framework.js"></script>
+    <script>
+      const state = {
+        name: "", email: "", phone: "", age: "", start: "", country: "",
+        plan: "free", topics: [], updates: true, about: "", terms: false,
+      };
+      const render = () => {
+        const missing = [];
+        if (!state.name.trim()) missing.push("full name");
+        if (!/^[^@\s]+@[^@\s]+$/.test(state.email)) missing.push("email");
+        if (!state.country) missing.push("country");
+        if (!state.terms) missing.push("the terms");
+        document.getElementById("missing").textContent = missing.length ? `Still needed: ${missing.join(", ")}` : "Ready";
+        document.getElementById("create").disabled = missing.length > 0;
+      };
+      const field = (id, key) => {
+        const set = bind(document.getElementById(id), (value) => {
+          state[key] = value;
+          set(value);
+          render();
+        });
+      };
+      for (const id of ["name", "email", "phone", "age", "start", "country", "updates", "about", "terms"]) field(id, id);
+      for (const radio of document.querySelectorAll("input[name=plan]")) {
+        bind(radio, (checked) => {
+          if (checked) state.plan = radio.value;
+          render();
+        });
+      }
+      const topics = document.getElementById("topics");
+      topics.addEventListener("change", () => {
+        state.topics = [...topics.selectedOptions].map((o) => o.value);
+      });
+
+      document.getElementById("signup").addEventListener("submit", (event) => {
+        event.preventDefault();
+        if (document.getElementById("create").disabled) return;
+        sessionStorage.setItem("signup", JSON.stringify(state));
+        location.assign("welcome.html");
+      });
+      render();
+    </script>
+  </body>
+</html>

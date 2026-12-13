@@ -38,6 +38,12 @@ export interface AimNeeds {
    * is aimed at through a label of its own that a user could click instead.
    */
   throughLabel?: boolean;
+  /**
+   * The element may be under a modal dialog, which makes the rest of the page
+   * inert. False unless said otherwise, even when `uncovered` is false: only
+   * scrolling an element into view, which acts on nothing, allows this.
+   */
+  allowUnderModal?: boolean;
 }
 
 /** The element to act on, maybe a label in place of the target, and the point to aim at. */
@@ -50,9 +56,18 @@ export interface Aim {
  * Scrolls the element into the middle of the view and checks that a user
  * could act on it: it is attached, visible, enabled if `needs` says so, and
  * what is at its centre is the element itself, something inside it, or one of
- * its labels. The element and point to act on, or why it can't be acted on.
+ * its labels; and no modal dialog makes it inert. The element and point to act
+ * on, or why it can't be acted on.
  */
 export function aim(element: Element, needs: AimNeeds): Aim | AimFailure {
+  const aimed = aimIgnoringModal(element, needs);
+  if ("failed" in aimed || needs.allowUnderModal === true) return aimed;
+  const modal = modalOver(element);
+  return modal === undefined ? aimed : { failed: "covered", by: describeElement(modal) };
+}
+
+/** Every check `aim` makes but the modal dialog one. */
+function aimIgnoringModal(element: Element, needs: AimNeeds): Aim | AimFailure {
   if (!element.isConnected) return { failed: "hidden" };
   if (needs.enabled && isDisabled(element)) return { failed: "disabled" };
   const uncovered = needs.uncovered !== false;
@@ -392,7 +407,7 @@ export function scrollWithin(element: Element, direction: ScrollDirection, pixel
  * action, once it is attached and visible. It need not be enabled or uncovered.
  */
 export function scrollIntoView(element: Element): ScrollResult | ScrollFailure {
-  const aimed = aim(element, { enabled: false, uncovered: false });
+  const aimed = aim(element, { enabled: false, uncovered: false, allowUnderModal: true });
   return "failed" in aimed ? aimed : { kind: "into-view" };
 }
 
@@ -528,6 +543,19 @@ function takesPointer(hit: Element, element: Element, control: Element): boolean
   if (composedContains(element, hit) || composedContains(control, hit)) return true;
   const labels = (control as Partial<HTMLInputElement>).labels ?? [];
   return [...labels].some((label) => composedContains(label, hit));
+}
+
+/**
+ * The modal dialog (opened with `showModal()`) that makes the element inert,
+ * if one is open in its document and the element is not inside it. A user can
+ * neither click nor type into the rest of the page until it closes. Not
+ * caught yet: a modal in a shadow root or in a parent frame, and an element
+ * inside a lower one of several stacked modals.
+ */
+function modalOver(element: Element): Element | undefined {
+  const modals = [...element.ownerDocument.querySelectorAll("dialog:modal")];
+  if (modals.length === 0 || modals.some((modal) => composedContains(modal, element))) return undefined;
+  return modals.at(-1);
 }
 
 /** What covers the element: the outermost element around the hit that doesn't hold the element too, such as a whole banner. */

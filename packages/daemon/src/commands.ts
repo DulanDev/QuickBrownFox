@@ -373,7 +373,14 @@ const AFTER_ACTION_HELP =
   "loading\": take a snapshot in a moment. Refs from the old page are gone after a navigation. A tab\n" +
   "the page opens (a link with a target, window.open, a sign-in popup) joins this Session's agent tab\n" +
   "group. One opened at once shows as `opened tab <id>`; `tab select <id>` makes it the current tab.\n" +
-  "One opened later shows in `tab list`.";
+  "One opened later shows in `tab list`. A page that moves on only after a delay, such as a sign-in form\n" +
+  "that checks the details first, may do so after the step ends, more so as Firefox slows timers in\n" +
+  'background tabs: then the step says nothing of it, so use `wait --text "..."` or `wait <target>` for\n' +
+  "the page you expect.";
+
+/** For the actions that don't check what covers their element: a modal dialog still stops them. */
+const UNDER_MODAL =
+  "Even so, an element under an open modal dialog, which makes the rest of the page inert, fails with COVERED.";
 
 /** What every pointer action checks before it acts, and how long it waits: in each one's help. */
 const ACTION_CHECKS =
@@ -468,7 +475,8 @@ const select: CommandSpec = {
     "the error lists the options. Works on a native <select> only: for a custom dropdown, click it open,\n" +
     "then click the option. `get value` shows what is chosen.\n\n" +
     "It checks the select is visible and enabled, waiting up to 3 s, but not that it is uncovered: a\n" +
-    "styled select often hides behind its own drawing.\n\n" +
+    "styled select often hides behind its own drawing.\n" +
+    `${UNDER_MODAL}\n\n` +
     `${ACTION_RULES}\n\n${AFTER_ACTION_HELP}\n\n${SEE_TARGETS}`,
   args: [
     { name: "target", required: true },
@@ -667,7 +675,8 @@ const fill: CommandSpec = {
     "For a key-by-key typist such as an autocomplete, use `type`.\n\n" +
     `${typedTextHelp("fill")}\n\n` +
     "It checks the field is visible and enabled, waiting up to 3 s, but not that it is uncovered: a\n" +
-    "styled field often sits under its own floating label.\n\n" +
+    "styled field often sits under its own floating label.\n" +
+    `${UNDER_MODAL}\n\n` +
     `${ACTION_RULES}\n\n${AFTER_ACTION_HELP}\n\n${SEE_TARGETS}`,
   args: [
     { name: "target", required: true },
@@ -697,7 +706,8 @@ const type: CommandSpec = {
     "A number or date field takes its value whole: use `fill` for those. Use `press` for Enter, Tab and\n" +
     "other keys that aren't text.\n\n" +
     `${typedTextHelp("type")}\n\n` +
-    "It checks the field is visible and enabled, waiting up to 3 s, but not that it is uncovered.\n\n" +
+    "It checks the field is visible and enabled, waiting up to 3 s, but not that it is uncovered.\n" +
+    `${UNDER_MODAL}\n\n` +
     `${ACTION_RULES}\n\n${AFTER_ACTION_HELP}\n\n${SEE_TARGETS}`,
   args: [
     { name: "target", required: true },
@@ -730,6 +740,8 @@ const press: CommandSpec = {
     "a character key types it. Other keys, such as Escape and the arrows elsewhere, only send their\n" +
     "events: menus and listboxes that listen for them react. Without a target, focus inside a frame\n" +
     "can't be followed: name the element in the frame instead.\n\n" +
+    "With a target, it checks the element is visible and enabled, waiting up to 3 s, but not that it is\n" +
+    `uncovered. ${UNDER_MODAL}\n\n` +
     `${KEY_NAMES_HELP}\n\n` +
     "An unknown key name fails before any step of the call runs. The key shows in the step's line and the\n" +
     "user's audit log: type text with `type`, which never echoes it.\n\n" +
