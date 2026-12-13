@@ -7,6 +7,7 @@ import {
   ACTION_LOAD_WAIT_MS,
   ErrorCodes,
   ExtensionMethods,
+  MAX_CALL_MS,
   MAX_FIND_QUERY_CHARS,
   MAX_SELECT_OPTIONS,
   MAX_TYPED_CHARS,
@@ -124,6 +125,7 @@ function quote(word: string): string {
 
 const OVERVIEW = [
   "Send one command per line. Steps run in order, and the call stops at the first error.",
+  `A call starts no new step after ${MAX_CALL_MS / 60_000} minutes: send long work in several calls.`,
   'Quote arguments that contain spaces: "a b". Flags look like --name or -x.',
   "Run `help <command>` for a command's usage, and `help targets` for the ways to name an element.",
 ];
