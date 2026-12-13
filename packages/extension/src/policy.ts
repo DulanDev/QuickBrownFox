@@ -41,6 +41,8 @@ export interface PolicyState {
 
 /** A tab as the policy sees it. */
 export interface TabFacts {
+  /** The tab's id, which `SessionFacts.agentTabIds` names. */
+  id?: number;
   url: string;
   /** The tab group it is in, if any. */
   groupId?: number;
@@ -52,6 +54,11 @@ export interface SessionFacts {
   groupId?: number;
   /** The Session's id, which "This session" grants name. */
   id?: string;
+  /**
+   * Every tab that has been in the Session's agent tab group and is still
+   * open. One of them no longer in the group was taken over by the user.
+   */
+  agentTabIds?: readonly number[];
 }
 
 export type PolicyRequest =
@@ -279,9 +286,19 @@ export function isAgentTab(session: SessionFacts, tab: TabFacts): boolean {
   return session.groupId !== undefined && tab.groupId === session.groupId;
 }
 
-/** Agents act only in their own Session's agent tabs (ADR 0002). */
+/**
+ * Agents act only in their own Session's agent tabs (ADR 0002). A tab the
+ * user moved out of the group is theirs again at once.
+ */
 function requireAgentTab(session: SessionFacts, tab: TabFacts): Decision {
   if (isAgentTab(session, tab)) return ALLOW;
+  if (tab.id !== undefined && session.agentTabIds?.includes(tab.id)) {
+    return refuse(
+      ErrorCodes.takenOver,
+      "this tab was taken over by the user: they moved it out of this Session's agent tab group, so QuickBrownFox " +
+        "will not act on it. It can still be read with Read consent. Run `goto <url>` to open a new agent tab.",
+    );
+  }
   return refuse(
     ErrorCodes.notAgentTab,
     "this tab is not one of this Session's agent tabs, so QuickBrownFox will not act on it. Run `goto <url>` to open a new agent tab.",

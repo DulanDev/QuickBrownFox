@@ -301,6 +301,8 @@ export const ErrorCodes = {
   refused: "REFUSED",
   /** The tab is not one of the Session's agent tabs. */
   notAgentTab: "NOT_AGENT_TAB",
+  /** The tab was one of the Session's agent tabs until the user moved it out of the group. */
+  takenOver: "TAKEN_OVER",
   /** The tab is gone. */
   tabClosed: "TAB_CLOSED",
   /** The user has not given the consent this needs for the page's Site. */

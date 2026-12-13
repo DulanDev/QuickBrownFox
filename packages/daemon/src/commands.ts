@@ -349,8 +349,9 @@ const AFTER_ACTION_HELP =
   `If the action starts a navigation, the step waits up to ${ACTION_LOAD_WAIT_MS / 1000} s for the new page to load, so the next\n` +
   "step sees it, and says `navigated to <url>`. If the page has not loaded by then it adds \"page still\n" +
   "loading\": take a snapshot in a moment. Refs from the old page are gone after a navigation. A tab\n" +
-  "the page opens at once shows as `opened tab <id>`; `tab select <id>` makes it the current tab. One\n" +
-  "opened later shows in `tab list`.";
+  "the page opens (a link with a target, window.open, a sign-in popup) joins this Session's agent tab\n" +
+  "group. One opened at once shows as `opened tab <id>`; `tab select <id>` makes it the current tab.\n" +
+  "One opened later shows in `tab list`.";
 
 const click: CommandSpec = {
   name: "click",
@@ -412,6 +413,8 @@ const tab: CommandSpec = {
     "                 Tabs on pages QuickBrownFox never reads, such as about: pages, are left out.\n" +
     "tab select <id>  make that tab the current one. It is not brought to the front. A user tab can be\n" +
     "                 read under Read consent but never acted on: goto then opens a new agent tab.\n" +
+    "                 A tab the user moves out of the agent tab group is theirs again: acting on it\n" +
+    "                 fails as \"taken over by the user\".\n" +
     "tab close [id]   close one of this Session's agent tabs: the current tab, or the one with that id.\n" +
     "                 A user tab is never closed. After closing the current tab, run goto to open a new one.",
   args: [{ name: "action", required: true }, { name: "id" }],
