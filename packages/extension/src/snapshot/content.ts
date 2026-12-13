@@ -13,7 +13,7 @@ import type { FrameSlot, FrameSnapshot } from "../frames.ts";
 import { click } from "./actions.ts";
 import { findMatches, formatElementMatch, formatMatch, narrowTo, nodeElements, normalizeQuery } from "./find.ts";
 import { locate, textOf } from "./locate.ts";
-import { formatOutline, keepInteractive, limitDepth, type OutlineChild } from "./outline.ts";
+import { compactOutline, formatOutline, keepInteractive, limitDepth, type OutlineChild } from "./outline.ts";
 import { renderedOrder, renderedText } from "./rendered.ts";
 import { FrameNumbers, RefRegistry } from "./refs.ts";
 import { readValue, secretField, type FieldValue } from "./value.ts";
@@ -161,16 +161,17 @@ if (globalThis.qbfPage === undefined) {
 
   globalThis.qbfPage = {
     snapshot({ interactive, depth, prefix = "" }) {
-      let outline = walkDocument(document);
+      let outline = compactOutline(walkDocument(document));
       if (interactive) outline = keepInteractive(outline);
       return frameSnapshot(outline, depth, prefix);
     },
     scopedSnapshot({ target, interactive, depth, prefix = "" }) {
       const found = resolve(target);
       if ("failed" in found) return found;
-      const root = walkScope(found.element);
-      if (root === undefined) return { ok: { text: "", document: refs.document, slots: [] } };
-      // The target's own line stays, interactive or not: -i cuts only what it holds.
+      const scope = walkScope(found.element);
+      if (scope === undefined) return { ok: { text: "", document: refs.document, slots: [] } };
+      // The target's own line stays as it is, interactive or not: compaction and -i cut only what it holds.
+      const root = { ...scope, children: compactOutline(scope.children) };
       const outline = interactive ? [{ ...root, children: keepInteractive(root.children) }] : [root];
       return { ok: frameSnapshot(outline, depth, prefix) };
     },

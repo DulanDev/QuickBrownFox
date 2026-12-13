@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<!--
+  Saved from a live example frame (mdnplay.dev) on MDN's page on the iframe element.
+  Content by Mozilla Contributors under the Creative Commons Attribution-ShareAlike 2.5 License:
+  https://creativecommons.org/licenses/by-sa/2.5/ and code samples under CC0.
+  Saved in a browser on 2026-12-13. Scripts, stylesheets, styles, comments, event handlers
+  and every external resource (images, fonts, frames' remote sources) were removed. Where the
+  page's stylesheets hid or showed an element, an inline display or visibility style keeps it
+  that way. Shadow roots are saved as declarative shadow DOM.
+-->
+<html lang="en"><head>
+        <meta charset="utf-8">
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+      </head>
+      <body>
+        <iframe title="iframe Example 1" width="400" height="300" data-qbf-host="notqbf.test" data-qbf-path="/real/mdn/example.html">
+</iframe>
+
+        
+        
+        
+        
+        
+      
+    
+  <script>
+  // Added for the tests: each saved frame is served from a test host on this server's port.
+  const frames = (root) => {
+    for (const el of root.querySelectorAll("*")) {
+      if (el.shadowRoot) frames(el.shadowRoot);
+      if (el.localName === "iframe" && el.dataset.qbfHost) el.src = `${location.protocol}//${el.dataset.qbfHost}:${location.port}${el.dataset.qbfPath}`;
+    }
+  };
+  frames(document);
+</script></body></html>

@@ -108,6 +108,11 @@ describe("formatMatch", () => {
     expect(formatMatch(node("link", "Sign in", ["Sign in"]), refFor)).toBe('- link "Sign in" [ref=e12]');
   });
 
+  it("leaves out a name that only repeats the text it holds, as a table row's does", () => {
+    const row = node("row", "179 points by ada | 3 comments", [node("cell", "179 points by ada | 3 comments", ["179 points by ", control("link", "ada"), " | ", control("link", "3 comments")])]);
+    expect(formatMatch(row, refFor)).toBe("- row [ref=e34]: 179 points by ada | 3 comments");
+  });
+
   it("cuts long text short", () => {
     const line = formatMatch(node("paragraph", "", ["word ".repeat(200)]), refFor);
     expect(line.length).toBeLessThan(260);
