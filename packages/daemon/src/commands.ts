@@ -7,6 +7,7 @@ import {
   ErrorCodes,
   ExtensionMethods,
   MAX_FIND_QUERY_CHARS,
+  MAX_SELECT_OPTIONS,
   RpcError,
   type HistoryAction,
   type ListedTab,
@@ -402,6 +403,63 @@ const hover = pointerAction(
     "            element need not be enabled.",
 );
 
+const select: CommandSpec = {
+  name: "select",
+  summary: "Choose options in a <select>, by value or label.",
+  details:
+    'select e5 "Blue"            chooses the option whose value is Blue or, failing that, whose label is Blue,\n' +
+    "                            then fires input and change, as a user's choice does.\n" +
+    'select e6 "Cheese" "Ham"    a multi-select: chooses exactly these options, and unchooses the rest.\n' +
+    "Several options fail on a single select. An option that doesn't exist, or is disabled, fails, and\n" +
+    "the error lists the options. Works on a native <select> only: for a custom dropdown, click it open,\n" +
+    "then click the option. `get value` shows what is chosen.\n\n" +
+    "It checks the select is visible and enabled, waiting up to 3 s, but not that it is uncovered: a\n" +
+    "styled select often hides behind its own drawing.\n\n" +
+    `${ACTION_RULES}\n\n${SEE_TARGETS}`,
+  args: [
+    { name: "target", required: true },
+    { name: "option", required: true, rest: true },
+  ],
+  check({ args: [target, ...options] }) {
+    checkTarget("select", target!);
+    if (options.length > MAX_SELECT_OPTIONS) {
+      throw new ParseError(`select: at most ${MAX_SELECT_OPTIONS} options at once. Run \`help select\` for usage.`);
+    }
+  },
+  async run({ engine }, { args: [target, ...options] }) {
+    const tabId = engine.session.requireTab();
+    await callTab(engine, ExtensionMethods.select, { tabId, target: toTarget(engine.session, tabId, target!), options });
+  },
+};
+
+/** `check` or `uncheck`: brings a checkbox, radio or switch to a state. */
+const setChecked = (checked: boolean): CommandSpec => {
+  const name = checked ? "check" : "uncheck";
+  return {
+    name,
+    summary: checked
+      ? "Check a checkbox, radio or switch, unless it is checked already."
+      : "Uncheck a checkbox or switch, unless it is unchecked already.",
+    details:
+      `${name} e7   if the element is ${checked ? "unchecked" : "checked"}, clicks it, as click does, and checks that it is then ` +
+      `${checked ? "checked" : "unchecked"}.\n` +
+      `         If it is ${checked ? "checked" : "unchecked"} already, it does nothing and succeeds.\n` +
+      "Works on a native checkbox or radio, and on an element with role checkbox, switch or radio. A\n" +
+      "custom-styled checkbox whose input is hidden is clicked through its label." +
+      (checked ? "" : " A radio can't be\nunchecked: check another option in its group.") +
+      " `get value` shows the state.\n\n" +
+      `${ACTION_CHECKS}\n\n${ACTION_RULES}\n\n${SEE_TARGETS}`,
+    args: [{ name: "target", required: true }],
+    check({ args: [target] }) {
+      checkTarget(name, target!);
+    },
+    async run({ engine }, { args: [target] }) {
+      const tabId = engine.session.requireTab();
+      await callTab(engine, ExtensionMethods.check, { tabId, target: toTarget(engine.session, tabId, target!), checked });
+    },
+  };
+};
+
 const TAB_ACTIONS = ["list", "select", "close"] as const;
 
 const tab: CommandSpec = {
@@ -513,5 +571,8 @@ export const COMMANDS: Registry = createRegistry([
   click,
   dblclick,
   hover,
+  select,
+  setChecked(true),
+  setChecked(false),
   tab,
 ]);

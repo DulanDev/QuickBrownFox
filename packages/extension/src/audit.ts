@@ -74,6 +74,13 @@ export function describeCall(method: string, params: unknown): string {
       return `dblclick ${describeTarget(p.target)}`;
     case ExtensionMethods.hover:
       return `hover ${describeTarget(p.target)}`;
+    case ExtensionMethods.select: {
+      // The options are the agent's choice among the page's own, not typed text: only how many is kept.
+      const count = Array.isArray(p.options) ? p.options.length : 0;
+      return `select ${describeTarget(p.target)} (${count} option${count === 1 ? "" : "s"})`;
+    }
+    case ExtensionMethods.check:
+      return `${p.checked === false ? "uncheck" : "check"} ${describeTarget(p.target)}`;
     case ExtensionMethods.tabList:
       return typeof p.tabId === "number" ? `tab select ${p.tabId}` : "tab list";
     case ExtensionMethods.tabClose:

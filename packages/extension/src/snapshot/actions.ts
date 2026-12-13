@@ -20,10 +20,15 @@ export interface Point {
 /** Why an element can't take an action now. `by` describes what covers it, such as `div "Cookie banner"`. */
 export type AimFailure = { failed: "hidden" | "disabled" | "outside" } | { failed: "covered"; by: string };
 
-/** What an action needs of its element, besides being attached, visible and uncovered. */
+/** What an action needs of its element, besides being attached and visible. */
 export interface AimNeeds {
   /** The element must be enabled: not disabled, nor `aria-disabled`. Hovering doesn't need this. */
   enabled: boolean;
+  /**
+   * Nothing may cover the point aimed at. True unless said otherwise: only an
+   * action that sets a control's state without the pointer, as `select` does, skips it.
+   */
+  uncovered?: boolean;
   /**
    * A checkbox or radio that is hidden or covered, as custom-styled ones are,
    * is aimed at through a label of its own that a user could click instead.
@@ -46,23 +51,25 @@ export interface Aim {
 export function aim(element: Element, needs: AimNeeds): Aim | AimFailure {
   if (!element.isConnected) return { failed: "hidden" };
   if (needs.enabled && isDisabled(element)) return { failed: "disabled" };
-  const direct = aimAt(element, element);
+  const uncovered = needs.uncovered !== false;
+  const direct = aimAt(element, element, uncovered);
   if (!("failed" in direct) || !needs.throughLabel || !isToggle(element)) return direct;
   // A custom-styled checkbox hides its input and shows its label: a user clicks that.
   for (const label of (element as HTMLInputElement).labels ?? []) {
-    const through = aimAt(label, element);
+    const through = aimAt(label, element, uncovered);
     if (!("failed" in through)) return through;
   }
   return direct;
 }
 
-/** Aims at `element`, which may be a label standing in for the `control`. */
-function aimAt(element: Element, control: Element): Aim | AimFailure {
+/** Aims at `element`, which may be a label standing in for the `control`; checks what covers it if `uncovered`. */
+function aimAt(element: Element, control: Element, uncovered: boolean): Aim | AimFailure {
   if (!isVisible(element)) return { failed: "hidden" };
   element.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
   const point = centreOf(element);
   // Shown, but clipped out of view, as in a box scrolled away from it.
   if (point === undefined) return { failed: "outside" };
+  if (!uncovered) return { element, point };
   const hit = hitAt(element.ownerDocument, point);
   if (hit === null) return { failed: "hidden" };
   if (takesPointer(hit, element, control)) return { element, point };
@@ -117,6 +124,122 @@ export function hover(element: Element, point: Point): void {
 
 /** The element the pointer was last moved onto in this document, so the next move can leave it. */
 let lastHovered: WeakRef<Element> | undefined;
+
+/** An action to do on an element, as the page engine's `act` takes it, without the target. */
+export type ActionSpec =
+  | { action: "click" | "dblclick" | "hover" }
+  /** Choose these options, by value or label, and no others. */
+  | { action: "select"; options: string[] }
+  /** Bring a checkbox, radio or switch to this state. */
+  | { action: "check"; checked: boolean };
+
+/** Why an action can't be done on its element, as `perform` says. */
+export type ActionFailure =
+  | AimFailure
+  | { failed: "not-select" | "not-checkable" | "single-select" | "radio-uncheck" }
+  /** Options the select lacks; `options` lists the first of those it has, `count` how many it has in all. */
+  | { failed: "no-option"; missing: string[]; options: string[]; count: number }
+  /** The control was clicked but stayed `checked`: the page undid or ignored the click. */
+  | { failed: "unchanged"; checked: boolean };
+
+/** How many of a select's options a missing-option failure lists. */
+const MAX_OPTIONS_LISTED = 30;
+
+/** What each pointer action does once its element is aimed at. */
+const POINTER = { click, dblclick, hover } as const;
+
+/**
+ * Does the action on the element, once it passes the checks the action needs:
+ * every action needs it visible and, but for `select`, uncovered; all but
+ * `hover` need it enabled. A click, check or uncheck goes through a custom
+ * checkbox's label when its input is hidden. Undefined once done.
+ */
+export function perform(element: Element, spec: ActionSpec): ActionFailure | undefined | Promise<ActionFailure | undefined> {
+  switch (spec.action) {
+    case "click":
+    case "dblclick":
+    case "hover": {
+      const aimed = aim(element, { enabled: spec.action !== "hover", throughLabel: spec.action === "click" });
+      if ("failed" in aimed) return aimed;
+      POINTER[spec.action](aimed.element, aimed.point);
+      return undefined;
+    }
+    case "select":
+      return select(element, spec.options);
+    case "check":
+      return check(element, spec.checked);
+  }
+}
+
+/**
+ * Chooses the options in a `<select>`, each named by its value or, failing
+ * that, its label, and no others, then fires `input` and `change` as a
+ * user's choice does. A single select takes one option.
+ */
+function select(element: Element, wanted: string[]): ActionFailure | undefined {
+  if (!(element instanceof HTMLSelectElement)) return { failed: "not-select" };
+  if (wanted.length > 1 && !element.multiple) return { failed: "single-select" };
+  const options = [...element.options];
+  // A disabled option can't be chosen: it counts as missing, as a user can't pick it either.
+  const enabled = options.filter((o) => !o.disabled);
+  const label = (o: HTMLOptionElement) => o.label.replace(/\s+/g, " ").trim();
+  const chosen = new Set<HTMLOptionElement>();
+  const missing: string[] = [];
+  for (const want of wanted) {
+    const option = enabled.find((o) => o.value === want) ?? enabled.find((o) => label(o) === want.replace(/\s+/g, " ").trim());
+    if (option === undefined) missing.push(want);
+    else chosen.add(option);
+  }
+  if (missing.length > 0) {
+    return { failed: "no-option", missing, options: enabled.slice(0, MAX_OPTIONS_LISTED).map(label), count: enabled.length };
+  }
+  const aimed = aim(element, { enabled: true, uncovered: false });
+  if ("failed" in aimed) return aimed;
+  element.focus({ preventScroll: true });
+  // As with a user's choice, choosing what is already chosen fires nothing.
+  if (options.every((o) => o.selected === chosen.has(o))) return undefined;
+  for (const option of options) option.selected = chosen.has(option);
+  element.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+  element.dispatchEvent(new Event("change", { bubbles: true }));
+  return undefined;
+}
+
+/** ARIA roles whose element `check` and `uncheck` set by clicking it. */
+const CHECKABLE_ROLES = new Set(["checkbox", "switch", "radio", "menuitemcheckbox", "menuitemradio"]);
+
+/** Whether the element is checked, or undefined if it is no checkbox, radio or switch. */
+export function checkedState(element: Element): boolean | undefined {
+  if (isToggle(element)) return element.checked;
+  const role = element.getAttribute("role");
+  if (role === null || !CHECKABLE_ROLES.has(role)) return undefined;
+  return element.getAttribute("aria-checked") === "true";
+}
+
+/**
+ * Brings a checkbox, radio or switch to the `checked` state by clicking it,
+ * as a user would, or through its label when its input is hidden. Does
+ * nothing if it is already there. A radio can't be unchecked by a click.
+ */
+async function check(element: Element, checked: boolean): Promise<ActionFailure | undefined> {
+  const state = checkedState(element);
+  if (state === undefined) return { failed: "not-checkable" };
+  if (state === checked) return undefined;
+  const radio = (isToggle(element) && element.type === "radio") || /^(menuitem)?radio$/.test(element.getAttribute("role") ?? "");
+  if (radio && !checked) return { failed: "radio-uncheck" };
+  const aimed = aim(element, { enabled: true, throughLabel: true });
+  if ("failed" in aimed) return aimed;
+  click(aimed.element, aimed.point);
+  // A widget may set its state a moment later, after a microtask or on its next render.
+  const deadline = Date.now() + SETTLE_MS;
+  for (let tries = 0; checkedState(element) !== checked && Date.now() < deadline; tries++) {
+    await (tries < 2 ? Promise.resolve() : new Promise((resolve) => setTimeout(resolve, 20)));
+  }
+  const after = checkedState(element);
+  return after === checked ? undefined : { failed: "unchanged", checked: after === true };
+}
+
+/** How long `check` gives a widget to show its new state after the click. */
+const SETTLE_MS = 500;
 
 /** One press and release of the main button: the `detail`th click of a run. */
 function press(element: Element, point: Point, detail: number): void {

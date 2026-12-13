@@ -10,7 +10,7 @@
  */
 import { describeTarget, type LocatorTarget, type Target } from "@quickbrownfox/protocol";
 import type { FrameSlot, FrameSnapshot } from "../frames.ts";
-import { aim, click, dblclick, hover, type AimFailure } from "./actions.ts";
+import { perform, type ActionFailure, type ActionSpec } from "./actions.ts";
 import { findMatches, formatElementMatch, formatMatch, narrowTo, nodeElements, normalizeQuery } from "./find.ts";
 import { locate, textOf } from "./locate.ts";
 import { compactOutline, formatOutline, keepInteractive, limitDepth, type OutlineChild } from "./outline.ts";
@@ -55,13 +55,13 @@ export type TargetFailure =
     };
 
 /** An action on the element a target names, as the page engine's `act` takes it. */
-export type PageAction = { action: "click" | "dblclick" | "hover"; target: Target };
+export type PageAction = ActionSpec & { target: Target };
 
 export type PageAnswer<T> =
   | { ok: T }
   | TargetFailure
-  /** The element can't take the action now: hidden, disabled, or covered by what `by` describes. */
-  | (AimFailure & { target: string })
+  /** The element can't take the action: hidden, disabled, covered by what `by` describes, or the wrong kind. */
+  | (ActionFailure & { target: string })
   | { failed: "no-value"; target: string }
   /** `what` says what the secret field is, such as "a card number field". */
   | { failed: "secret"; target: string; what: string };
@@ -93,7 +93,7 @@ export interface PageEngine {
    * Do the action on the one element the target names, once it passes the
    * action's checks: scrolled into view, visible, enabled and not covered.
    */
-  act(action: PageAction): PageAnswer<true>;
+  act(action: PageAction): Promise<PageAnswer<true>>;
   /**
    * The elements a locator matches in this frame: how many, the first few as
    * outline lines with Refs (each with `prefix`), and this frame's document.
@@ -227,14 +227,11 @@ if (globalThis.qbfPage === undefined) {
       const found = matches(target);
       return "failed" in found ? found : { ok: found.elements.length };
     },
-    act({ action, target }) {
+    async act({ target, ...spec }) {
       const found = resolve(target);
       if ("failed" in found) return found;
-      // Hovering needs no enabled element; a click may go through a custom checkbox's label.
-      const aimed = aim(found.element, { enabled: action !== "hover", throughLabel: action === "click" });
-      if ("failed" in aimed) return { ...aimed, target: describeTarget(target) };
-      ACTIONS[action](aimed.element, aimed.point);
-      return { ok: true };
+      const failed = await perform(found.element, spec as ActionSpec);
+      return failed === undefined ? { ok: true } : { ...failed, target: describeTarget(target) };
     },
     matchAll({ target, prefix }) {
       const found = locate(document, target);
@@ -244,9 +241,6 @@ if (globalThis.qbfPage === undefined) {
     },
   };
 }
-
-/** What each pointer action does once its element is aimed at. */
-const ACTIONS = { click, dblclick, hover } as const;
 
 /** The id of the frame an iframe element holds, if it holds one. */
 function frameIdOfElement(element: Element): number | undefined {
