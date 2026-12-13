@@ -64,6 +64,59 @@ describe("act", () => {
   });
 });
 
+describe("tabs the user took back (ADR 0002)", () => {
+  // Tab 3 was one of the Session's agent tabs, until the user moved it out of the group.
+  const session = { groupId: 7, id: "s-1", agentTabIds: [3, 4] };
+  const takenTab = { id: 3, url: "https://example.com/" };
+  const interactAlways: PolicyState = { grants: [{ site: "example.com", level: "interact" }], blocked: [] };
+
+  it("refuses to act on a tab that left the Session's group as taken over by the user, whatever the consent", () => {
+    for (const action of ["act", "close", "interact"] as const) {
+      const decision = decide(interactAlways, { action, session, tab: takenTab });
+      expect(decision).toMatchObject({ allow: false, code: "TAKEN_OVER" });
+      expect(decision.allow || decision.message).toMatch(/^this tab was taken over by the user/);
+    }
+    expect(decide(interactAlways, { action: "interact-frame", session, tab: takenTab, frame: { url: "https://example.com/f" } })).toMatchObject({
+      code: "TAKEN_OVER",
+    });
+  });
+
+  it("still lets the agent read it as a user tab, under Read consent", () => {
+    expect(decide(readGrant("example.com"), { action: "read-tab-info", session, tab: takenTab })).toEqual({ allow: true });
+    expect(decide(readGrant("example.com"), { action: "read", session, tab: takenTab })).toEqual({ allow: true });
+    expect(decide(noGrants, { action: "read-tab-info", session, tab: takenTab })).toMatchObject({ code: "NO_CONSENT" });
+  });
+
+  it("keeps acting on a tab still in the group, and calls a tab that never was the Session's not an agent tab", () => {
+    expect(decide(interactAlways, { action: "interact", session, tab: { id: 4, url: "https://example.com/", groupId: 7 } })).toEqual({ allow: true });
+    expect(decide(interactAlways, { action: "interact", session, tab: { id: 5, url: "https://example.com/" } })).toMatchObject({
+      code: "NOT_AGENT_TAB",
+    });
+    // Another Session's agent tab is not taken over: it was never this Session's.
+    expect(decide(interactAlways, { action: "interact", session: { groupId: 7, id: "s-2" }, tab: takenTab })).toMatchObject({
+      code: "NOT_AGENT_TAB",
+    });
+  });
+});
+
+describe("popup windows that agent tabs opened", () => {
+  // Tab 6 is a sign-in popup an agent tab opened: a popup window's tab cannot join a group.
+  const session = { groupId: 7, id: "s-1", agentTabIds: [6], popupTabIds: [6] };
+  const popupTab = { id: 6, url: "https://example.com/signin" };
+  const interactAlways: PolicyState = { grants: [{ site: "example.com", level: "interact" }], blocked: [] };
+
+  it("counts the popup's tab as one of the Session's agent tabs", () => {
+    expect(decide(interactAlways, { action: "interact", session, tab: popupTab })).toEqual({ allow: true });
+    expect(decide(noGrants, { action: "read-tab-info", session, tab: popupTab })).toEqual({ allow: true });
+  });
+
+  it("never for another Session", () => {
+    expect(decide(interactAlways, { action: "interact", session: { groupId: 8, id: "s-2" }, tab: popupTab })).toMatchObject({
+      code: "NOT_AGENT_TAB",
+    });
+  });
+});
+
 describe("close", () => {
   const close = (state: PolicyState, session: { groupId?: number }, tab: { url: string; groupId?: number }) =>
     decide(state, { action: "close", session, tab });

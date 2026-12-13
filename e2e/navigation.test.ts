@@ -62,7 +62,7 @@ describe("goto", () => {
 
     // The taken tab is the user's now: the agent can't act on it...
     const back = await app.browser("reload");
-    expect(back.text).toMatch(/^✗ reload\nthis tab is not one of this Session's agent tabs/);
+    expect(back.text).toMatch(/^✗ reload\nthis tab was taken over by the user/);
     // ...but it can carry on in a new agent tab.
     const reply = await app.browser(`goto ${b}`);
 

@@ -41,6 +41,8 @@ export interface PolicyState {
 
 /** A tab as the policy sees it. */
 export interface TabFacts {
+  /** The tab's id, which `SessionFacts.agentTabIds` names. */
+  id?: number;
   url: string;
   /** The tab group it is in, if any. */
   groupId?: number;
@@ -52,6 +54,16 @@ export interface SessionFacts {
   groupId?: number;
   /** The Session's id, which "This session" grants name. */
   id?: string;
+  /**
+   * Every tab that has been in the Session's agent tab group and is still
+   * open. One of them no longer in the group was taken over by the user.
+   */
+  agentTabIds?: readonly number[];
+  /**
+   * Tabs in popup windows that the Session's agent tabs opened, such as a
+   * sign-in popup. A popup window's tab cannot join a group, so these are its agent tabs too.
+   */
+  popupTabIds?: readonly number[];
 }
 
 export type PolicyRequest =
@@ -274,14 +286,25 @@ function refuseUrl(url: string): Decision | undefined {
   return undefined;
 }
 
-/** Whether `tab` is one of the Session's agent tabs: it is in the Session's agent tab group. */
+/** Whether `tab` is one of the Session's agent tabs: it is in the Session's agent tab group, or a popup one of them opened. */
 export function isAgentTab(session: SessionFacts, tab: TabFacts): boolean {
+  if (tab.id !== undefined && session.popupTabIds?.includes(tab.id)) return true;
   return session.groupId !== undefined && tab.groupId === session.groupId;
 }
 
-/** Agents act only in their own Session's agent tabs (ADR 0002). */
+/**
+ * Agents act only in their own Session's agent tabs (ADR 0002). A tab the
+ * user moved out of the group is theirs again at once.
+ */
 function requireAgentTab(session: SessionFacts, tab: TabFacts): Decision {
   if (isAgentTab(session, tab)) return ALLOW;
+  if (tab.id !== undefined && session.agentTabIds?.includes(tab.id)) {
+    return refuse(
+      ErrorCodes.takenOver,
+      "this tab was taken over by the user: they moved it out of this Session's agent tab group, so QuickBrownFox " +
+        "will not act on it. It can still be read with Read consent. Run `goto <url>` to open a new agent tab.",
+    );
+  }
   return refuse(
     ErrorCodes.notAgentTab,
     "this tab is not one of this Session's agent tabs, so QuickBrownFox will not act on it. Run `goto <url>` to open a new agent tab.",

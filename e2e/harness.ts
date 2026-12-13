@@ -69,6 +69,8 @@ export interface Firefox {
   ungroupTab(url: string): Promise<void>;
   /** Open `url` in a new foreground tab, as a user does, and wait for it to load. */
   openTab(url: string): Promise<void>;
+  /** Click the link with this text in the tab in front, with a real mouse click, as a user does. */
+  clickLink(text: string): Promise<void>;
   /** The text on the QuickBrownFox toolbar button's badge, "" when it shows none. */
   badgeText(): Promise<string>;
   exit(): Promise<void>;
@@ -212,6 +214,33 @@ export async function startHarness(): Promise<Harness> {
           ) {
             if (Date.now() > deadline) throw new Error(`the tab did not load ${url}`);
             await new Promise((resolve) => setTimeout(resolve, 100));
+          }
+        },
+        async clickLink(text) {
+          // Marionette's content context reaches the pages; its element click is trusted input.
+          await marionette.send("Marionette:SetContext", { value: "content" });
+          try {
+            const handles = await marionette.send<string[]>("WebDriver:GetWindowHandles");
+            let found = false;
+            for (const handle of handles) {
+              await marionette.send("WebDriver:SwitchToWindow", { handle, focus: false });
+              // Only the tab in front is visible.
+              const { value: inFront } = await marionette.send<{ value: boolean }>("WebDriver:ExecuteScript", {
+                script: `return document.visibilityState === "visible";`,
+                args: [],
+              });
+              if (!inFront) continue;
+              const { value: element } = await marionette.send<{ value: Record<string, string> }>("WebDriver:FindElement", {
+                using: "link text",
+                value: text,
+              });
+              await marionette.send("WebDriver:ElementClick", { id: Object.values(element)[0] });
+              found = true;
+              break;
+            }
+            if (!found) throw new Error("no tab is in front");
+          } finally {
+            await marionette.send("Marionette:SetContext", { value: "chrome" });
           }
         },
         badgeText: () =>

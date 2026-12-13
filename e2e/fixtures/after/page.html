@@ -10,6 +10,7 @@
     <p><a href="#details">To the details</a></p>
     <button id="stay">Stay</button>
     <button id="popup">Open a window</button>
+    <button id="signin">Sign in with a popup</button>
     <h2 id="details">Details</h2>
     <script>
       document.getElementById("stay").addEventListener("click", () => {
@@ -17,6 +18,10 @@
       });
       document.getElementById("popup").addEventListener("click", () => {
         window.open("/nav/a.html", "_blank");
+      });
+      // As a sign-in flow opens its provider: a small window of its own.
+      document.getElementById("signin").addEventListener("click", () => {
+        window.open("/nav/b.html?signin", "signin", "popup,width=480,height=600");
       });
     </script>
   </body>
