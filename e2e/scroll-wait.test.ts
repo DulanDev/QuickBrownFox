@@ -108,6 +108,12 @@ describe("scroll", () => {
     expect(flat.isError).toBe(true);
     expect(flat.text).toMatch(/#status can't be scrolled, and nor can any box around it/);
   });
+
+  it("scrolls an app shell whose body scrolls on its own", async () => {
+    const { app } = await withInteract();
+    await app.browser(`goto ${harness!.siteUrl("qbf.test", "/scroll/shell.html")}`);
+    expect(await output(app, "scroll down 500")).toMatch(/^moved down 500 px: at 500 of \d[\d,]* px\.$/);
+  });
 });
 
 describe("wait", () => {
@@ -137,7 +143,7 @@ describe("wait", () => {
     let waited = Date.now() - started;
     expect(never).toEqual({
       text:
-        '✗ wait --text "Never there" --timeout 1500\nwaited 2 s, but the text "Never there" did not show on the page. ' +
+        '✗ wait --text "Never there" --timeout 1500\nwaited 1.5 s, but the text "Never there" did not show on the page. ' +
         "Run `snapshot` to see what it shows now. A background tab loads lazy content slowly: `scroll down` first may help.",
       isError: true,
     });

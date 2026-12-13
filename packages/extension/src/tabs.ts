@@ -519,7 +519,7 @@ export class AgentTabs {
     }
     throw new RpcError(
       ErrorCodes.timeout,
-      `waited ${seconds(timeoutMs)}, but ${what} did not show on the page. Run \`snapshot\` to see what it shows now. ` +
+      `waited ${(timeoutMs / 1000).toLocaleString("en-US", { maximumFractionDigits: 1 })} s, but ${what} did not show on the page. Run \`snapshot\` to see what it shows now. ` +
         "A background tab loads lazy content slowly: `scroll down` first may help.",
     );
   }
@@ -530,10 +530,10 @@ export class AgentTabs {
     enforce(await this.check(session, { action: "read", tab }));
     try {
       if ((await runInFrame(tabId, 0, tab.url ?? "", "hasText", text)) === true) return true;
-      for (const { frameId, url } of await this.readableFrames(session, tab)) {
-        if ((await runInFrame(tabId, frameId, url, "hasText", text)) === true) return true;
-      }
-      return false;
+      // All at once: each frame may take up to FRAME_ANSWER_MS, and a look must stay short.
+      const frames = await this.readableFrames(session, tab);
+      const found = await Promise.all(frames.map(({ frameId, url }) => runInFrame(tabId, frameId, url, "hasText", text)));
+      return found.includes(true);
     } catch (error) {
       if (isPassing(error)) return false;
       throw error;

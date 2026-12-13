@@ -569,7 +569,11 @@ function describeScroll(result: ScrollResult, direction: "up" | "down" | undefin
   const px = (n: number) => `${n.toLocaleString("en-US")} px`;
   if (result.max === 0) return "nothing to scroll: it all fits in view.";
   const end = result.top >= result.max ? "the bottom" : result.top === 0 ? "the top" : undefined;
-  if (result.moved === 0) return `already at ${end ?? (direction === "up" ? "the top" : "the bottom")}: ${px(result.max)} in all.`;
+  if (result.moved === 0) {
+    const up = direction === "up";
+    if (up ? result.top === 0 : result.top >= result.max) return `already at the ${up ? "top" : "bottom"}: ${px(result.max)} in all.`;
+    return `didn't move: the page held it at ${result.top.toLocaleString("en-US")} of ${px(result.max)}.`;
+  }
   return `moved ${direction ?? "down"} ${px(result.moved)}: at ${result.top.toLocaleString("en-US")} of ${px(result.max)}${end ? `, ${end}` : ""}.`;
 }
 

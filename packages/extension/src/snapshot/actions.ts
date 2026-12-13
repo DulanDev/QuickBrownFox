@@ -299,12 +299,13 @@ const SCROLLS = new Set(["auto", "scroll", "overlay"]);
 /**
  * The element, or the nearest box around it, across shadow roots, that a user
  * could scroll up or down: its content is taller than it, and its overflow
- * lets it scroll. Never the page itself, nor the body standing in for it.
+ * lets it scroll. Never the page itself; but a body that scrolls on its own,
+ * under a root that doesn't, as some app shells do, counts.
  */
 function scrollBoxOf(element: Element): Element | undefined {
   const doc = element.ownerDocument;
   for (let at: Element | null = element; at !== null; at = composedParent(at)) {
-    if (at === doc.scrollingElement || at === doc.documentElement || at === doc.body) return undefined;
+    if (at === doc.scrollingElement || at === doc.documentElement) return undefined;
     if (at.scrollHeight > at.clientHeight && SCROLLS.has(getComputedStyle(at).overflowY)) return at;
   }
   return undefined;

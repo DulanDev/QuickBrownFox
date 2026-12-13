@@ -62,6 +62,7 @@ describe("scroll", () => {
     ["scroll up", { kind: "moved", moved: 0, top: 0, max: 3600 }, "already at the top: 3,600 px in all."],
     ["scroll down", { kind: "moved", moved: 0, top: 3600, max: 3600 }, "already at the bottom: 3,600 px in all."],
     ["scroll down", { kind: "moved", moved: 0, top: 0, max: 0 }, "nothing to scroll: it all fits in view."],
+    ["scroll down", { kind: "moved", moved: 0, top: 100, max: 800 }, "didn't move: the page held it at 100 of 800 px."],
   ])("says where `%s` left the page", async (line, result, output) => {
     const { browser } = fixture({ [ExtensionMethods.scroll]: result });
     expect(await browser(line)).toEqual({ isError: false, text: `✓ ${line}\n${output}` });
