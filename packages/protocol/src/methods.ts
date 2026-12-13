@@ -18,6 +18,11 @@ export const ExtensionMethods = {
   snapshot: "page.snapshot",
   /** The visible elements whose accessible name or text holds some text, as outline lines with Refs, capped. Needs Read consent for its Site. */
   find: "page.find",
+  /**
+   * Scroll an element into view and click it with synthetic pointer and mouse
+   * events. Only in the Session's agent tabs, and needs Interact consent for its Site.
+   */
+  click: "page.click",
   /** Every tab an agent may know of, user tabs without Read consent cut to their Site. With `tabId`, that tab only. */
   tabList: "tab.list",
   /** Close one of the Session's agent tabs. */
@@ -242,6 +247,10 @@ export interface TextParams extends TabParams {
 }
 
 export interface ValueParams extends TabParams {
+  target: Target;
+}
+
+export interface ClickParams extends TabParams {
   target: Target;
 }
 

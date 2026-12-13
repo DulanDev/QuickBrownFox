@@ -1,7 +1,8 @@
 /**
  * The popup: shows the connection and Pairing state, takes the Pairing code,
  * and un-pairs. It lists agents' requests to read a Site, with Allow Read and
- * Deny, the Read any site switch, the Sites agents may read, each with Revoke,
+ * Deny, and to act on one, with Allow Interact this session or always, and Deny;
+ * the Read any site switch, the Sites agents may read and may act on, each with Revoke,
  * the Blocked sites, each with Unblock, and the newest entries of the audit
  * log. All state lives in the background page; this only shows it.
  */
@@ -10,7 +11,7 @@ import { createRoot } from "react-dom/client";
 import type { LinkStatus } from "../daemon-link.ts";
 import { Audit } from "./audit.tsx";
 import { useBackground } from "./background.ts";
-import { Blocked, Grants, ReadAnySite, Requests } from "./consent.tsx";
+import { Blocked, Grants, InteractGrants, ReadAnySite, Requests } from "./consent.tsx";
 import { Connection } from "./pairing.tsx";
 
 /** The header's short word for how the link to the Daemon stands; the Connection group says it in full. */
@@ -47,6 +48,7 @@ function Popup() {
         <Connection status={status} />
         <ReadAnySite view={consent} show={showConsent} />
         <Grants view={consent} show={showConsent} />
+        <InteractGrants view={consent} show={showConsent} />
         <Blocked view={consent} show={showConsent} />
         <Audit audit={audit} />
       </main>

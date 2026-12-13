@@ -68,6 +68,8 @@ export function describeCall(method: string, params: unknown): string {
     }
     case ExtensionMethods.find:
       return `find ${describeQuery(p.query)}`;
+    case ExtensionMethods.click:
+      return `click ${describeTarget(p.target)}`;
     case ExtensionMethods.tabList:
       return typeof p.tabId === "number" ? `tab select ${p.tabId}` : "tab list";
     case ExtensionMethods.tabClose:

@@ -333,3 +333,134 @@ describe("read-frame: a frame needs its own Site's consent (ADR 0006)", () => {
     expect(readFrame(readGrant("shop.example"), "moz-extension://abc/page.html")).toMatchObject({ allow: false, code: "REFUSED" });
   });
 });
+
+describe("Interact consent", () => {
+  const SESSION = { groupId: 7, id: "s-1" };
+  const OTHER = { groupId: 9, id: "s-2" };
+  const always = (site: string) => ({ site, level: "interact" as const });
+  const thisSession = (site: string, id = "s-1") => ({ site, level: "interact" as const, session: { id, app: "Test App" } });
+  const state = (grants: PolicyState["grants"], more: Partial<PolicyState> = {}): PolicyState => ({ grants, blocked: [], ...more });
+  const interact = (s: PolicyState, url = "https://www.example.com/", session: { groupId?: number; id?: string } = SESSION) =>
+    decide(s, { action: "interact", session, tab: { url, ...(session.groupId !== undefined ? { groupId: session.groupId } : {}) } });
+
+  it("allows acting in the Session's agent tab on a Site with Interact consent, subdomains included", () => {
+    expect(interact(state([always("example.com")]))).toEqual({ allow: true });
+    expect(interact(state([always("example.com")]), "https://a.b.example.com/x")).toEqual({ allow: true });
+  });
+
+  it("refuses without Interact consent, naming the Site and saying to ask the user for Allow Interact", () => {
+    const decision = interact(state([]));
+    expect(decision).toMatchObject({ allow: false, code: "NO_CONSENT", site: "example.com", level: "interact" });
+    expect(decision.allow || decision.message).toBe(
+      "no Interact consent for example.com. Ask the user to allow it: they click the QuickBrownFox button " +
+        "in the Firefox toolbar and choose Allow Interact for example.com. Then try again.",
+    );
+  });
+
+  it("never takes Read consent for Interact consent", () => {
+    expect(interact(readGrant("example.com"))).toMatchObject({ code: "NO_CONSENT", level: "interact" });
+  });
+
+  it("implies Read consent: an Interact grant lets the agent read the Site", () => {
+    expect(decide(state([always("example.com")]), { action: "read", tab: userTab("https://www.example.com/") })).toEqual({ allow: true });
+    expect(
+      decide(state([always("example.com")]), { action: "read-tab-info", session: SESSION, tab: userTab("https://example.com/") }),
+    ).toEqual({ allow: true });
+  });
+
+  it("matches a This session grant only for the Session it was given to", () => {
+    const s = state([thisSession("example.com", "s-1")]);
+    expect(interact(s)).toEqual({ allow: true });
+    expect(interact(s, "https://example.com/", OTHER)).toMatchObject({ code: "NO_CONSENT", site: "example.com" });
+  });
+
+  it("lets a This session grant imply Read only for its own Session", () => {
+    const s = state([thisSession("example.com", "s-1")]);
+    expect(decide(s, { action: "read", session: SESSION, tab: userTab() })).toEqual({ allow: true });
+    expect(decide(s, { action: "read", session: OTHER, tab: userTab() })).toMatchObject({ code: "NO_CONSENT", level: "read" });
+    expect(decide(s, { action: "read", tab: userTab() })).toMatchObject({ code: "NO_CONSENT" });
+  });
+
+  it("lets an Always grant cover every Session", () => {
+    expect(interact(state([always("example.com")]), "https://example.com/", OTHER)).toEqual({ allow: true });
+  });
+
+  it("refuses a user tab, another Session's agent tab, or a Session with no group as not an agent tab, whatever the consent", () => {
+    const s = state([always("example.com")]);
+    expect(decide(s, { action: "interact", session: SESSION, tab: userTab() })).toMatchObject({ code: "NOT_AGENT_TAB" });
+    expect(decide(s, { action: "interact", session: SESSION, tab: { url: "https://example.com/", groupId: 9 } })).toMatchObject({
+      code: "NOT_AGENT_TAB",
+    });
+    expect(decide(s, { action: "interact", session: { id: "s-1" }, tab: userTab() })).toMatchObject({ code: "NOT_AGENT_TAB" });
+  });
+
+  it("is never given by Read any site", () => {
+    const decision = interact(state([], { readAnySite: true }));
+    expect(decision).toMatchObject({ allow: false, code: "NO_CONSENT", site: "example.com", level: "interact" });
+  });
+
+  it("is never given on a Blocked site, whatever the grants, and asks for nothing", () => {
+    const decision = interact(state([always("example.com"), thisSession("example.com")], { blocked: ["example.com"] }));
+    expect(decision).toMatchObject({ allow: false, code: "BLOCKED", site: "example.com" });
+  });
+
+  it("refuses pages QuickBrownFox never acts on, the agent tab's blank page included", () => {
+    expect(interact(state([always("mozilla.org")]), "https://addons.mozilla.org/")).toMatchObject({ code: "REFUSED" });
+    expect(interact(state([always("example.com")]), "about:blank")).toMatchObject({ code: "REFUSED" });
+  });
+
+  describe("in a frame (ADR 0006)", () => {
+    const TOP = "https://shop.example/checkout";
+    const interactFrame = (s: PolicyState, frameUrl: string, session: { groupId?: number; id?: string } = SESSION) =>
+      decide(s, { action: "interact-frame", session, tab: { url: TOP, groupId: 7 }, frame: { url: frameUrl } });
+
+    it("acts in a same-Site frame under the top page's Interact consent", () => {
+      expect(interactFrame(state([always("shop.example")]), "https://pay.shop.example/")).toEqual({ allow: true });
+    });
+
+    it("needs the frame's own Site's Interact consent for a frame from another Site", () => {
+      expect(interactFrame(state([always("shop.example")]), "https://pay.example/")).toMatchObject({
+        allow: false,
+        code: "NO_CONSENT",
+        site: "pay.example",
+        level: "interact",
+      });
+      expect(interactFrame(state([always("shop.example"), { site: "pay.example", level: "read" }]), "https://pay.example/")).toMatchObject({
+        code: "NO_CONSENT",
+        site: "pay.example",
+      });
+      expect(interactFrame(state([always("shop.example"), always("pay.example")]), "https://pay.example/")).toEqual({ allow: true });
+    });
+
+    it("says that a frame on the page shows the Site", () => {
+      const decision = interactFrame(state([always("shop.example")]), "https://pay.example/");
+      expect(decision.allow || decision.message).toMatch(/^no Interact consent for pay\.example, which a frame on this page shows\./);
+    });
+
+    it("needs the top page's Interact consent too, and an agent tab", () => {
+      expect(interactFrame(state([always("pay.example")]), "https://pay.example/")).toMatchObject({ code: "NO_CONSENT", site: "shop.example" });
+      expect(interactFrame(state([always("shop.example"), always("pay.example")]), "https://pay.example/", OTHER)).toMatchObject({
+        code: "NOT_AGENT_TAB",
+      });
+    });
+
+    it("matches This session grants for the frame's Site only in their own Session", () => {
+      const s = state([always("shop.example"), thisSession("pay.example", "s-1")]);
+      expect(interactFrame(s, "https://pay.example/")).toEqual({ allow: true });
+      expect(
+        decide(s, { action: "interact-frame", session: OTHER, tab: { url: TOP, groupId: 9 }, frame: { url: "https://pay.example/" } }),
+      ).toMatchObject({ code: "NO_CONSENT", site: "pay.example" });
+    });
+
+    it("never acts in a frame from a Blocked site, nor with Read any site alone", () => {
+      expect(interactFrame(state([always("shop.example"), always("pay.example")], { blocked: ["pay.example"] }), "https://pay.example/")).toMatchObject({
+        code: "BLOCKED",
+        site: "pay.example",
+      });
+      expect(interactFrame(state([always("shop.example")], { readAnySite: true }), "https://pay.example/")).toMatchObject({
+        code: "NO_CONSENT",
+        site: "pay.example",
+      });
+    });
+  });
+});

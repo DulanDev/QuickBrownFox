@@ -2,6 +2,9 @@
 import { useState, type ReactNode } from "react";
 import { CircleCheck, CircleDashed, TriangleAlert, type LucideIcon } from "lucide-react";
 
+/** A Session's id, cut short as the popup shows it. */
+export const shortSession = (id: string) => id.slice(0, 8);
+
 /** A section of the popup, named by its heading. */
 export function Section({ id, title, urgent, children }: { id: string; title: string; urgent?: boolean; children: ReactNode }) {
   return (

@@ -1,6 +1,6 @@
 /** The Audit log section: the newest calls agents made, newest first. */
 import { describeResult, type AuditView } from "../audit-view.ts";
-import { Section } from "./ui.tsx";
+import { Section, shortSession } from "./ui.tsx";
 
 const time = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
 const day = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
@@ -13,7 +13,6 @@ function when(at: number): string {
 }
 
 /** The first characters of a Session's id ("s-" and 6 hex digits): enough to tell one App's Sessions apart. */
-const shortSession = (id: string) => id.slice(0, 8);
 
 export function Audit({ audit }: { audit?: AuditView }) {
   const entries = audit?.entries ?? [];
