@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Controls</title>
+    <style>
+      /* A custom checkbox: the input takes no room and shows nothing, its label draws the box. */
+      .fancy input { position: absolute; opacity: 0; width: 0; height: 0; margin: 0; }
+      .fancy .box { display: inline-block; width: 1em; height: 1em; border: 1px solid; }
+      .fancy input:checked + .box { background: black; }
+      [role="checkbox"], [role="switch"] { display: inline-block; padding: 4px; border: 1px solid; cursor: pointer; }
+    </style>
+  </head>
+  <body>
+    <h1>Controls</h1>
+    <p id="status">Nothing yet</p>
+
+    <label>Colour
+      <select id="colour">
+        <option value="r">Red</option>
+        <option value="g">Green</option>
+        <option value="b">Blue</option>
+        <option value="x" disabled>Sold out</option>
+      </select>
+    </label>
+
+    <label>Toppings
+      <select id="toppings" multiple>
+        <option>Cheese</option>
+        <option value="ham">Ham</option>
+        <option>Olives</option>
+      </select>
+    </label>
+
+    <label><input type="checkbox" id="terms"> Terms</label>
+
+    <fieldset>
+      <legend>Size</legend>
+      <label><input type="radio" name="size" value="small" checked> Small</label>
+      <label><input type="radio" name="size" value="large"> Large</label>
+    </fieldset>
+
+    <div role="checkbox" id="remember" aria-checked="false" tabindex="0">Remember me</div>
+    <div role="switch" id="dark" aria-checked="true" tabindex="0">Dark mode</div>
+    <!-- A widget that shows its new state a moment after the click, as a framework's render would. -->
+    <div role="switch" id="alerts" aria-checked="false" tabindex="0">Alerts</div>
+
+    <label class="fancy"><input type="checkbox" id="news"><span class="box"></span> Newsletter</label>
+
+    <button id="go">Go</button>
+
+    <script>
+      const status = document.getElementById("status");
+      const show = (text) => (status.textContent = text);
+      const on = (id, type, handler) => document.getElementById(id).addEventListener(type, handler);
+
+      // Each change, as the page's own handlers see it.
+      const changes = [];
+      const record = (text) => {
+        changes.push(text);
+        show(changes.join("; "));
+      };
+      on("colour", "input", (e) => record(`colour input ${e.target.value}`));
+      on("colour", "change", (e) => record(`colour change ${e.target.value}`));
+      on("toppings", "change", (e) => record(`toppings ${[...e.target.selectedOptions].map((o) => o.value).join(",")}`));
+      for (const id of ["terms", "news"]) on(id, "change", (e) => record(`${id} ${e.target.checked}`));
+      for (const radio of document.querySelectorAll("[name=size]")) radio.addEventListener("change", (e) => record(`size ${e.target.value}`));
+      for (const id of ["remember", "dark"]) {
+        on(id, "click", (e) => {
+          const box = e.currentTarget;
+          box.setAttribute("aria-checked", String(box.getAttribute("aria-checked") !== "true"));
+          record(`${id} ${box.getAttribute("aria-checked")}`);
+        });
+      }
+      on("alerts", "click", (e) => {
+        const box = e.currentTarget;
+        queueMicrotask(() => Promise.resolve().then(() => {
+          box.setAttribute("aria-checked", String(box.getAttribute("aria-checked") !== "true"));
+          record(`alerts ${box.getAttribute("aria-checked")}`);
+        }));
+      });
+    </script>
+  </body>
+</html>
