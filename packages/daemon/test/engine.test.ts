@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createRegistry, type CommandSpec } from "../src/commands.ts";
 import { Session } from "../src/session.ts";
 import { BROWSER_TOOL, callTool, MAX_OUTPUT_CHARS, type EngineOptions } from "../src/engine.ts";
@@ -55,8 +55,28 @@ function fixture() {
       },
     },
   ];
+  const session = new Session("Test App");
+  specs.push(
+    {
+      name: "slow",
+      summary: "Take this long, on the system clock.",
+      args: [{ name: "ms", required: true }],
+      async run(_, { args: [ms] }) {
+        ran.push(`slow ${ms}`);
+        vi.setSystemTime(Date.now() + Number(ms));
+      },
+    },
+    {
+      name: "leave",
+      summary: "The App disconnects while this step runs.",
+      async run() {
+        ran.push("leave");
+        session.ended = true;
+      },
+    },
+  );
   const commands = createRegistry(specs);
-  const engine = { extension: () => undefined, extensionPort: 1234, session: new Session("Test App") };
+  const engine = { extension: () => undefined, extensionPort: 1234, session };
   const browser = async (text: string, options: EngineOptions = {}) => {
     const reply = await callTool(engine, BROWSER_TOOL.name, { commands: text }, { commands, ...options });
     return { text: reply.content.map((c) => c.text).join(""), isError: reply.isError === true };
@@ -192,6 +212,49 @@ describe("help", () => {
     const text = reply.content[0]!.text;
     expect(text).toMatch(/^  status +Check/m);
     expect(text).toMatch(/Usage: status$/m);
+  });
+});
+
+describe("time limits", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("starts no step after the call's limit, and says what did not run", async () => {
+    vi.useFakeTimers();
+    const { ran, browser } = fixture();
+
+    const reply = await browser("slow 40\nslow 59\necho late\nnoop", { maxCallMs: 100 });
+
+    expect(ran).toEqual(["slow 40", "slow 59", "echo late", "noop"]);
+    expect(reply.isError).toBe(false);
+
+    ran.length = 0;
+    const capped = await browser("slow 60\nslow 40\necho late\nnoop", { maxCallMs: 100 });
+
+    expect(ran).toEqual(["slow 60", "slow 40"]);
+    expect(capped.isError).toBe(true);
+    expect(capped.text).toBe(
+      "✓ slow 60\n✓ slow 40\n✗ the call ran for its limit of 0.1 s. 2 steps did not run.\n" +
+        "Send the rest in another call.",
+    );
+  });
+
+  it("lets a call run for two minutes by default", async () => {
+    vi.useFakeTimers();
+    const { ran, browser } = fixture();
+
+    const reply = await browser("slow 119000\nnoop\nslow 1000\nnoop");
+
+    expect(ran).toEqual(["slow 119000", "noop", "slow 1000"]);
+    expect(reply.text).toMatch(/limit of 120 s\. 1 step did not run\./);
+  });
+
+  it("starts no more steps once the App has disconnected", async () => {
+    const { ran, browser } = fixture();
+
+    const reply = await browser("echo a\nleave\necho b\nnoop");
+
+    expect(ran).toEqual(["echo a", "leave"]);
+    expect(reply.text).toMatch(/✗ the App disconnected\. 2 steps did not run\.$/);
   });
 });
 
