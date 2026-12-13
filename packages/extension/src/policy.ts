@@ -59,6 +59,11 @@ export interface SessionFacts {
    * open. One of them no longer in the group was taken over by the user.
    */
   agentTabIds?: readonly number[];
+  /**
+   * Tabs in popup windows that the Session's agent tabs opened, such as a
+   * sign-in popup. A popup window's tab cannot join a group, so these are its agent tabs too.
+   */
+  popupTabIds?: readonly number[];
 }
 
 export type PolicyRequest =
@@ -281,8 +286,9 @@ function refuseUrl(url: string): Decision | undefined {
   return undefined;
 }
 
-/** Whether `tab` is one of the Session's agent tabs: it is in the Session's agent tab group. */
+/** Whether `tab` is one of the Session's agent tabs: it is in the Session's agent tab group, or a popup one of them opened. */
 export function isAgentTab(session: SessionFacts, tab: TabFacts): boolean {
+  if (tab.id !== undefined && session.popupTabIds?.includes(tab.id)) return true;
   return session.groupId !== undefined && tab.groupId === session.groupId;
 }
 

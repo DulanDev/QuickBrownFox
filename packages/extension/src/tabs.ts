@@ -98,6 +98,8 @@ export class AgentTabs {
    * One that has left the group was taken over by the user.
    */
   private readonly agentTabIds = new Map<string, Set<number>>();
+  /** Each live Session's tabs in popup windows that its agent tabs opened: they cannot join a group. */
+  private readonly popupTabIds = new Map<string, Set<number>>();
   /** Tabs a page opened from an agent tab, until they are in their group. */
   private readonly joining = new Map<number, Promise<void>>();
   /** Settles when the agent tab being opened, if any, is in its group. */
@@ -106,7 +108,7 @@ export class AgentTabs {
   constructor(private readonly consent: Consent) {
     onTabOpened((opened) => this.joinOpenerGroup(opened));
     browser.tabs.onRemoved.addListener((tabId) => {
-      for (const tabs of this.agentTabIds.values()) tabs.delete(tabId);
+      for (const tabs of [...this.agentTabIds.values(), ...this.popupTabIds.values()]) tabs.delete(tabId);
     });
   }
 
@@ -117,24 +119,39 @@ export class AgentTabs {
    * Queued like opening an agent tab, so an ending Session cannot lose it.
    */
   private joinOpenerGroup({ sourceTabId, tabId }: OpenedTab): void {
-    const joined = this.opening.then(async () => {
-      const source = await getTab(sourceTabId);
-      const owner = [...this.groups].find(([, groupId]) => source?.groupId !== undefined && groupId === source.groupId);
-      if (owner === undefined) return;
-      const [sessionId, groupId] = owner;
-      try {
-        // Firefox moves the tab into the group's window, if it opened in another.
-        await browser.tabs.group({ tabIds: [tabId], groupId });
+    const joined = (async () => {
+      // Most tabs are opened from the user's own tabs: those need no wait in the queue.
+      if (this.openerSession(await getTab(sourceTabId)) === undefined) return;
+      const join = this.opening.then(async () => {
+        // Asked again in the queue: the Session may have ended while this waited.
+        const sessionId = this.openerSession(await getTab(sourceTabId));
+        const groupId = sessionId === undefined ? undefined : this.groups.get(sessionId);
+        const opened = await getTab(tabId);
+        if (sessionId === undefined || groupId === undefined || opened === undefined) return;
+        if ((await browser.windows.get(opened.windowId!)).type === "popup") {
+          // Moving it to the group's window would end the popup, and with it the flow it is for.
+          this.popupTabIds.set(sessionId, (this.popupTabIds.get(sessionId) ?? new Set()).add(tabId));
+        } else {
+          // Firefox moves the tab into the group's window, if it opened in another.
+          await browser.tabs.group({ tabIds: [tabId], groupId });
+        }
         this.agentTabIds.get(sessionId)?.add(tabId);
-      } catch (error) {
-        // The tab may be gone already, or be in a window that cannot give it up.
-        console.warn("QuickBrownFox could not put an opened tab in its agent tab group", error);
-      }
-    });
-    const settled = joined.catch(() => {});
-    this.opening = settled;
-    this.joining.set(tabId, settled);
-    void settled.then(() => this.joining.delete(tabId));
+      });
+      this.opening = join.catch(() => {});
+      await join;
+    })().catch((error: unknown) => console.warn("QuickBrownFox could not make an opened tab an agent tab", error));
+    // Set before any action's watch hears of the tab: this listener was added first, when AgentTabs was made.
+    this.joining.set(tabId, joined);
+    void joined.then(() => this.joining.delete(tabId));
+  }
+
+  /** The live Session whose agent tab `source` is, if it is one: in its group, or a popup one of them opened. */
+  private openerSession(source: browser.tabs.Tab | undefined): string | undefined {
+    if (source === undefined) return undefined;
+    for (const [sessionId, groupId] of this.groups) {
+      if (source.groupId === groupId || this.popupTabIds.get(sessionId)?.has(source.id!)) return sessionId;
+    }
+    return undefined;
   }
 
   /**
@@ -145,6 +162,7 @@ export class AgentTabs {
     const ended = this.opening.then(async () => {
       this.groups.delete(session.id);
       this.agentTabIds.delete(session.id);
+      this.popupTabIds.delete(session.id);
       await this.consent.endSession(session.id);
     });
     this.opening = ended;
@@ -155,6 +173,7 @@ export class AgentTabs {
   endAllSessions(): void {
     this.groups.clear();
     this.agentTabIds.clear();
+    this.popupTabIds.clear();
     void this.consent.endAllSessions();
   }
 
@@ -608,10 +627,10 @@ export class AgentTabs {
    */
   private async check(session: SessionRef, request: PolicyCheck): Promise<Decision> {
     const facts = await this.sessionFacts(session);
-    const decision = decide(
-      await this.consent.state(),
-      "tab" in request ? ({ ...request, session: facts, tab: tabFacts(request.tab) } as PolicyRequest) : request,
-    );
+    const tab = "tab" in request ? tabFacts(request.tab) : undefined;
+    // A tab the user dragged into the group is an agent tab too: once it leaves, it was taken over.
+    if (tab?.id !== undefined && isAgentTab(facts, tab)) this.agentTabIds.get(session.id)?.add(tab.id);
+    const decision = decide(await this.consent.state(), "tab" in request ? ({ ...request, session: facts, tab } as PolicyRequest) : request);
     // Only a Site the user could allow becomes a request: never a Blocked one.
     if (!decision.allow && decision.code === ErrorCodes.noConsent && decision.site !== undefined) {
       await this.consent.request(decision.site, decision.level ?? "read", session);
@@ -622,7 +641,8 @@ export class AgentTabs {
   private async sessionFacts(session: SessionRef): Promise<SessionFacts> {
     const groupId = await this.liveGroup(session);
     const agentTabIds = [...(this.agentTabIds.get(session.id) ?? [])];
-    return groupId === undefined ? { id: session.id, agentTabIds } : { groupId, id: session.id, agentTabIds };
+    const popupTabIds = [...(this.popupTabIds.get(session.id) ?? [])];
+    return { ...(groupId !== undefined ? { groupId } : {}), id: session.id, agentTabIds, popupTabIds };
   }
 
   /** The Session's group, if the user hasn't closed it. */
@@ -677,7 +697,7 @@ export class AgentTabs {
         this.groups.set(session.id, groupId);
         // The adopted group's tabs are the Session's agent tabs now.
         const inGroup = (await browser.tabs.query({})).filter((t) => t.groupId === groupId).map((t) => t.id!);
-        this.agentTabIds.set(session.id, new Set(inGroup));
+        this.agentTabIds.set(session.id, new Set([...(this.agentTabIds.get(session.id) ?? []), ...inGroup]));
       }
     }
     const windowId = groupId === undefined ? undefined : (await browser.tabGroups.get(groupId)).windowId;
@@ -756,7 +776,11 @@ function enforce(decision: Decision): void {
 }
 
 function tabFacts(tab: browser.tabs.Tab): TabFacts {
-  return { ...(tab.id !== undefined ? { id: tab.id } : {}), url: tab.url ?? "about:blank", ...(tab.groupId !== undefined && tab.groupId !== -1 ? { groupId: tab.groupId } : {}) };
+  return {
+    ...(tab.id !== undefined ? { id: tab.id } : {}),
+    url: tab.url ?? "about:blank",
+    ...(tab.groupId !== undefined && tab.groupId !== -1 ? { groupId: tab.groupId } : {}),
+  };
 }
 
 async function getTab(tabId: number): Promise<browser.tabs.Tab | undefined> {

@@ -66,6 +66,20 @@ describe("tabs opened from an agent tab", () => {
     await expect.poll(async () => (await firefox.tabs()).find((t) => t.url === a)?.group).toBe(GROUP);
   });
 
+  it("makes the tab of a sign-in popup window an agent tab, and leaves it in its window", async () => {
+    const { app, firefox, harness } = await onPage();
+    const popup = harness.siteUrl("qbf.test", "/nav/b.html?signin");
+
+    const reply = await app.browser(`click getByRole('button', {name: 'Sign in with a popup'})`);
+
+    // A popup window's tab cannot join a group, so it stays out of it, but the agent can act there.
+    expect(reply.text).toMatch(new RegExp(`\\nopened tab \\d+ \\(agent[^\\n]*${escape(popup)}$`));
+    const { id } = await listed(app, popup);
+    const there = await app.browser(`tab select ${id}\nget text h1\nreload`);
+    expect(there.isError, there.text).toBe(false);
+    expect((await firefox.tabs()).find((t) => t.url === popup)).toBeDefined();
+  });
+
   it("never puts a tab the user opens from their own tab in a group", async () => {
     const { app, firefox, harness, url } = await onPage();
     const b = harness.siteUrl("qbf.test", "/nav/b.html");
@@ -74,7 +88,11 @@ describe("tabs opened from an agent tab", () => {
     await firefox.clickLink("Page B in a new tab");
 
     await expect.poll(async () => (await firefox.tabs()).some((t) => t.url === b)).toBe(true);
-    expect((await firefox.tabs()).find((t) => t.url === b)).not.toHaveProperty("group");
+    // Joining a group takes a moment: make sure it does not happen.
+    for (const deadline = Date.now() + 1_500; Date.now() < deadline; ) {
+      expect((await firefox.tabs()).find((t) => t.url === b)).not.toHaveProperty("group");
+      await new Promise((r) => setTimeout(r, 100));
+    }
     expect((await listed(app, b)).line).not.toMatch(/\(agent/);
   });
 });

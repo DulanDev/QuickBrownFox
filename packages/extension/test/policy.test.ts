@@ -99,6 +99,24 @@ describe("tabs the user took back (ADR 0002)", () => {
   });
 });
 
+describe("popup windows that agent tabs opened", () => {
+  // Tab 6 is a sign-in popup an agent tab opened: a popup window's tab cannot join a group.
+  const session = { groupId: 7, id: "s-1", agentTabIds: [6], popupTabIds: [6] };
+  const popupTab = { id: 6, url: "https://example.com/signin" };
+  const interactAlways: PolicyState = { grants: [{ site: "example.com", level: "interact" }], blocked: [] };
+
+  it("counts the popup's tab as one of the Session's agent tabs", () => {
+    expect(decide(interactAlways, { action: "interact", session, tab: popupTab })).toEqual({ allow: true });
+    expect(decide(noGrants, { action: "read-tab-info", session, tab: popupTab })).toEqual({ allow: true });
+  });
+
+  it("never for another Session", () => {
+    expect(decide(interactAlways, { action: "interact", session: { groupId: 8, id: "s-2" }, tab: popupTab })).toMatchObject({
+      code: "NOT_AGENT_TAB",
+    });
+  });
+});
+
 describe("close", () => {
   const close = (state: PolicyState, session: { groupId?: number }, tab: { url: string; groupId?: number }) =>
     decide(state, { action: "close", session, tab });
