@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Keys</title>
+  </head>
+  <body>
+    <h1>Keys</h1>
+    <p id="status">Nothing yet</p>
+
+    <!-- An autocomplete: suggestions follow the text, one input event at a time; arrows move through them. -->
+    <label>Fruit <input id="fruit" role="combobox" aria-controls="fruits" aria-expanded="false" autocomplete="off"></label>
+    <ul id="fruits" role="listbox" aria-label="Fruits" hidden></ul>
+    <p id="fruit-keys">keys: 0</p>
+
+    <form id="search">
+      <label>Query <input name="query"></label>
+      <label>Page <input name="page" value="1"></label>
+      <button>Search</button>
+    </form>
+
+    <label>Notes <textarea id="notes" maxlength="20"></textarea></label>
+
+    <button id="open-menu" type="button" aria-haspopup="menu">Menu</button>
+    <div id="menu" role="menu" aria-label="Actions" hidden>
+      <div role="menuitem">Copy</div>
+      <div role="menuitem">Paste</div>
+    </div>
+
+    <script>
+      const status = document.getElementById("status");
+      const show = (text) => (status.textContent = text);
+
+      const FRUITS = ["Apple", "Apricot", "Banana", "Blueberry", "Cherry"];
+      const fruit = document.getElementById("fruit");
+      const list = document.getElementById("fruits");
+      let keys = 0;
+      let active = -1;
+      fruit.addEventListener("keydown", (event) => {
+        if (event.key.length === 1) document.getElementById("fruit-keys").textContent = `keys: ${++keys}`;
+        const options = [...list.children];
+        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+          event.preventDefault();
+          active = Math.max(0, Math.min(options.length - 1, active + (event.key === "ArrowDown" ? 1 : -1)));
+          options.forEach((o, i) => o.setAttribute("aria-selected", String(i === active)));
+          show(`active: ${options[active]?.textContent ?? "none"}`);
+        } else if (event.key === "Escape") {
+          list.hidden = true;
+          fruit.setAttribute("aria-expanded", "false");
+          show("suggestions closed");
+        }
+      });
+      fruit.addEventListener("input", () => {
+        const text = fruit.value.toLowerCase();
+        const matches = text === "" ? [] : FRUITS.filter((f) => f.toLowerCase().startsWith(text));
+        list.replaceChildren(...matches.map((f) => Object.assign(document.createElement("li"), { role: "option", textContent: f })));
+        list.querySelectorAll("li").forEach((li) => li.setAttribute("role", "option"));
+        list.hidden = matches.length === 0;
+        fruit.setAttribute("aria-expanded", String(!list.hidden));
+        active = -1;
+      });
+
+      document.getElementById("search").addEventListener("submit", (event) => {
+        event.preventDefault();
+        show(`searched for ${new FormData(event.target).get("query")}`);
+      });
+
+      const menu = document.getElementById("menu");
+      document.getElementById("open-menu").addEventListener("click", () => {
+        menu.hidden = false;
+        show("menu open");
+      });
+      document.addEventListener("keydown", (event) => {
+        if (event.key === "Escape" && !menu.hidden) {
+          menu.hidden = true;
+          show("menu closed");
+        }
+      });
+    </script>
+  </body>
+</html>

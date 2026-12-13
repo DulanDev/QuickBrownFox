@@ -10,6 +10,8 @@ import {
   MAX_FIND_QUERY_CHARS,
   MAX_SELECT_OPTIONS,
   MAX_TYPED_CHARS,
+  KEY_NAMES_HELP,
+  parseKey,
   RpcError,
   type HistoryAction,
   type ListedTab,
@@ -506,8 +508,8 @@ const setChecked = (checked: boolean): CommandSpec => {
 };
 
 /** What every command that types text says about it in its help. */
-const TYPED_TEXT_HELP =
-  "The text is never echoed: not in the step's line, which shows `✓ fill e5`, not in any error, and not\n" +
+const typedTextHelp = (name: string) =>
+  `The text is never echoed: not in the step's line, which shows \`✓ ${name} e5\`, not in any error, and not\n` +
   "in the user's audit log. Where it would show, such as in a URL a form sent with GET, it shows as ***.\n" +
   `Quote text with spaces or a leading "-". At most ${MAX_TYPED_CHARS.toLocaleString("en-US")} characters.`;
 
@@ -526,7 +528,7 @@ const fill: CommandSpec = {
     "with values such as 2024-12-31 or 13:45), textareas and contenteditable editors. A field that is not\n" +
     "one of these, is read-only, or rejects the text (a number field given words) fails with WRONG_ELEMENT.\n" +
     "For a key-by-key typist such as an autocomplete, use `type`.\n\n" +
-    `${TYPED_TEXT_HELP}\n\n` +
+    `${typedTextHelp("fill")}\n\n` +
     "It checks the field is visible and enabled, waiting up to 3 s, but not that it is uncovered: a\n" +
     "styled field often sits under its own floating label.\n\n" +
     `${ACTION_RULES}\n\n${AFTER_ACTION_HELP}\n\n${SEE_TARGETS}`,
@@ -543,6 +545,71 @@ const fill: CommandSpec = {
     const tabId = engine.session.requireTab();
     const params = { tabId, target: toTarget(engine.session, tabId, target!), text, ...(flags.submit === true ? { submit: true } : {}) };
     return describeSideEffects(await callTab<ActionResult>(engine, ExtensionMethods.fill, params));
+  },
+};
+
+const type: CommandSpec = {
+  name: "type",
+  summary: "Type text into a field key by key, as a user would, so that autocompletes and keyboard widgets react.",
+  details:
+    'type e5 "new y"   focuses the field and types each character at the end of what it holds: for each one\n' +
+    "                  keydown, keypress, beforeinput, input and keyup, then change once at the end. An\n" +
+    "                  autocomplete shows its suggestions as it would for a user. To replace the text\n" +
+    "                  instead, use `fill`, which is quicker; `fill e5 \"\"` empties a field first.\n" +
+    "Works on text inputs (text, search, email, url, tel, password), textareas and contenteditable editors.\n" +
+    "A number or date field takes its value whole: use `fill` for those. Use `press` for Enter, Tab and\n" +
+    "other keys that aren't text.\n\n" +
+    `${typedTextHelp("type")}\n\n` +
+    "It checks the field is visible and enabled, waiting up to 3 s, but not that it is uncovered.\n\n" +
+    `${ACTION_RULES}\n\n${AFTER_ACTION_HELP}\n\n${SEE_TARGETS}`,
+  args: [
+    { name: "target", required: true },
+    { name: "text", required: true, secret: true },
+  ],
+  check({ args: [target, text] }) {
+    checkTarget("type", target!);
+    checkTyped("type", text!);
+  },
+  async run({ engine }, { args: [target, text] }) {
+    const tabId = engine.session.requireTab();
+    return describeSideEffects(await callTab<ActionResult>(engine, ExtensionMethods.type, { tabId, target: toTarget(engine.session, tabId, target!), text }));
+  },
+};
+
+const press: CommandSpec = {
+  name: "press",
+  summary: "Press a key, or a key with modifiers, on an element or on the focused one.",
+  details:
+    "press Enter        presses Enter on the element that has focus (the page itself if none has).\n" +
+    "press e5 Tab       focuses e5 first, then presses Tab.\n" +
+    "press Control+a    a key with modifiers held.\n" +
+    "The page gets keydown, keypress (for a key that types) and keyup. Since these are synthetic, the\n" +
+    "browser does not act on them itself, so QuickBrownFox does what the key would do, unless the page\n" +
+    "cancels the keydown: Enter submits a text field's form (as fill --submit does), adds a line in a\n" +
+    "textarea or editor, and activates a focused link or button; Space activates a button, checkbox or\n" +
+    "radio; Tab and Shift+Tab move focus in the page's tab order, tabindex included, skipping disabled\n" +
+    "and hidden fields, and wrapping at the ends; Backspace and Delete delete in a field; ArrowLeft,\n" +
+    "ArrowRight, Home and End move the caret in a field; Control+a (or Meta+a) selects a field's text;\n" +
+    "a character key types it. Other keys, such as Escape and the arrows elsewhere, only send their\n" +
+    "events: menus and listboxes that listen for them react. Without a target, focus inside a frame\n" +
+    "can't be followed: name the element in the frame instead.\n\n" +
+    `${KEY_NAMES_HELP}\n\n` +
+    "An unknown key name fails before any step of the call runs. The key shows in the step's line and the\n" +
+    "user's audit log: type text with `type`, which never echoes it.\n\n" +
+    `${ACTION_RULES}\n\n${AFTER_ACTION_HELP}\n\n${SEE_TARGETS}`,
+  args: [{ name: "target or key", required: true }, { name: "key" }],
+  check({ args }) {
+    const [target, key] = args.length === 2 ? args : [undefined, args[0]];
+    if (target !== undefined) checkTarget("press", target);
+    if (parseKey(key!) === undefined) {
+      throw new ParseError(`press: unknown key "${key}". Run \`help press\` for the key names.`);
+    }
+  },
+  async run({ engine }, { args }) {
+    const [target, key] = args.length === 2 ? args : [undefined, args[0]];
+    const tabId = engine.session.requireTab();
+    const params = { tabId, key, ...(target === undefined ? {} : { target: toTarget(engine.session, tabId, target) }) };
+    return describeSideEffects(await callTab<ActionResult>(engine, ExtensionMethods.press, params));
   },
 };
 
@@ -670,5 +737,7 @@ export const COMMANDS: Registry = createRegistry([
   setChecked(true),
   setChecked(false),
   fill,
+  type,
+  press,
   tab,
 ]);
