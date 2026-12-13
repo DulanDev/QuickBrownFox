@@ -20,13 +20,15 @@ import type { PopupNotice, PopupRequest } from "./popup-messages.ts";
 /** Tell an open popup; with none open there is nobody to tell. */
 const notifyPopup = (notice: PopupNotice) => browser.runtime.sendMessage(notice).catch(() => {});
 
+// Consent draws the badge, which shows Stop first. Each refers to the other only once both exist:
+// Stop calls back after an await or a press, and Consent asks Stop only after its own await.
 const stop = new Stop((stopped) => {
   void consent.showBadge();
   notifyPopup({ type: "stop-changed", stopped });
 });
 const consent = new Consent(
   (view: ConsentView) => notifyPopup({ type: "consent-changed", consent: view }),
-  () => stop.stopped,
+  () => stop.isStopped(),
 );
 const tabs = new AgentTabs(consent);
 const audit = new AuditLog(() => notifyPopup({ type: "audit-changed" }));
@@ -106,12 +108,12 @@ browser.runtime.onMessage.addListener((message: PopupRequest, sender) => {
       return consent.setReadAnySite(message.mode).then(() => consent.view());
     case "audit":
       return audit.latest(AUDIT_SHOWN);
-    case "stopped":
-      return Promise.resolve(stop.stopped);
+    case "stop-state":
+      return stop.isStopped();
     case "stop":
-      return stop.stop().then(() => stop.stopped);
+      return stop.stop().then(() => stop.isStopped());
     case "resume":
-      return stop.resume().then(() => stop.stopped);
+      return stop.resume().then(() => stop.isStopped());
     default:
       return undefined;
   }

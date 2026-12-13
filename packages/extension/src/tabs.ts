@@ -115,6 +115,8 @@ export class AgentTabs {
     const existing = tabId === undefined ? undefined : await getTab(tabId);
     const reusable = existing && isAgentTab(await this.sessionFacts(session), tabFacts(existing));
     const tab = reusable ? existing : await this.openAgentTab(session);
+    // Ask again before loading: the user may have pressed Stop, or blocked the Site, meanwhile.
+    enforce(await this.check(session, { action: "navigate", url }));
     await loadAfter(tab.id!, () => browser.tabs.update(tab.id!, { url }));
     return this.landedOn(session, tab.id!);
   }

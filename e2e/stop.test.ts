@@ -28,7 +28,7 @@ describe("Stop", () => {
   it("fails a step that is still running, at once", async () => {
     const { app, firefox, harness } = await pairedApp();
     // A page that never arrives: the goto would wait for it for 30 seconds.
-    const running = app.browser(`goto ${harness.fixtureUrl("hang")}`);
+    const running = app.browser(`goto ${harness.fixtureUrl("/hang")}`);
     await new Promise((r) => setTimeout(r, 500));
 
     const pressed = Date.now();
@@ -107,5 +107,25 @@ describe("Stop", () => {
     const text = await (await firefox.openPopup()).waitForText(/tab list · no Site/);
     expect(text).toMatch(/Test App · Session s-[0-9a-f]{6}\ntab list · no Site · refused: Stopped by the user/);
     expect(text).toContain(`goto ${url} · qbf.test · refused: Stopped by the user`);
+  });
+
+  it("lasts across a restart of Firefox, until Resume", async () => {
+    harness = await startHarness();
+    const profileDir = await harness.tempDir("qbf-profile-");
+    const first = await harness.launchFirefox({ profileDir });
+    const app = await harness.connectApp("Test App");
+    await pairThroughPopup(app, first);
+    await pressStop(first);
+
+    await first.exit();
+    const second = await harness.launchFirefox({ profileDir });
+    const reply = await app.waitForBrowser("tab list", (r) => !/not (connected|paired)/i.test(r.text));
+
+    expect(reply.text).toMatch(STOPPED);
+    await expect.poll(() => second.badgeText()).toBe("STOP");
+    const popup = await second.openPopup();
+    await popup.click("Resume");
+    await popup.waitForText(/^Stop all agents$/m);
+    expect((await app.browser("tab list")).isError).toBe(false);
   });
 });

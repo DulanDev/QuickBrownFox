@@ -14,7 +14,7 @@ export type PopupRequest =
   | { type: "unblock"; site: string }
   | { type: "read-any-site"; mode: ReadAnySite }
   | { type: "audit" }
-  | { type: "stopped" }
+  | { type: "stop-state" }
   | { type: "stop" }
   | { type: "resume" };
 

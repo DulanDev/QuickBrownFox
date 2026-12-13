@@ -46,7 +46,7 @@ export class Consent {
   constructor(
     private readonly onChange: (view: ConsentView) => void,
     /** Whether the user pressed Stop: the policy refuses everything, and the badge says so. */
-    private readonly isStopped: () => boolean = () => false,
+    private readonly isStopped: () => Promise<boolean> = async () => false,
   ) {
     // A saved Read any site shows on the badge from the start.
     this.loaded = this.load().then(() => this.showBadge());
@@ -55,7 +55,8 @@ export class Consent {
   /** The state the policy decides from. */
   async state(): Promise<PolicyState> {
     await this.loaded;
-    return { grants: [...this.grants], blocked: [...this.blocked], readAnySite: this.readAnySite !== "off", stopped: this.isStopped() };
+    const stopped = await this.isStopped();
+    return { grants: [...this.grants], blocked: [...this.blocked], readAnySite: this.readAnySite !== "off", stopped };
   }
 
   async view(): Promise<ConsentView> {
@@ -165,7 +166,7 @@ export class Consent {
 
   /** The badge: STOP while stopped, else the number of pending requests, else ANY while Read any site is on. */
   async showBadge(): Promise<void> {
-    if (this.isStopped()) {
+    if (await this.isStopped()) {
       await browser.browserAction.setBadgeText({ text: "STOP" });
       await browser.browserAction.setTitle({ title: "QuickBrownFox: stopped. Agents can do nothing until you press Resume." });
       return;

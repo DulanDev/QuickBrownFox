@@ -301,7 +301,7 @@ export const ErrorCodes = {
   stopped: "STOPPED",
 } as const;
 
-/** How a call refused or cut short by Stop fails: it starts "Stopped by the user", as the spec says. */
+/** How a call refused or cut short by Stop fails. It starts "Stopped by the user", so the agent can tell the user why. */
 export const STOPPED_MESSAGE =
   "Stopped by the user. They pressed Stop in QuickBrownFox, and every call fails until they press Resume. Tell the user, and don't retry until they say so.";
 

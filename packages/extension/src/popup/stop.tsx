@@ -10,7 +10,7 @@ export function StopControl({ stopped, show }: { stopped: boolean; show: (stoppe
   useEffect(() => setBusy(false), [stopped]);
   const press = (type: "stop" | "resume") => {
     setBusy(true);
-    void ask<boolean>({ type }).then(show);
+    ask<boolean>({ type }).then(show, () => setBusy(false));
   };
   return (
     <Section id="stop" title={stopped ? "Stopped" : "Stop"} urgent={stopped}>

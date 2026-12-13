@@ -42,7 +42,7 @@ export function useBackground(): PopupState {
     void ask<LinkStatus>({ type: "status" }).then(setStatus);
     void ask<ConsentView>({ type: "consent" }).then(setConsent);
     refreshAudit();
-    void ask<boolean>({ type: "stopped" }).then(setStopped);
+    void ask<boolean>({ type: "stop-state" }).then(setStopped);
     return () => browser.runtime.onMessage.removeListener(listener);
   }, []);
 

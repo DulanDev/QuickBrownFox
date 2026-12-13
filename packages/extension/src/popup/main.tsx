@@ -3,7 +3,8 @@
  * and un-pairs. It lists agents' requests to read a Site, with Allow Read and
  * Deny, the Read any site switch, the Sites agents may read, each with Revoke,
  * the Blocked sites, each with Unblock, and the newest entries of the audit
- * log. The Stop group halts every agent, and Resume lets them carry on. All state lives in the background page; this only shows it.
+ * log. The Stop group halts every agent, and Resume lets them carry on. All
+ * state lives in the background page; this only shows it.
  */
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
@@ -19,12 +20,12 @@ function StatusPill({ status, stopped }: { status?: LinkStatus; stopped: boolean
   const [tone, word] = stopped
     ? ["warn", "Stopped"]
     : !status
-    ? ["idle", "Looking…"]
-    : status.connection === "connected"
-      ? ["ok", "Connected"]
-      : status.connection === "refused"
-        ? ["warn", "Refused"]
-        : ["idle", "Not connected"];
+      ? ["idle", "Looking…"]
+      : status.connection === "connected"
+        ? ["ok", "Connected"]
+        : status.connection === "refused"
+          ? ["warn", "Refused"]
+          : ["idle", "Not connected"];
   return (
     <span className="pill" data-tone={tone}>
       {word}
