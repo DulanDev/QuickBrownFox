@@ -53,7 +53,7 @@ import {
 import type { FrameMatches, PageAnswer, PageEngine } from "./snapshot/content.ts";
 import { groupTitle } from "./group-title.ts";
 import { decide, isAgentTab, type Decision, type PolicyRequest, type PolicyState, type SessionFacts, type TabFacts } from "./policy.ts";
-import { watchAction, type ActionWatch, type Observed } from "./side-effects.ts";
+import { ABORTED, watchAction, type ActionWatch, type Observed } from "./side-effects.ts";
 
 /** The most page text one `page.text` call returns. */
 export const MAX_TEXT_CHARS = 20_000;
@@ -382,7 +382,8 @@ export class AgentTabs {
     if (observed.navigation !== undefined && tab !== undefined) {
       const { navigation } = observed;
       const decision = decide(state, { action: "read-tab-info", session: sessionFacts, tab: { ...tabFacts(tab), url: navigation.url } });
-      result.navigation = decision.allow ? navigation : { state: "hidden", reason: decision.message };
+      // A redirect may land on a Site the user blocked, or a page QuickBrownFox never reads: only its Site, if any, is told.
+      result.navigation = decision.allow ? navigation : { state: "hidden", ...(decision.site !== undefined ? { site: decision.site } : {}) };
     }
     const frontWindow = (await browser.windows.getLastFocused()).id;
     for (const { tabId: openedId, url } of observed.opened) {
@@ -839,9 +840,6 @@ async function loadAfter(tabId: number, start: () => Promise<unknown>, startWith
   }
   await loaded.done;
 }
-
-/** NS_BINDING_ABORTED, as webNavigation reports it. */
-const ABORTED = ["Error code 2152398850", "NS_BINDING_ABORTED"];
 
 /**
  * Waits for the next page load in a tab's top frame: a full load, or a

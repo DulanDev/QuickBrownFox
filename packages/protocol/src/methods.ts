@@ -1,3 +1,4 @@
+import { DEFAULT_TIMEOUT_MS } from "./rpc.ts";
 /** Methods the extension answers for the Daemon. */
 export const ExtensionMethods = {
   /** Round trip that proves the extension is alive. */
@@ -269,8 +270,8 @@ export interface ActionResult {
 export type ActionNavigation =
   | { state: "loaded" | "loading"; url: string }
   | { state: "failed"; url: string; error: string }
-  /** The policy will not let the agent know where the tab went, such as to a Blocked site. */
-  | { state: "hidden"; reason: string };
+  /** The policy will not let the agent know where the tab went, such as to a Blocked site: only its Site, if it has one. */
+  | { state: "hidden"; site?: string };
 
 export interface CountParams extends TabParams {
   target: Target;
@@ -351,7 +352,7 @@ export const METHOD_TIMEOUTS: Record<string, number> = {
   [ExtensionMethods.navigate]: PAGE_LOAD_TIMEOUT_MS + 5_000,
   [ExtensionMethods.history]: PAGE_LOAD_TIMEOUT_MS + 5_000,
   // Finding the target, then the wait for the page it loads.
-  [ExtensionMethods.click]: 30_000 + ACTION_LOAD_WAIT_MS,
+  [ExtensionMethods.click]: DEFAULT_TIMEOUT_MS + ACTION_LOAD_WAIT_MS,
 };
 
 /** Loopback port the extension connects to unless the user picks another. */

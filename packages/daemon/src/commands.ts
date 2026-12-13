@@ -4,6 +4,7 @@
  * To add a command, write a `CommandSpec` and add it to `COMMANDS`.
  */
 import {
+  ACTION_LOAD_WAIT_MS,
   ErrorCodes,
   ExtensionMethods,
   MAX_FIND_QUERY_CHARS,
@@ -345,10 +346,11 @@ const find: CommandSpec = {
 
 /** What every action's help says about what happens after it. */
 const AFTER_ACTION_HELP =
-  "If the action starts a navigation, the step waits up to 10 s for the new page to load, so the next\n" +
+  `If the action starts a navigation, the step waits up to ${ACTION_LOAD_WAIT_MS / 1000} s for the new page to load, so the next\n` +
   "step sees it, and says `navigated to <url>`. If the page has not loaded by then it adds \"page still\n" +
   "loading\": take a snapshot in a moment. Refs from the old page are gone after a navigation. A tab\n" +
-  "the page opens shows as `opened tab <id>`; `tab select <id>` makes it the current tab.";
+  "the page opens at once shows as `opened tab <id>`; `tab select <id>` makes it the current tab. One\n" +
+  "opened later shows in `tab list`.";
 
 const click: CommandSpec = {
   name: "click",
@@ -391,7 +393,7 @@ function describeSideEffects({ navigation, opened }: ActionResult): string {
       lines.push(`navigated to ${navigation.url}, but the page failed to load (${navigation.error}).`);
       break;
     case "hidden":
-      lines.push(`navigated: ${navigation.reason}`);
+      lines.push(navigation.site === undefined ? "navigated to a page QuickBrownFox never reads." : `navigated to a page on ${navigation.site}, which QuickBrownFox may not show.`);
       break;
   }
   for (const tab of opened) lines.push(`opened ${describeTab(tab)}`);

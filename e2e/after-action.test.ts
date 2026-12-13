@@ -111,6 +111,18 @@ function escape(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+describe("tabs a click opens", () => {
+  it("reports a tab that window.open opened", async () => {
+    const { app, harness } = await onPage();
+    const a = harness.siteUrl("qbf.test", "/nav/a.html");
+
+    const reply = await app.browser(`click getByRole('button', {name: 'Open a window'})`);
+
+    expect(reply.isError, reply.text).toBe(false);
+    expect(reply.text).toMatch(new RegExp(`\\nopened tab \\d+[^\\n]*${escape(a)}$`));
+  });
+});
+
 describe("help", () => {
   it("says what an action reports after it", async () => {
     harness = await startHarness();
