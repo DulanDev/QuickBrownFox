@@ -39,6 +39,10 @@ export const ExtensionMethods = {
    * typed text: it never appears in an error or in the audit log.
    */
   fill: "page.fill",
+  /** Type text key by key into a field, as `fill` checks and consents it. The text is typed text, never echoed. */
+  type: "page.type",
+  /** Press a key, with modifiers, on an element or on the focused one, as `click` consents it; the engine does the key's default action. */
+  press: "page.press",
   /** Every tab an agent may know of, user tabs without Read consent cut to their Site. With `tabId`, that tab only. */
   tabList: "tab.list",
   /** Close one of the Session's agent tabs. */
@@ -320,7 +324,19 @@ export interface FillParams extends ClickParams {
   submit?: boolean;
 }
 
-/** The longest text one `fill` (or later `type`) puts in a field. */
+export interface TypeParams extends ClickParams {
+  /** The text to type, one key per character. Typed text: never echoed. */
+  text: string;
+}
+
+export interface PressParams extends TabParams {
+  /** The element to press the key on; the focused element if left out. */
+  target?: Target;
+  /** The key, as `parseKey` reads it, such as `Enter` or `Shift+Tab`. */
+  key: string;
+}
+
+/** The longest text one `fill` or `type` puts in a field. */
 export const MAX_TYPED_CHARS = 100_000;
 
 /** Text an action can type: a string of at most MAX_TYPED_CHARS characters, empty included. */
@@ -424,6 +440,8 @@ export const METHOD_TIMEOUTS: Record<string, number> = {
   [ExtensionMethods.select]: DEFAULT_TIMEOUT_MS + ACTION_LOAD_WAIT_MS,
   [ExtensionMethods.check]: DEFAULT_TIMEOUT_MS + ACTION_LOAD_WAIT_MS,
   [ExtensionMethods.fill]: DEFAULT_TIMEOUT_MS + ACTION_LOAD_WAIT_MS,
+  [ExtensionMethods.type]: DEFAULT_TIMEOUT_MS + ACTION_LOAD_WAIT_MS,
+  [ExtensionMethods.press]: DEFAULT_TIMEOUT_MS + ACTION_LOAD_WAIT_MS,
 };
 
 /**

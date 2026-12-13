@@ -13,6 +13,7 @@ import {
   describeTarget as writeTarget,
   isSnapshotDepth,
   isTarget,
+  parseKey,
   redact,
   type ErrorCode,
   type RpcHandler,
@@ -85,6 +86,13 @@ export function describeCall(method: string, params: unknown): string {
     case ExtensionMethods.fill:
       // Never the text: only where it went.
       return `fill ${describeTarget(p.target)}${p.submit === true ? " --submit" : ""}`;
+    case ExtensionMethods.type:
+      return `type ${describeTarget(p.target)}`;
+    case ExtensionMethods.press: {
+      // A key name is not typed text: it is kept, if it is one.
+      const key = typeof p.key === "string" && parseKey(p.key) !== undefined ? p.key : "?";
+      return p.target === undefined ? `press ${key}` : `press ${describeTarget(p.target)} ${key}`;
+    }
     case ExtensionMethods.tabList:
       return typeof p.tabId === "number" ? `tab select ${p.tabId}` : "tab list";
     case ExtensionMethods.tabClose:

@@ -10,7 +10,7 @@
  */
 import { describeTarget, type LocatorTarget, type Target } from "@quickbrownfox/protocol";
 import type { FrameSlot, FrameSnapshot } from "../frames.ts";
-import { perform, type ActionFailure, type ActionSpec } from "./actions.ts";
+import { perform, pressFocused, type ActionFailure, type ActionSpec } from "./actions.ts";
 import { findMatches, formatElementMatch, formatMatch, narrowTo, nodeElements, normalizeQuery } from "./find.ts";
 import { locate, textOf } from "./locate.ts";
 import { compactOutline, formatOutline, keepInteractive, limitDepth, type OutlineChild } from "./outline.ts";
@@ -94,6 +94,8 @@ export interface PageEngine {
    * action's checks: scrolled into view, visible, enabled and not covered.
    */
   act(action: PageAction): Promise<PageAnswer<true>>;
+  /** Press the key, such as `Enter`, on the element that has focus in this frame, or on the page. */
+  pressFocused(key: string): PageAnswer<true>;
   /**
    * The elements a locator matches in this frame: how many, the first few as
    * outline lines with Refs (each with `prefix`), and this frame's document.
@@ -232,6 +234,10 @@ if (globalThis.qbfPage === undefined) {
       if ("failed" in found) return found;
       const failed = await perform(found.element, spec as ActionSpec);
       return failed === undefined ? { ok: true } : { ...failed, target: describeTarget(target) };
+    },
+    pressFocused(key) {
+      const failed = pressFocused(document, key);
+      return failed === undefined ? { ok: true } : { ...failed, target: "the focused element" };
     },
     matchAll({ target, prefix }) {
       const found = locate(document, target);
