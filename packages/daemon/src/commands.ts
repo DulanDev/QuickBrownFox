@@ -352,32 +352,66 @@ const AFTER_ACTION_HELP =
   "the page opens at once shows as `opened tab <id>`; `tab select <id>` makes it the current tab. One\n" +
   "opened later shows in `tab list`.";
 
-const click: CommandSpec = {
-  name: "click",
-  summary: "Click an element: scroll it into view, then press and release the mouse on it.",
-  details:
-    "click e12   scrolls the element into the middle of the view and clicks its centre with the\n" +
-    "            events a mouse makes: pointer and mouse over and move, down, focus, up, then click.\n" +
-    "Works only in this Session's own agent tabs (the ones goto opened): a tab the user opened can be read\n" +
-    "but never clicked. Needs the user's Interact consent for the page's Site, which Read consent and\n" +
-    "Read any site do not give. Without it the step fails at once and says what to ask the user; they\n" +
-    "allow it in the QuickBrownFox popup for this session or always. An element in a frame from another\n" +
-    "Site needs that Site's own Interact consent. The target must name exactly one element, and may be\n" +
-    "in a frame or a shadow root. The events are synthetic: a page that insists on trusted input may\n" +
-    "ignore them.\n\n" +
-    AFTER_ACTION_HELP +
-    "\n\n" +
-    SEE_TARGETS,
+/** What every pointer action checks before it acts, and how long it waits: in each one's help. */
+const ACTION_CHECKS =
+  "Before it acts, it scrolls the element into the middle of the view and checks that a user could do the\n" +
+  "same: the element is attached, visible, enabled and not covered, so that what is at its centre is the\n" +
+  "element itself. While one of these fails, or a locator matches nothing yet, it tries again for up to\n" +
+  "3 s, then fails with NOT_VISIBLE, DISABLED, COVERED or NO_MATCH. A COVERED error names what covers the\n" +
+  'element, such as `covered by div "Cookie banner"`: close that first, then try again.';
+
+/** Where an action may act, and what it needs from the user: in each one's help. */
+const ACTION_RULES =
+  "Works only in this Session's own agent tabs (the ones goto opened): a tab the user opened can be read\n" +
+  "but never acted on. Needs the user's Interact consent for the page's Site, which Read consent and\n" +
+  "Read any site do not give. Without it the step fails at once and says what to ask the user; they\n" +
+  "allow it in the QuickBrownFox popup for this session or always. An element in a frame from another\n" +
+  "Site needs that Site's own Interact consent. The target must name exactly one element, and may be\n" +
+  "in a frame or a shadow root. The events are synthetic: a page that insists on trusted input may\n" +
+  "ignore them.";
+
+/** A command that does a pointer action on one element: `click`, `dblclick` or `hover`. */
+const pointerAction = (name: "click" | "dblclick" | "hover", method: string, summary: string, what: string): CommandSpec => ({
+  name,
+  summary,
+  details: `${what}\n\n${ACTION_CHECKS}\n\n${ACTION_RULES}\n\n${AFTER_ACTION_HELP}\n\n${SEE_TARGETS}`,
   args: [{ name: "target", required: true }],
   check({ args: [target] }) {
-    checkTarget("click", target!);
+    checkTarget(name, target!);
   },
   async run({ engine }, { args: [target] }) {
     const tabId = engine.session.requireTab();
-    const result = await callTab<ActionResult>(engine, ExtensionMethods.click, { tabId, target: toTarget(engine.session, tabId, target!) });
+    const result = await callTab<ActionResult>(engine, method, { tabId, target: toTarget(engine.session, tabId, target!) });
     return describeSideEffects(result);
   },
-};
+});
+
+const click = pointerAction(
+  "click",
+  ExtensionMethods.click,
+  "Click an element: scroll it into view, check a user could click it, then press and release the mouse on it.",
+  "click e12   clicks the element's centre with the events a mouse makes: pointer and mouse over and\n" +
+    "            move, down, focus, up, then click. A checkbox or radio that is hidden or covered, as a\n" +
+    "            custom-styled one is, is clicked through its label instead.",
+);
+
+const dblclick = pointerAction(
+  "dblclick",
+  ExtensionMethods.dblclick,
+  "Double-click an element, with the same checks as click.",
+  "dblclick e12   double-clicks the element's centre: the pointer moves onto it, then two presses and\n" +
+    "               releases, each with its click, then dblclick.",
+);
+
+const hover = pointerAction(
+  "hover",
+  ExtensionMethods.hover,
+  "Move the pointer onto an element, as to open a hover menu, with the same checks as click.",
+  "hover e12   moves the pointer onto the element's centre: out of and leaving the element it was on,\n" +
+    "            then over, entering and moving on this one. Menus that open on these events open; a menu\n" +
+    "            styled with CSS :hover alone does not, since synthetic events don't set :hover. The\n" +
+    "            element need not be enabled.",
+);
 
 /** The lines an action's step adds for what it set off: a navigation, and tabs the page opened. */
 function describeSideEffects({ navigation, opened }: ActionResult): string {
@@ -509,5 +543,7 @@ export const COMMANDS: Registry = createRegistry([
   snapshot,
   find,
   click,
+  dblclick,
+  hover,
   tab,
 ]);

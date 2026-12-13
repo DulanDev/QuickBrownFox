@@ -21,9 +21,14 @@ export const ExtensionMethods = {
   find: "page.find",
   /**
    * Scroll an element into view and click it with synthetic pointer and mouse
-   * events. Only in the Session's agent tabs, and needs Interact consent for its Site.
+   * events, once it is visible, enabled and not covered. Only in the Session's
+   * agent tabs, and needs Interact consent for its Site. So do `dblclick` and `hover`.
    */
   click: "page.click",
+  /** As `click`, with a double click. */
+  dblclick: "page.dblclick",
+  /** As `click`, but only moves the pointer onto the element; it need not be enabled. */
+  hover: "page.hover",
   /** Every tab an agent may know of, user tabs without Read consent cut to their Site. With `tabId`, that tab only. */
   tabList: "tab.list",
   /** Close one of the Session's agent tabs. */
@@ -251,6 +256,7 @@ export interface ValueParams extends TabParams {
   target: Target;
 }
 
+/** `click`, `dblclick` or `hover` on an element. */
 export interface ClickParams extends TabParams {
   target: Target;
 }
@@ -325,6 +331,12 @@ export const ErrorCodes = {
   ambiguousTarget: "AMBIGUOUS_TARGET",
   /** The page could not use the target, such as a CSS selector Firefox rejects. */
   badTarget: "BAD_TARGET",
+  /** The element an action names is not visible, even after a short wait. */
+  notVisible: "NOT_VISIBLE",
+  /** The element an action names is disabled, even after a short wait. */
+  disabled: "DISABLED",
+  /** Another element covers the point an action would aim at, even after a short wait. */
+  covered: "COVERED",
   /** The user pressed Stop: every call fails until they press Resume. */
   stopped: "STOPPED",
 } as const;
@@ -353,6 +365,8 @@ export const METHOD_TIMEOUTS: Record<string, number> = {
   [ExtensionMethods.history]: PAGE_LOAD_TIMEOUT_MS + 5_000,
   // Finding the target, then the wait for the page it loads.
   [ExtensionMethods.click]: DEFAULT_TIMEOUT_MS + ACTION_LOAD_WAIT_MS,
+  [ExtensionMethods.dblclick]: DEFAULT_TIMEOUT_MS + ACTION_LOAD_WAIT_MS,
+  [ExtensionMethods.hover]: DEFAULT_TIMEOUT_MS + ACTION_LOAD_WAIT_MS,
 };
 
 /** Loopback port the extension connects to unless the user picks another. */

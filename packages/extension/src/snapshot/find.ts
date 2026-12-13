@@ -11,7 +11,7 @@
  * The matching is pure, so it can be tested without a page; `narrowTo` is
  * the DOM half of narrowing.
  */
-import { formatOutline, type OutlineChild, type OutlineNode } from "./outline.ts";
+import { formatOutline, repeatsContent, type OutlineChild, type OutlineNode } from "./outline.ts";
 import { flowsInline, renderedChildren, renderedElementChildren } from "./rendered.ts";
 
 /** A node of the outline, or an element the outline leaves out that holds the text. */
@@ -83,8 +83,10 @@ export function outlineText<E>(children: readonly OutlineChild<E>[]): string {
  */
 export function formatMatch<E>(node: OutlineNode<E>, refFor: (element: E) => string): string {
   const text = shorten(outlineText(node.children));
-  const children = node.value === undefined && text !== "" && text !== node.name ? [text] : [];
-  return formatOutline([{ ...node, interactive: true, children }], refFor);
+  // A name that only repeats the text (a table row's) gives way to the text.
+  const name = repeatsContent(node) ? "" : node.name;
+  const children = node.value === undefined && text !== "" && text !== name ? [text] : [];
+  return formatOutline([{ ...node, name, interactive: true, children }], refFor);
 }
 
 /** The line for an element the outline leaves out: a `generic` with its text. */

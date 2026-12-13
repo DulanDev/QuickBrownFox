@@ -2,52 +2,276 @@
  * Synthetic actions on an element, as a user's mouse would make them. Firefox
  * gives extensions no trusted input (ADR 0001), so the page gets the same
  * events, in the same order, as for a real click, dispatched on the element.
- * Checks that the element can take the click (visible, enabled, not covered)
- * come later; this only aims and fires.
+ *
+ * Before it acts, an action checks that a user could do the same: the element
+ * is attached, visible, enabled and not covered at the point the pointer goes
+ * to (`aim`). Each action that takes an element, such as `fill` later, calls
+ * `aim` with the checks it needs, then acts on the element and point it gives.
  */
+import { computeAccessibleName } from "dom-accessibility-api";
+import { renderedElements, shadowRootOf } from "./rendered.ts";
 
-/** Where an element was clicked, in its frame's viewport. */
-interface Point {
+/** Where an element is aimed at, in its frame's viewport. */
+export interface Point {
   x: number;
   y: number;
+}
+
+/** Why an element can't take an action now. `by` describes what covers it, such as `div "Cookie banner"`. */
+export type AimFailure = { failed: "hidden" | "disabled" | "outside" } | { failed: "covered"; by: string };
+
+/** What an action needs of its element, besides being attached, visible and uncovered. */
+export interface AimNeeds {
+  /** The element must be enabled: not disabled, nor `aria-disabled`. Hovering doesn't need this. */
+  enabled: boolean;
+  /**
+   * A checkbox or radio that is hidden or covered, as custom-styled ones are,
+   * is aimed at through a label of its own that a user could click instead.
+   */
+  throughLabel?: boolean;
+}
+
+/** The element to act on, maybe a label in place of the target, and the point to aim at. */
+export interface Aim {
+  element: Element;
+  point: Point;
+}
+
+/**
+ * Scrolls the element into the middle of the view and checks that a user
+ * could act on it: it is attached, visible, enabled if `needs` says so, and
+ * what is at its centre is the element itself, something inside it, or one of
+ * its labels. The element and point to act on, or why it can't be acted on.
+ */
+export function aim(element: Element, needs: AimNeeds): Aim | AimFailure {
+  if (!element.isConnected) return { failed: "hidden" };
+  if (needs.enabled && isDisabled(element)) return { failed: "disabled" };
+  const direct = aimAt(element, element);
+  if (!("failed" in direct) || !needs.throughLabel || !isToggle(element)) return direct;
+  // A custom-styled checkbox hides its input and shows its label: a user clicks that.
+  for (const label of (element as HTMLInputElement).labels ?? []) {
+    const through = aimAt(label, element);
+    if (!("failed" in through)) return through;
+  }
+  return direct;
+}
+
+/** Aims at `element`, which may be a label standing in for the `control`. */
+function aimAt(element: Element, control: Element): Aim | AimFailure {
+  if (!isVisible(element)) return { failed: "hidden" };
+  element.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+  const point = centreOf(element);
+  // Shown, but clipped out of view, as in a box scrolled away from it.
+  if (point === undefined) return { failed: "outside" };
+  const hit = hitAt(element.ownerDocument, point);
+  if (hit === null) return { failed: "hidden" };
+  if (takesPointer(hit, element, control)) return { element, point };
+  return { failed: "covered", by: describeElement(coverOf(hit, element)) };
+}
+
+/**
+ * Clicks the element at the point: pointer and mouse over, enter and move,
+ * then down, focus, up and click. A page that cancels `pointerdown` gets no
+ * `mousedown` or `mouseup`, and one that cancels `mousedown` gets no focus
+ * change, as with a real mouse.
+ */
+export function click(element: Element, point: Point): void {
+  hover(element, point);
+  press(element, point, 1);
+}
+
+/** Double-clicks the element at the point: two clicks, then `dblclick`, as a user's double click makes them. */
+export function dblclick(element: Element, point: Point): void {
+  hover(element, point);
+  press(element, point, 1);
+  press(element, point, 2);
+  fireMouse(element, "dblclick", point, 0, 2);
+}
+
+/**
+ * The pointer moves onto the element: out of and leaving the element it was
+ * last on in this document, then over and entering the element and each
+ * element around it that it was not already in, then moving.
+ */
+export function hover(element: Element, point: Point): void {
+  const previous = lastHovered?.deref();
+  lastHovered = new WeakRef(element);
+  const before = previous?.isConnected && previous !== element ? composedAncestry(previous) : [];
+  const after = composedAncestry(element);
+  if (previous !== undefined && before.length > 0) {
+    const left = before.filter((e) => !after.includes(e));
+    firePointer(previous, "pointerout", point, 0);
+    for (const e of left) firePointer(e, "pointerleave", point, 0);
+    fireMouse(previous, "mouseout", point, 0);
+    for (const e of left) fireMouse(e, "mouseleave", point, 0);
+  }
+  // Enter events go from the outermost element entered to the innermost.
+  const entered = (previous === element ? [] : after.filter((e) => !before.includes(e))).reverse();
+  firePointer(element, "pointerover", point, 0);
+  for (const e of entered) firePointer(e, "pointerenter", point, 0);
+  fireMouse(element, "mouseover", point, 0);
+  for (const e of entered) fireMouse(e, "mouseenter", point, 0);
+  firePointer(element, "pointermove", point, 0);
+  fireMouse(element, "mousemove", point, 0);
+}
+
+/** The element the pointer was last moved onto in this document, so the next move can leave it. */
+let lastHovered: WeakRef<Element> | undefined;
+
+/** One press and release of the main button: the `detail`th click of a run. */
+function press(element: Element, point: Point, detail: number): void {
+  const pointerDown = firePointer(element, "pointerdown", point, 1);
+  let mouseDown = true;
+  if (pointerDown) mouseDown = fireMouse(element, "mousedown", point, 1, detail);
+  if (mouseDown && detail === 1) focusFrom(element);
+  firePointer(element, "pointerup", point, 0);
+  if (pointerDown) fireMouse(element, "mouseup", point, 0, detail);
+  fireMouse(element, "click", point, 0, detail);
 }
 
 /** The elements a click focuses: those a user's mousedown would. */
 const FOCUSABLE = "a[href], area[href], button, input, select, textarea, iframe, summary, [tabindex], [contenteditable]:not([contenteditable='false'])";
 
+/** Form controls that can be disabled with the `disabled` attribute, or by a disabled fieldset around them. */
+const DISABLEABLE = "button, input, select, textarea, optgroup, option, fieldset";
+
+/** Disabled as a user sees it: a disabled form control, or an element that is, or sits in one that is, `aria-disabled`. */
+export function isDisabled(element: Element): boolean {
+  if (element.matches(DISABLEABLE) && element.matches(":disabled")) return true;
+  for (let at: Element | null = element; at !== null; at = composedParent(at)) {
+    if (at.getAttribute("aria-disabled") === "true") return true;
+  }
+  return false;
+}
+
+/** A native checkbox or radio: the controls a label can stand in for. */
+function isToggle(element: Element): element is HTMLInputElement {
+  return element instanceof HTMLInputElement && (element.type === "checkbox" || element.type === "radio");
+}
+
 /**
- * Scrolls the element into the middle of the view, then clicks its centre:
- * pointer and mouse over, enter and move, then down, focus, up and click.
- * A page that cancels `pointerdown` gets no `mousedown` or `mouseup`, and one
- * that cancels `mousedown` gets no focus change, as with a real mouse.
+ * Visible as a user sees it: it, or failing that something it shows, has a box
+ * of some size that nothing around it hides. A link whose box is empty but
+ * whose icon floats out of it, or an element with `display: contents`, is
+ * visible through what it shows.
  */
-export function click(element: Element): void {
-  element.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
-  const point = centreOf(element);
-  hover(element, point);
-  const pointerDown = firePointer(element, "pointerdown", point, 1);
-  let mouseDown = true;
-  if (pointerDown) mouseDown = fireMouse(element, "mousedown", point, 1);
-  if (mouseDown) focusFrom(element);
-  firePointer(element, "pointerup", point, 0);
-  if (pointerDown) fireMouse(element, "mouseup", point, 0);
-  fireMouse(element, "click", point, 0);
+export function isVisible(element: Element): boolean {
+  return boxOf(element) !== undefined;
 }
 
-/** The pointer moves onto the element. */
-function hover(element: Element, point: Point): void {
-  firePointer(element, "pointerover", point, 0);
-  firePointer(element, "pointerenter", point, 0);
-  fireMouse(element, "mouseover", point, 0);
-  fireMouse(element, "mouseenter", point, 0);
-  firePointer(element, "pointermove", point, 0);
-  fireMouse(element, "mousemove", point, 0);
+/** The most elements inside an element whose boxes are tried when its own is empty. */
+const MAX_INNER_BOXES = 200;
+
+/** The first box of some size that the element, or failing that an element it shows, draws visibly. */
+function boxOf(element: Element): DOMRect | undefined {
+  const own = shownBox(element);
+  if (own !== undefined) return own;
+  const inner = renderedElements(element).slice(0, MAX_INNER_BOXES);
+  for (const e of inner) {
+    if (e === element) continue;
+    const box = shownBox(e);
+    if (box !== undefined) return box;
+  }
+  return undefined;
 }
 
-/** The centre of the element's first box, or of its bounding box if it has none. */
-function centreOf(element: Element): Point {
-  const box = element.getClientRects()[0] ?? element.getBoundingClientRect();
-  return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+/** The element's own first box of some size, if it is drawn visibly. */
+function shownBox(element: Element): DOMRect | undefined {
+  const box = [...element.getClientRects()].find((r) => r.width > 0 && r.height > 0);
+  if (box === undefined) return undefined;
+  return element.checkVisibility({ visibilityProperty: true, contentVisibilityAuto: false } as CheckVisibilityOptions) ? box : undefined;
+}
+
+/**
+ * The centre of the element's first visible box of some size, cut to the viewport,
+ * as the point a user would aim at. Undefined if no part of it is in the
+ * viewport, even after scrolling, as for an element in a box scrolled out of view.
+ */
+function centreOf(element: Element): Point | undefined {
+  const box = boxOf(element);
+  if (box === undefined) return undefined;
+  const view = element.ownerDocument.defaultView;
+  const width = view?.innerWidth ?? box.right;
+  const height = view?.innerHeight ?? box.bottom;
+  const left = Math.max(box.left, 0);
+  const top = Math.max(box.top, 0);
+  const right = Math.min(box.right, width);
+  const bottom = Math.min(box.bottom, height);
+  if (right <= left || bottom <= top) return undefined;
+  return { x: (left + right) / 2, y: (top + bottom) / 2 };
+}
+
+/** The innermost element at the point, inside shadow roots too, open or closed. */
+function hitAt(doc: Document, point: Point): Element | null {
+  let hit = doc.elementFromPoint(point.x, point.y);
+  for (let root = hit && shadowRootOf(hit); hit !== null && root !== null; root = shadowRootOf(hit)) {
+    const inner = root.elementFromPoint(point.x, point.y);
+    if (inner === null || inner === hit) break;
+    hit = inner;
+  }
+  return hit;
+}
+
+/**
+ * Whether what the pointer hits lets the action reach the element: the hit is
+ * the element or inside it, or, for a control, inside one of its labels, which
+ * passes a click on to it.
+ */
+function takesPointer(hit: Element, element: Element, control: Element): boolean {
+  if (composedContains(element, hit) || composedContains(control, hit)) return true;
+  const labels = (control as Partial<HTMLInputElement>).labels ?? [];
+  return [...labels].some((label) => composedContains(label, hit));
+}
+
+/** What covers the element: the outermost element around the hit that doesn't hold the element too, such as a whole banner. */
+function coverOf(hit: Element, element: Element): Element {
+  let cover = hit;
+  for (let parent = composedParent(cover); parent !== null && !composedContains(parent, element); parent = composedParent(cover)) {
+    cover = parent;
+  }
+  return cover;
+}
+
+/** The longest text that describes a covering element. */
+const DESCRIBE_TEXT_CHARS = 40;
+
+/** Where a user types text: the text an element holds there must never be echoed. */
+const EDITABLE = "[contenteditable]:not([contenteditable='false']), textarea";
+
+/**
+ * An element as a person would point it out: its tag, then its accessible
+ * name or the start of its text, such as `div "Cookie banner"`; else its id.
+ * The text of an element that is, or holds, a place to type is never used.
+ */
+export function describeElement(element: Element): string {
+  const tag = element.localName;
+  const editable = (element as HTMLElement).isContentEditable || element.matches(EDITABLE) || element.querySelector(EDITABLE) !== null;
+  const text = editable ? "" : element.textContent;
+  const name = (element.getAttribute("aria-label") || computeAccessibleName(element) || text || "").replace(/\s+/g, " ").trim();
+  if (name !== "") return `${tag} ${JSON.stringify(name.length > DESCRIBE_TEXT_CHARS ? `${name.slice(0, DESCRIBE_TEXT_CHARS - 1)}…` : name)}`;
+  return element.id === "" ? tag : `${tag}#${element.id}`;
+}
+
+/** The element's parent, or a shadow root child's host. */
+function composedParent(element: Element): Element | null {
+  const parent = element.parentNode;
+  if (parent !== null && parent.nodeType === Node.DOCUMENT_FRAGMENT_NODE) return (parent as ShadowRoot).host ?? null;
+  return element.parentElement;
+}
+
+/** Whether `inner` is `outer` or sits inside it, across shadow roots. */
+function composedContains(outer: Element, inner: Element): boolean {
+  for (let at: Element | null = inner; at !== null; at = composedParent(at)) {
+    if (at === outer) return true;
+  }
+  return false;
+}
+
+/** The element and every element around it, innermost first, across shadow roots. */
+function composedAncestry(element: Element): Element[] {
+  const all: Element[] = [];
+  for (let at: Element | null = element; at !== null; at = composedParent(at)) all.push(at);
+  return all;
 }
 
 /** Focus moves to the element, or the nearest ancestor that takes focus, as a mousedown would move it. */
@@ -56,15 +280,18 @@ function focusFrom(element: Element): void {
   if (target instanceof HTMLElement || target instanceof SVGElement) target.focus({ preventScroll: true });
 }
 
-/** `mouseenter` and `pointerenter` neither bubble nor cross shadow boundaries; every other event does. */
-const isEnter = (type: string) => type.endsWith("enter");
+/** `mouseenter`, `mouseleave` and their pointer kin neither bubble nor cross shadow boundaries; every other event does. */
+const isEnterOrLeave = (type: string) => type.endsWith("enter") || type.endsWith("leave");
 
-function mouseInit(type: string, point: Point, buttons: number): MouseEventInit {
-  const enter = isEnter(type);
+/** Events whose `detail` counts the clicks in a run. */
+const COUNTED = new Set(["mousedown", "mouseup", "click", "dblclick"]);
+
+function mouseInit(type: string, point: Point, buttons: number, detail: number): MouseEventInit {
+  const quiet = isEnterOrLeave(type);
   return {
-    bubbles: !enter,
-    cancelable: !enter,
-    composed: !enter,
+    bubbles: !quiet,
+    cancelable: !quiet,
+    composed: !quiet,
     view: window,
     clientX: point.x,
     clientY: point.y,
@@ -72,17 +299,25 @@ function mouseInit(type: string, point: Point, buttons: number): MouseEventInit 
     screenY: window.screenY + point.y,
     button: 0,
     buttons,
-    detail: type === "click" || type === "mousedown" || type === "mouseup" ? 1 : 0,
+    detail: COUNTED.has(type) ? detail : 0,
   };
 }
 
 /** Fires a mouse event; false if the page cancelled it. */
-function fireMouse(element: Element, type: string, point: Point, buttons: number): boolean {
-  return element.dispatchEvent(new MouseEvent(type, mouseInit(type, point, buttons)));
+function fireMouse(element: Element, type: string, point: Point, buttons: number, detail = 1): boolean {
+  return element.dispatchEvent(new MouseEvent(type, mouseInit(type, point, buttons, detail)));
 }
 
 /** Fires a pointer event for the primary mouse pointer; false if the page cancelled it. */
 function firePointer(element: Element, type: string, point: Point, buttons: number): boolean {
-  const init: PointerEventInit = { ...mouseInit(type, point, buttons), pointerId: 1, pointerType: "mouse", isPrimary: true, width: 1, height: 1, pressure: buttons === 0 ? 0 : 0.5 };
+  const init: PointerEventInit = {
+    ...mouseInit(type, point, buttons, 0),
+    pointerId: 1,
+    pointerType: "mouse",
+    isPrimary: true,
+    width: 1,
+    height: 1,
+    pressure: buttons === 0 ? 0 : 0.5,
+  };
   return element.dispatchEvent(new PointerEvent(type, init));
 }
