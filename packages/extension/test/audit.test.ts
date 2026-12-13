@@ -42,6 +42,8 @@ describe("describeCall", () => {
     ["page.click", { session, tabId: 3, target: { kind: "ref", ref: "f1e3", document: "d1" } }, "click f1e3"],
     ["page.click", { session, tabId: 3, target: { kind: "role", role: "button", name: "Go" } }, "click getByRole('button', {name: 'Go'})"],
     ["page.click", { session, tabId: 3, target: { kind: "nonsense" } }, "click ?"],
+    ["page.dblclick", { session, tabId: 3, target: { kind: "ref", ref: "e7", document: "d1" } }, "dblclick e7"],
+    ["page.hover", { session, tabId: 3, target: { kind: "css", selector: "#menu" } }, "hover #menu"],
     ["tab.list", { session }, "tab list"],
     ["tab.list", { session, tabId: 3 }, "tab select 3"],
     ["tab.close", { session, tabId: 3 }, "tab close 3"],
