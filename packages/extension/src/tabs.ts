@@ -12,7 +12,12 @@ import {
   type FindResult,
   type AmbiguousTargetData,
   type ActionResult,
+  type CheckParams,
   type ClickParams,
+  isSelectOptions,
+  MAX_SELECT_OPTION_CHARS,
+  MAX_SELECT_OPTIONS,
+  type SelectParams,
   type CountParams,
   describeTarget,
   type LocatorTarget,
@@ -50,7 +55,8 @@ import {
   type FrameIO,
   type FrameSnapshotOptions,
 } from "./frames.ts";
-import type { FrameMatches, PageAction, PageAnswer, PageEngine } from "./snapshot/content.ts";
+import type { ActionSpec } from "./snapshot/actions.ts";
+import type { FrameMatches, PageAnswer, PageEngine } from "./snapshot/content.ts";
 import { groupTitle } from "./group-title.ts";
 import { decide, isAgentTab, type Decision, type PolicyRequest, type PolicyState, type SessionFacts, type TabFacts } from "./policy.ts";
 import { ABORTED, watchAction, type ActionWatch, type Observed } from "./side-effects.ts";
@@ -346,7 +352,7 @@ export class AgentTabs {
    * While the element is hidden, disabled or covered, or a locator matches
    * nothing yet, it tries again until ACTIONABLE_WAIT_MS have passed.
    */
-  async act({ session, tabId, target }: ClickParams, action: PageAction["action"]): Promise<ActionResult> {
+  async act({ session, tabId, target }: ClickParams, spec: ActionSpec): Promise<ActionResult> {
     checkTarget(target);
     return this.withSideEffects(session, tabId, async (watch) => {
       const { answer, waitedMs } = await this.untilActionable(() =>
@@ -354,7 +360,7 @@ export class AgentTabs {
           // Ask again right before acting: the user may have pressed Stop, or revoked consent, while the target was found.
           enforce(await this.check(session, { action: "interact", tab: await requireTab(tabId) }));
           watch();
-          const acted = await runInFrame(tabId, frame.frameId, frame.url, "act", { action, target: t });
+          const acted = await runInFrame(tabId, frame.frameId, frame.url, "act", { ...spec, target: t });
           // A frame that answers late may have acted: trying again could act twice.
           if (acted === undefined && frame.frameId !== 0) throw frameSilent(describeTarget(target));
           return acted;
@@ -362,6 +368,23 @@ export class AgentTabs {
       );
       answered(answer, waitedMs);
     });
+  }
+
+  /** Chooses options in a `<select>`: `act` with the options, once they are checked to be well formed. */
+  async select(params: SelectParams): Promise<ActionResult> {
+    if (!isSelectOptions(params.options)) {
+      throw new RpcError(
+        ErrorCodes.refused,
+        `select takes 1 to ${MAX_SELECT_OPTIONS} options, each at most ${MAX_SELECT_OPTION_CHARS.toLocaleString("en-US")} characters long.`,
+      );
+    }
+    return this.act(params, { action: "select", options: params.options });
+  }
+
+  /** Checks or unchecks a checkbox, radio or switch: `act` with the state wanted. */
+  async setChecked(params: CheckParams): Promise<ActionResult> {
+    if (typeof params.checked !== "boolean") throw new RpcError(ErrorCodes.refused, "check takes checked: true or false.");
+    return this.act(params, { action: "check", checked: params.checked });
   }
 
   /**
@@ -436,7 +459,7 @@ export class AgentTabs {
     tabId: number,
     method: M,
     arg: Parameters<PageEngine[M]>[0],
-  ): Promise<ReturnType<PageEngine[M]>> {
+  ): Promise<Awaited<ReturnType<PageEngine[M]>>> {
     const tab = await requireTab(tabId);
     enforce(await this.check(session, { action: "read", tab }));
     const answer = await runInFrame(tabId, 0, tab.url ?? "", method, arg);
@@ -735,6 +758,35 @@ function answered<T>(answer: PageAnswer<T>, waitedMs = ACTIONABLE_WAIT_MS): T {
         `${target} is covered by ${answer.by}, which would get the pointer instead. Close or dismiss it first ` +
           "(run `find` or `snapshot` for its button), then try again.",
       );
+    case "not-select":
+      throw new RpcError(
+        ErrorCodes.wrongElement,
+        `${target} is not a <select>. For a custom dropdown, \`click\` it to open it, then \`click\` the option.`,
+      );
+    case "single-select":
+      throw new RpcError(ErrorCodes.wrongElement, `${target} takes only one option: it is not a multi-select.`);
+    case "no-option": {
+      const left = answer.count - answer.options.length;
+      const lines = [
+        `${target} has no option ${answer.missing.map((m) => JSON.stringify(m)).join(", ")}. Name options by value or label. Its options:`,
+        ...answer.options.map((o) => `  ${JSON.stringify(o)}`),
+        ...(left > 0 ? [`  [${left.toLocaleString("en-US")} more not shown]`] : []),
+      ];
+      throw new RpcError(ErrorCodes.wrongElement, lines.join("\n"));
+    }
+    case "not-checkable":
+      throw new RpcError(
+        ErrorCodes.wrongElement,
+        `${target} is not a checkbox, radio or switch. check and uncheck set those; use \`click\` for anything else.`,
+      );
+    case "radio-uncheck":
+      throw new RpcError(ErrorCodes.wrongElement, `${target} is a radio button: it can't be unchecked by clicking it. Check another option in its group.`);
+    case "unchanged":
+      throw new RpcError(
+        ErrorCodes.wrongElement,
+        `${target} was clicked but is still ${answer.checked ? "checked" : "unchecked"}: the page ignored or undid the click. ` +
+          "Run `snapshot` to see why, such as a field it needs first.",
+      );
     case "secret":
       throw new RpcError(ErrorCodes.refused, `${target} is ${answer.what}: QuickBrownFox never reads its value. Don't ask the user for it.`);
     case "no-value":
@@ -871,17 +923,20 @@ async function runInFrame<M extends keyof PageEngine>(
   url: string,
   method: M,
   arg: Parameters<PageEngine[M]>[0],
-): Promise<ReturnType<PageEngine[M]> | undefined> {
+): Promise<Awaited<ReturnType<PageEngine[M]>> | undefined> {
   const where = frameId === 0 ? { frameId } : { frameId, matchAboutBlank: true };
-  const run = async () => {
+  const run = async (): Promise<Awaited<ReturnType<PageEngine[M]>> | undefined> => {
     await browser.tabs.executeScript(tabId, { file: "/snapshot.js", runAt: "document_idle", ...where });
     const [result] = await browser.tabs.executeScript(tabId, {
-      code: `location.href === ${JSON.stringify(url)} && typeof qbfPage === "object" ? { answer: qbfPage[${JSON.stringify(method)}](${arg === undefined ? "" : JSON.stringify(arg)}) } : null`,
+      // An answer may be a promise, as an action's is: executeScript waits for it.
+      code:
+        `location.href === ${JSON.stringify(url)} && typeof qbfPage === "object" ` +
+        `? Promise.resolve(qbfPage[${JSON.stringify(method)}](${arg === undefined ? "" : JSON.stringify(arg)})).then((answer) => ({ answer })) : null`,
       runAt: "document_idle",
       ...where,
     });
     if (typeof result !== "object" || result === null) return undefined;
-    return (result as { answer: ReturnType<PageEngine[M]> }).answer;
+    return (result as { answer: Awaited<ReturnType<PageEngine[M]>> }).answer;
   };
   if (frameId === 0) return run();
   let timer: ReturnType<typeof setTimeout> | undefined;

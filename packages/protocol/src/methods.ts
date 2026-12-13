@@ -29,6 +29,10 @@ export const ExtensionMethods = {
   dblclick: "page.dblclick",
   /** As `click`, but only moves the pointer onto the element; it need not be enabled. */
   hover: "page.hover",
+  /** Choose options in a `<select>` by value or label, as `click` checks and consents it. */
+  select: "page.select",
+  /** Bring a checkbox, radio or switch to a state by clicking it, unless it is there already, as `click` checks and consents it. */
+  check: "page.check",
   /** Every tab an agent may know of, user tabs without Read consent cut to their Site. With `tabId`, that tab only. */
   tabList: "tab.list",
   /** Close one of the Session's agent tabs. */
@@ -279,6 +283,30 @@ export type ActionNavigation =
   /** The policy will not let the agent know where the tab went, such as to a Blocked site: only its Site, if it has one. */
   | { state: "hidden"; site?: string };
 
+export interface SelectParams extends ClickParams {
+  /** The options to choose, each by its value or label: one for a single select. */
+  options: string[];
+}
+
+/** The most options one `select` names, and the longest each may be. */
+export const MAX_SELECT_OPTIONS = 100;
+export const MAX_SELECT_OPTION_CHARS = 1_000;
+
+/** Options `select` can choose: 1 to MAX_SELECT_OPTIONS strings, each at most MAX_SELECT_OPTION_CHARS long. */
+export function isSelectOptions(value: unknown): value is string[] {
+  return (
+    Array.isArray(value) &&
+    value.length >= 1 &&
+    value.length <= MAX_SELECT_OPTIONS &&
+    value.every((o) => typeof o === "string" && o.length <= MAX_SELECT_OPTION_CHARS)
+  );
+}
+
+export interface CheckParams extends ClickParams {
+  /** True to check, false to uncheck. */
+  checked: boolean;
+}
+
 export interface CountParams extends TabParams {
   target: Target;
 }
@@ -337,6 +365,8 @@ export const ErrorCodes = {
   disabled: "DISABLED",
   /** Another element covers the point an action would aim at, even after a short wait. */
   covered: "COVERED",
+  /** The element is the wrong kind for the action, such as `select` on a button, or lacks what it names, such as an option. */
+  wrongElement: "WRONG_ELEMENT",
   /** The user pressed Stop: every call fails until they press Resume. */
   stopped: "STOPPED",
 } as const;
@@ -367,6 +397,8 @@ export const METHOD_TIMEOUTS: Record<string, number> = {
   [ExtensionMethods.click]: DEFAULT_TIMEOUT_MS + ACTION_LOAD_WAIT_MS,
   [ExtensionMethods.dblclick]: DEFAULT_TIMEOUT_MS + ACTION_LOAD_WAIT_MS,
   [ExtensionMethods.hover]: DEFAULT_TIMEOUT_MS + ACTION_LOAD_WAIT_MS,
+  [ExtensionMethods.select]: DEFAULT_TIMEOUT_MS + ACTION_LOAD_WAIT_MS,
+  [ExtensionMethods.check]: DEFAULT_TIMEOUT_MS + ACTION_LOAD_WAIT_MS,
 };
 
 /** Loopback port the extension connects to unless the user picks another. */
