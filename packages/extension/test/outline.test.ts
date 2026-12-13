@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatOutline, keepInteractive, limitDepth, type OutlineChild, type OutlineNode } from "../src/snapshot/outline.ts";
+import { compactOutline, formatOutline, keepInteractive, limitDepth, type OutlineChild, type OutlineNode } from "../src/snapshot/outline.ts";
 
 /** A node whose element is its own label, so tests can name Refs after it. */
 function node(
@@ -123,6 +123,80 @@ describe("keepInteractive", () => {
 
   it("drops a labelled ancestor that holds nothing interactive", () => {
     expect(keepInteractive([node("region", "News", [node("paragraph", "", ["Quiet day"])])])).toEqual([]);
+  });
+});
+
+describe("compactOutline", () => {
+  it("drops a name that only repeats what the node holds, as a table row's or cell's name does", () => {
+    // Hacker News lays its page out in tables: each row is named after all it holds.
+    const story = node("row", "1. Ask HN: Why?(example.com)", [
+      // The walk already drops text that only repeats a name.
+      node("cell", "1."),
+      node("cell", "Ask HN: Why?(example.com)", [control("link", "Ask HN: Why?"), "(", control("link", "example.com"), ")"]),
+    ]);
+    expect(format(compactOutline([story]))).toBe(
+      [
+        "- row:",
+        '  - cell "1."',
+        "  - cell:",
+        '    - link "Ask HN: Why?" [ref=e1]',
+        "    - text: (",
+        '    - link "example.com" [ref=e2]',
+        "    - text: )",
+      ].join("\n"),
+    );
+  });
+
+  it("compares names and content without their spaces, and uses each child's name for its content", () => {
+    const heading = node("heading", "Dependencies Direct link to Dependencies", ["Dependencies", node("link", "Direct link to Dependencies", ["#"], { interactive: true })], {
+      props: ["level=2"],
+    });
+    const cell = node("cell", "docs, (Directory)", [node("link", "docs, (Directory)", ["docs"], { interactive: true })]);
+    expect(format(compactOutline([heading, cell]))).toBe(
+      [
+        "- heading [level=2]:",
+        "  - text: Dependencies",
+        '  - link "Direct link to Dependencies" [ref=e1]: #',
+        "- cell:",
+        '  - link "docs, (Directory)" [ref=e2]: docs',
+      ].join("\n"),
+    );
+  });
+
+  it("matches a child by what it holds when its name is not part of the parent's", () => {
+    // The upvote link is named by a tooltip inside it, which a row's name from content leaves out.
+    const row = node("row", "1.Ask HN", [node("cell", "1."), node("cell", "", [control("link", "upvote")]), node("cell", "", [control("link", "Ask HN")])]);
+    expect(format(compactOutline([row]))).toBe(
+      ["- row:", '  - cell "1."', "  - cell:", '    - link "upvote" [ref=e1]', "  - cell:", '    - link "Ask HN" [ref=e2]'].join("\n"),
+    );
+  });
+
+  it("lets an unnamed rowgroup's rows take its place", () => {
+    const table = node("table", "Files", [node("rowgroup", "", [node("row", "", [node("cell", "a")]), node("row", "", [node("cell", "b")])])]);
+    expect(format(compactOutline([table]))).toBe(['- table "Files":', "  - row:", '    - cell "a"', "  - row:", '    - cell "b"'].join("\n"));
+  });
+
+  it("keeps a name of its own, and an interactive node's name, even when it matches its content", () => {
+    const named = node("navigation", "Main", [control("link", "Home")]);
+    const differs = node("cell", "Dec 11, 2026", ["2 days ago"]);
+    const link = node("link", "Logo", [node("img", "Logo")], { interactive: true });
+    expect(compactOutline([named, differs, link])).toEqual([named, differs, link]);
+  });
+
+  it("drops containers that hold nothing and have no name, such as a spacer row", () => {
+    const page = [
+      node("row", "", [node("cell", "", [])]),
+      node("paragraph", "", []),
+      node("separator", ""),
+      node("img", ""),
+      node("list", "", [node("listitem", "", [control("link", "One")])]),
+    ];
+    expect(format(compactOutline(page))).toBe(["- separator", "- img", "- list:", "  - listitem:", '    - link "One" [ref=e1]'].join("\n"));
+  });
+
+  it("lets -i drop a row once its repeated name is gone", () => {
+    const row = node("row", "Hacker News new", [node("cell", "Hacker News new", [control("link", "Hacker News"), control("link", "new")])]);
+    expect(format(keepInteractive(compactOutline([row])))).toBe(['- link "Hacker News" [ref=e1]', '- link "new" [ref=e2]'].join("\n"));
   });
 });
 

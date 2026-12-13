@@ -10,10 +10,10 @@
  */
 import { describeTarget, type LocatorTarget, type Target } from "@quickbrownfox/protocol";
 import type { FrameSlot, FrameSnapshot } from "../frames.ts";
-import { click } from "./actions.ts";
+import { perform, type ActionFailure, type ActionSpec } from "./actions.ts";
 import { findMatches, formatElementMatch, formatMatch, narrowTo, nodeElements, normalizeQuery } from "./find.ts";
 import { locate, textOf } from "./locate.ts";
-import { formatOutline, keepInteractive, limitDepth, type OutlineChild } from "./outline.ts";
+import { compactOutline, formatOutline, keepInteractive, limitDepth, type OutlineChild } from "./outline.ts";
 import { renderedOrder, renderedText } from "./rendered.ts";
 import { FrameNumbers, RefRegistry } from "./refs.ts";
 import { readValue, secretField, type FieldValue } from "./value.ts";
@@ -54,9 +54,14 @@ export type TargetFailure =
       frames?: Record<string, string>;
     };
 
+/** An action on the element a target names, as the page engine's `act` takes it. */
+export type PageAction = ActionSpec & { target: Target };
+
 export type PageAnswer<T> =
   | { ok: T }
   | TargetFailure
+  /** The element can't take the action: hidden, disabled, covered by what `by` describes, or the wrong kind. */
+  | (ActionFailure & { target: string })
   | { failed: "no-value"; target: string }
   /** `what` says what the secret field is, such as "a card number field". */
   | { failed: "secret"; target: string; what: string };
@@ -84,8 +89,11 @@ export interface PageEngine {
   value(target: Target): PageAnswer<FieldValue>;
   /** How many elements the target matches. */
   count(target: Target): PageAnswer<number>;
-  /** Scroll the one element the target names into view, and click it. */
-  click(target: Target): PageAnswer<true>;
+  /**
+   * Do the action on the one element the target names, once it passes the
+   * action's checks: scrolled into view, visible, enabled and not covered.
+   */
+  act(action: PageAction): Promise<PageAnswer<true>>;
   /**
    * The elements a locator matches in this frame: how many, the first few as
    * outline lines with Refs (each with `prefix`), and this frame's document.
@@ -161,16 +169,17 @@ if (globalThis.qbfPage === undefined) {
 
   globalThis.qbfPage = {
     snapshot({ interactive, depth, prefix = "" }) {
-      let outline = walkDocument(document);
+      let outline = compactOutline(walkDocument(document));
       if (interactive) outline = keepInteractive(outline);
       return frameSnapshot(outline, depth, prefix);
     },
     scopedSnapshot({ target, interactive, depth, prefix = "" }) {
       const found = resolve(target);
       if ("failed" in found) return found;
-      const root = walkScope(found.element);
-      if (root === undefined) return { ok: { text: "", document: refs.document, slots: [] } };
-      // The target's own line stays, interactive or not: -i cuts only what it holds.
+      const scope = walkScope(found.element);
+      if (scope === undefined) return { ok: { text: "", document: refs.document, slots: [] } };
+      // The target's own line stays as it is, interactive or not: compaction and -i cut only what it holds.
+      const root = { ...scope, children: compactOutline(scope.children) };
       const outline = interactive ? [{ ...root, children: keepInteractive(root.children) }] : [root];
       return { ok: frameSnapshot(outline, depth, prefix) };
     },
@@ -218,11 +227,11 @@ if (globalThis.qbfPage === undefined) {
       const found = matches(target);
       return "failed" in found ? found : { ok: found.elements.length };
     },
-    click(target) {
+    async act({ target, ...spec }) {
       const found = resolve(target);
       if ("failed" in found) return found;
-      click(found.element);
-      return { ok: true };
+      const failed = await perform(found.element, spec as ActionSpec);
+      return failed === undefined ? { ok: true } : { ...failed, target: describeTarget(target) };
     },
     matchAll({ target, prefix }) {
       const found = locate(document, target);

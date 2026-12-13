@@ -12,7 +12,7 @@
  */
 import { computeAccessibleName, getRole, isDisabled } from "dom-accessibility-api";
 import type { OutlineChild, OutlineNode } from "./outline.ts";
-import { flowsInline, renderedChildren, renderedParent } from "./rendered.ts";
+import { flowsInline, renderedChildren, renderedElements, renderedParent } from "./rendered.ts";
 import { secretField } from "./value.ts";
 
 /** Roles of elements an agent can act on: each gets a Ref. */
@@ -106,7 +106,7 @@ function walkElement(element: Element, withText: boolean): OutlineChild[] {
 
   if (element instanceof HTMLIFrameElement || element instanceof HTMLFrameElement) {
     if (!visible) return [];
-    const name = computeAccessibleName(element).replace(/\s+/g, " ").trim();
+    const name = nameOf(element, "iframe");
     return [{ role: "iframe", name, props: [], interactive: false, frame: true, element, children: [] }];
   }
 
@@ -155,7 +155,7 @@ function nodeFor(element: Element, role: string): OutlineNode {
   const interactive = INTERACTIVE_ROLES.has(role) || role === "generic";
   const node: OutlineNode = {
     role,
-    name: computeAccessibleName(element).replace(/\s+/g, " ").trim(),
+    name: nameOf(element, role),
     props: propsOf(element, role),
     interactive,
     element,
@@ -173,6 +173,32 @@ function nodeFor(element: Element, role: string): OutlineNode {
   node.children = text !== undefined && (text === "" || text === node.name) ? [] : children;
   return node;
 }
+
+/**
+ * The element's accessible name, on one line. Where `dom-accessibility-api`
+ * finds none, two sources browsers use are tried, as real pages lean on them:
+ * a field's placeholder (HTML-AAM), and for a control named by its content,
+ * the tooltip of an element inside it (Hacker News's upvote links hold only
+ * `<div title="upvote">`).
+ */
+function nameOf(element: Element, role: string): string {
+  const name = computeAccessibleName(element).replace(/\s+/g, " ").trim();
+  if (name !== "") return name;
+  if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
+    return (element.getAttribute("placeholder") ?? "").replace(/\s+/g, " ").trim();
+  }
+  if (!NAMED_BY_CONTENT.has(role)) return "";
+  // A control inside it is named for itself, not for the control around it.
+  const control = (e: Element) => e !== element && INTERACTIVE_ROLES.has(roleOf(e) ?? "");
+  for (const inner of renderedElements(element, (e) => !hidesContents(e) && !control(e)).slice(1)) {
+    const title = inner.getAttribute("title")?.replace(/\s+/g, " ").trim();
+    if (title && !hidesContents(inner) && !isInvisible(inner) && !control(inner)) return title;
+  }
+  return "";
+}
+
+/** Interactive roles whose name comes from what they hold. */
+const NAMED_BY_CONTENT = new Set(["button", "link", "menuitem", "menuitemcheckbox", "menuitemradio", "option", "tab", "treeitem"]);
 
 /** The states and properties shown in brackets after the name. */
 function propsOf(element: Element, role: string): string[] {
@@ -229,7 +255,7 @@ export function nodeOf(element: Element): OutlineNode {
   const role = roleOf(element) ?? "generic";
   const node: OutlineNode = {
     role,
-    name: computeAccessibleName(element).replace(/\s+/g, " ").trim(),
+    name: nameOf(element, role),
     props: propsOf(element, role),
     interactive: true,
     element,

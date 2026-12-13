@@ -8,6 +8,7 @@ import {
   ErrorCodes,
   ExtensionMethods,
   MAX_FIND_QUERY_CHARS,
+  MAX_SELECT_OPTIONS,
   RpcError,
   type HistoryAction,
   type ListedTab,
@@ -353,32 +354,66 @@ const AFTER_ACTION_HELP =
   "group. One opened at once shows as `opened tab <id>`; `tab select <id>` makes it the current tab.\n" +
   "One opened later shows in `tab list`.";
 
-const click: CommandSpec = {
-  name: "click",
-  summary: "Click an element: scroll it into view, then press and release the mouse on it.",
-  details:
-    "click e12   scrolls the element into the middle of the view and clicks its centre with the\n" +
-    "            events a mouse makes: pointer and mouse over and move, down, focus, up, then click.\n" +
-    "Works only in this Session's own agent tabs (the ones goto opened): a tab the user opened can be read\n" +
-    "but never clicked. Needs the user's Interact consent for the page's Site, which Read consent and\n" +
-    "Read any site do not give. Without it the step fails at once and says what to ask the user; they\n" +
-    "allow it in the QuickBrownFox popup for this session or always. An element in a frame from another\n" +
-    "Site needs that Site's own Interact consent. The target must name exactly one element, and may be\n" +
-    "in a frame or a shadow root. The events are synthetic: a page that insists on trusted input may\n" +
-    "ignore them.\n\n" +
-    AFTER_ACTION_HELP +
-    "\n\n" +
-    SEE_TARGETS,
+/** What every pointer action checks before it acts, and how long it waits: in each one's help. */
+const ACTION_CHECKS =
+  "Before it acts, it scrolls the element into the middle of the view and checks that a user could do the\n" +
+  "same: the element is attached, visible, enabled and not covered, so that what is at its centre is the\n" +
+  "element itself. While one of these fails, or a locator matches nothing yet, it tries again for up to\n" +
+  "3 s, then fails with NOT_VISIBLE, DISABLED, COVERED or NO_MATCH. A COVERED error names what covers the\n" +
+  'element, such as `covered by div "Cookie banner"`: close that first, then try again.';
+
+/** Where an action may act, and what it needs from the user: in each one's help. */
+const ACTION_RULES =
+  "Works only in this Session's own agent tabs (the ones goto opened): a tab the user opened can be read\n" +
+  "but never acted on. Needs the user's Interact consent for the page's Site, which Read consent and\n" +
+  "Read any site do not give. Without it the step fails at once and says what to ask the user; they\n" +
+  "allow it in the QuickBrownFox popup for this session or always. An element in a frame from another\n" +
+  "Site needs that Site's own Interact consent. The target must name exactly one element, and may be\n" +
+  "in a frame or a shadow root. The events are synthetic: a page that insists on trusted input may\n" +
+  "ignore them.";
+
+/** A command that does a pointer action on one element: `click`, `dblclick` or `hover`. */
+const pointerAction = (name: "click" | "dblclick" | "hover", method: string, summary: string, what: string): CommandSpec => ({
+  name,
+  summary,
+  details: `${what}\n\n${ACTION_CHECKS}\n\n${ACTION_RULES}\n\n${AFTER_ACTION_HELP}\n\n${SEE_TARGETS}`,
   args: [{ name: "target", required: true }],
   check({ args: [target] }) {
-    checkTarget("click", target!);
+    checkTarget(name, target!);
   },
   async run({ engine }, { args: [target] }) {
     const tabId = engine.session.requireTab();
-    const result = await callTab<ActionResult>(engine, ExtensionMethods.click, { tabId, target: toTarget(engine.session, tabId, target!) });
+    const result = await callTab<ActionResult>(engine, method, { tabId, target: toTarget(engine.session, tabId, target!) });
     return describeSideEffects(result);
   },
-};
+});
+
+const click = pointerAction(
+  "click",
+  ExtensionMethods.click,
+  "Click an element: scroll it into view, check a user could click it, then press and release the mouse on it.",
+  "click e12   clicks the element's centre with the events a mouse makes: pointer and mouse over and\n" +
+    "            move, down, focus, up, then click. A checkbox or radio that is hidden or covered, as a\n" +
+    "            custom-styled one is, is clicked through its label instead.",
+);
+
+const dblclick = pointerAction(
+  "dblclick",
+  ExtensionMethods.dblclick,
+  "Double-click an element, with the same checks as click.",
+  "dblclick e12   double-clicks the element's centre: the pointer moves onto it, then two presses and\n" +
+    "               releases, each with its click, then dblclick.",
+);
+
+const hover = pointerAction(
+  "hover",
+  ExtensionMethods.hover,
+  "Move the pointer onto an element, as to open a hover menu, with the same checks as click.",
+  "hover e12   moves the pointer onto the element's centre: out of and leaving the element it was on,\n" +
+    "            then over, entering and moving on this one. Menus that open on these events open; a menu\n" +
+    "            styled with CSS :hover alone does not, since synthetic events don't set :hover. The\n" +
+    "            element need not be enabled.",
+);
 
 /** The lines an action's step adds for what it set off: a navigation, and tabs the page opened. */
 function describeSideEffects({ navigation, opened }: ActionResult): string {
@@ -400,6 +435,63 @@ function describeSideEffects({ navigation, opened }: ActionResult): string {
   for (const tab of opened) lines.push(`opened ${describeTab(tab)}`);
   return lines.join("\n");
 }
+
+const select: CommandSpec = {
+  name: "select",
+  summary: "Choose options in a <select>, by value or label.",
+  details:
+    'select e5 "Blue"            chooses the option whose value is Blue or, failing that, whose label is Blue,\n' +
+    "                            then fires input and change, as a user's choice does.\n" +
+    'select e6 "Cheese" "Ham"    a multi-select: chooses exactly these options, and unchooses the rest.\n' +
+    "Several options fail on a single select. An option that doesn't exist, or is disabled, fails, and\n" +
+    "the error lists the options. Works on a native <select> only: for a custom dropdown, click it open,\n" +
+    "then click the option. `get value` shows what is chosen.\n\n" +
+    "It checks the select is visible and enabled, waiting up to 3 s, but not that it is uncovered: a\n" +
+    "styled select often hides behind its own drawing.\n\n" +
+    `${ACTION_RULES}\n\n${AFTER_ACTION_HELP}\n\n${SEE_TARGETS}`,
+  args: [
+    { name: "target", required: true },
+    { name: "option", required: true, rest: true },
+  ],
+  check({ args: [target, ...options] }) {
+    checkTarget("select", target!);
+    if (options.length > MAX_SELECT_OPTIONS) {
+      throw new ParseError(`select: at most ${MAX_SELECT_OPTIONS} options at once. Run \`help select\` for usage.`);
+    }
+  },
+  async run({ engine }, { args: [target, ...options] }) {
+    const tabId = engine.session.requireTab();
+    return describeSideEffects(await callTab<ActionResult>(engine, ExtensionMethods.select, { tabId, target: toTarget(engine.session, tabId, target!), options }));
+  },
+};
+
+/** `check` or `uncheck`: brings a checkbox, radio or switch to a state. */
+const setChecked = (checked: boolean): CommandSpec => {
+  const name = checked ? "check" : "uncheck";
+  return {
+    name,
+    summary: checked
+      ? "Check a checkbox, radio or switch, unless it is checked already."
+      : "Uncheck a checkbox or switch, unless it is unchecked already.",
+    details:
+      `${name} e7   if the element is ${checked ? "unchecked" : "checked"}, clicks it, as click does, and checks that it is then ` +
+      `${checked ? "checked" : "unchecked"}.\n` +
+      `         If it is ${checked ? "checked" : "unchecked"} already, it does nothing and succeeds.\n` +
+      "Works on a native checkbox or radio, and on an element with role checkbox, switch or radio. A\n" +
+      "custom-styled checkbox whose input is hidden is clicked through its label." +
+      (checked ? "" : " A radio can't be\nunchecked: check another option in its group.") +
+      " `get value` shows the state.\n\n" +
+      `${ACTION_CHECKS}\n\n${ACTION_RULES}\n\n${AFTER_ACTION_HELP}\n\n${SEE_TARGETS}`,
+    args: [{ name: "target", required: true }],
+    check({ args: [target] }) {
+      checkTarget(name, target!);
+    },
+    async run({ engine }, { args: [target] }) {
+      const tabId = engine.session.requireTab();
+      return describeSideEffects(await callTab<ActionResult>(engine, ExtensionMethods.check, { tabId, target: toTarget(engine.session, tabId, target!), checked }));
+    },
+  };
+};
 
 const TAB_ACTIONS = ["list", "select", "close"] as const;
 
@@ -512,5 +604,10 @@ export const COMMANDS: Registry = createRegistry([
   snapshot,
   find,
   click,
+  dblclick,
+  hover,
+  select,
+  setChecked(true),
+  setChecked(false),
   tab,
 ]);
