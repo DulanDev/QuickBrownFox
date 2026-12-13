@@ -11,6 +11,7 @@ import {
   type FindParams,
   type FindResult,
   type AmbiguousTargetData,
+  type ActionResult,
   type CheckParams,
   type ClickParams,
   isSelectOptions,
@@ -57,7 +58,8 @@ import {
 import type { ActionSpec } from "./snapshot/actions.ts";
 import type { FrameMatches, PageAnswer, PageEngine } from "./snapshot/content.ts";
 import { groupTitle } from "./group-title.ts";
-import { decide, isAgentTab, type Decision, type PolicyRequest, type SessionFacts, type TabFacts } from "./policy.ts";
+import { decide, isAgentTab, type Decision, type PolicyRequest, type PolicyState, type SessionFacts, type TabFacts } from "./policy.ts";
+import { ABORTED, watchAction, type ActionWatch, type Observed } from "./side-effects.ts";
 
 /** The most page text one `page.text` call returns. */
 export const MAX_TEXT_CHARS = 20_000;
@@ -192,23 +194,7 @@ export class AgentTabs {
     const state = await this.consent.state();
     const sessionFacts = await this.sessionFacts(session);
     const frontWindow = (await browser.windows.getLastFocused()).id;
-    const tabs: ListedTab[] = [];
-    for (const tab of candidates) {
-      const facts = tabFacts(tab);
-      const decision = decide(state, { action: "read-tab-info", session: sessionFacts, tab: facts });
-      if (decision.allow) {
-        tabs.push({
-          kind: "full",
-          tabId: tab.id!,
-          agent: isAgentTab(sessionFacts, facts),
-          inFront: tab.active && tab.windowId === frontWindow,
-          url: tab.url ?? "",
-          title: tab.title ?? "",
-        });
-      } else if (decision.site !== undefined) {
-        tabs.push({ kind: "site", tabId: tab.id!, site: decision.site });
-      }
-    }
+    const tabs = candidates.map((tab) => listedTab(state, sessionFacts, tab, frontWindow)).filter((t) => t !== undefined);
     return { tabs };
   }
 
@@ -366,23 +352,26 @@ export class AgentTabs {
    * While the element is hidden, disabled or covered, or a locator matches
    * nothing yet, it tries again until ACTIONABLE_WAIT_MS have passed.
    */
-  async act({ session, tabId, target }: ClickParams, spec: ActionSpec): Promise<void> {
+  async act({ session, tabId, target }: ClickParams, spec: ActionSpec): Promise<ActionResult> {
     checkTarget(target);
-    const { answer, waitedMs } = await this.untilActionable(() =>
-      this.readTarget(session, tabId, target, "interact", async (frame, t) => {
-        // Ask again right before acting: the user may have pressed Stop, or revoked consent, while the target was found.
-        enforce(await this.check(session, { action: "interact", tab: await requireTab(tabId) }));
-        const acted = await runInFrame(tabId, frame.frameId, frame.url, "act", { ...spec, target: t });
-        // A frame that answers late may have acted: trying again could act twice.
-        if (acted === undefined && frame.frameId !== 0) throw frameSilent(describeTarget(target));
-        return acted;
-      }),
-    );
-    answered(answer, waitedMs);
+    return this.withSideEffects(session, tabId, async (watch) => {
+      const { answer, waitedMs } = await this.untilActionable(() =>
+        this.readTarget(session, tabId, target, "interact", async (frame, t) => {
+          // Ask again right before acting: the user may have pressed Stop, or revoked consent, while the target was found.
+          enforce(await this.check(session, { action: "interact", tab: await requireTab(tabId) }));
+          watch();
+          const acted = await runInFrame(tabId, frame.frameId, frame.url, "act", { ...spec, target: t });
+          // A frame that answers late may have acted: trying again could act twice.
+          if (acted === undefined && frame.frameId !== 0) throw frameSilent(describeTarget(target));
+          return acted;
+        }),
+      );
+      answered(answer, waitedMs);
+    });
   }
 
   /** Chooses options in a `<select>`: `act` with the options, once they are checked to be well formed. */
-  async select(params: SelectParams): Promise<void> {
+  async select(params: SelectParams): Promise<ActionResult> {
     if (!isSelectOptions(params.options)) {
       throw new RpcError(
         ErrorCodes.refused,
@@ -393,7 +382,7 @@ export class AgentTabs {
   }
 
   /** Checks or unchecks a checkbox, radio or switch: `act` with the state wanted. */
-  async setChecked(params: CheckParams): Promise<void> {
+  async setChecked(params: CheckParams): Promise<ActionResult> {
     if (typeof params.checked !== "boolean") throw new RpcError(ErrorCodes.refused, "check takes checked: true or false.");
     return this.act(params, { action: "check", checked: params.checked });
   }
@@ -413,6 +402,51 @@ export class AgentTabs {
       const pause = ACTIONABLE_RETRY_MS[Math.min(tries, ACTIONABLE_RETRY_MS.length - 1)]!;
       await new Promise((resolve) => setTimeout(resolve, Math.min(pause, Math.max(deadline - Date.now(), 0))));
     }
+  }
+
+  /**
+   * Runs an action on the tab's page, and reports what it set off: a
+   * navigation, which it waits for (see `watchAction`), and tabs the page
+   * opened. `act` calls `watch` right before it acts, so that nothing
+   * before the action counts as its doing.
+   */
+  private async withSideEffects(session: SessionRef, tabId: number, act: (watch: () => void) => Promise<unknown>): Promise<ActionResult> {
+    let watching: ActionWatch | undefined;
+    try {
+      await act(() => (watching ??= watchAction(tabId)));
+    } catch (error) {
+      watching?.cancel();
+      throw error;
+    }
+    if (watching === undefined) return { opened: [] };
+    return this.describeObserved(session, tabId, await watching.settle());
+  }
+
+  /**
+   * What an action set off, as far as the policy lets the agent know it:
+   * the new page's URL unless its Site is blocked, and each opened tab as
+   * `tab list` would show it. Asks the user for nothing.
+   */
+  private async describeObserved(session: SessionRef, tabId: number, observed: Observed): Promise<ActionResult> {
+    const state = await this.consent.state();
+    const sessionFacts = await this.sessionFacts(session);
+    const result: ActionResult = { opened: [] };
+    const tab = await getTab(tabId);
+    if (observed.navigation !== undefined && tab !== undefined) {
+      const { navigation } = observed;
+      const decision = decide(state, { action: "read-tab-info", session: sessionFacts, tab: { ...tabFacts(tab), url: navigation.url } });
+      // A redirect may land on a Site the user blocked, or a page QuickBrownFox never reads: only its Site, if any, is told.
+      result.navigation = decision.allow ? navigation : { state: "hidden", ...(decision.site !== undefined ? { site: decision.site } : {}) };
+    }
+    const frontWindow = (await browser.windows.getLastFocused()).id;
+    for (const { tabId: openedId, url } of observed.opened) {
+      const opened = await getTab(openedId);
+      if (opened === undefined) continue;
+      // Until it commits, a new tab shows about:blank: the page it set out for is what it is about.
+      const listed = listedTab(state, sessionFacts, opened.url === "about:blank" ? { ...opened, url } : opened, frontWindow);
+      if (listed !== undefined) result.opened.push(listed);
+    }
+    return result;
   }
 
   /**
@@ -763,6 +797,27 @@ function answered<T>(answer: PageAnswer<T>, waitedMs = ACTIONABLE_WAIT_MS): T {
   }
 }
 
+/**
+ * A tab as `tab list` shows it to the Session: in full if the policy lets the
+ * agent read its URL and title, else only its Site, or nothing at all on a
+ * page QuickBrownFox never reads.
+ */
+function listedTab(state: PolicyState, session: SessionFacts, tab: browser.tabs.Tab, frontWindow: number | undefined): ListedTab | undefined {
+  const facts = tabFacts(tab);
+  const decision = decide(state, { action: "read-tab-info", session, tab: facts });
+  if (decision.allow) {
+    return {
+      kind: "full",
+      tabId: tab.id!,
+      agent: isAgentTab(session, facts),
+      inFront: tab.active && tab.windowId === frontWindow,
+      url: tab.url ?? "",
+      title: tab.title ?? "",
+    };
+  }
+  return decision.site === undefined ? undefined : { kind: "site", tabId: tab.id!, site: decision.site };
+}
+
 function enforce(decision: Decision): void {
   if (!decision.allow) throw new RpcError(decision.code, decision.message);
 }
@@ -906,9 +961,6 @@ async function loadAfter(tabId: number, start: () => Promise<unknown>, startWith
   }
   await loaded.done;
 }
-
-/** NS_BINDING_ABORTED, as webNavigation reports it. */
-const ABORTED = ["Error code 2152398850", "NS_BINDING_ABORTED"];
 
 /**
  * Waits for the next page load in a tab's top frame: a full load, or a

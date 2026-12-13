@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head><meta charset="utf-8"><title>Actions</title></head>
+  <body>
+    <h1>Actions</h1>
+    <p id="status">Nothing clicked</p>
+    <p><a href="/nav/b.html">To page B</a></p>
+    <p><a href="/after/loading.html">To a page that keeps loading</a></p>
+    <p><a href="/nav/b.html" target="_blank">Page B in a new tab</a></p>
+    <p><a href="#details">To the details</a></p>
+    <button id="stay">Stay</button>
+    <button id="popup">Open a window</button>
+    <h2 id="details">Details</h2>
+    <script>
+      document.getElementById("stay").addEventListener("click", () => {
+        document.getElementById("status").textContent = "Stay clicked";
+      });
+      document.getElementById("popup").addEventListener("click", () => {
+        window.open("/nav/a.html", "_blank");
+      });
+    </script>
+  </body>
+</html>

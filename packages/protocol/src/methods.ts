@@ -1,3 +1,4 @@
+import { DEFAULT_TIMEOUT_MS } from "./rpc.ts";
 /** Methods the extension answers for the Daemon. */
 export const ExtensionMethods = {
   /** Round trip that proves the extension is alive. */
@@ -264,6 +265,24 @@ export interface ClickParams extends TabParams {
   target: Target;
 }
 
+/**
+ * What an action on a page set off, as the agent may know it. Every action
+ * method (click, and those after it) returns one.
+ */
+export interface ActionResult {
+  /** A navigation the action started in the tab's top frame, if any. */
+  navigation?: ActionNavigation;
+  /** The tabs the page opened, as `tab.list` would show them. */
+  opened: ListedTab[];
+}
+
+/** A navigation an action started, as far as it got within ACTION_LOAD_WAIT_MS. */
+export type ActionNavigation =
+  | { state: "loaded" | "loading"; url: string }
+  | { state: "failed"; url: string; error: string }
+  /** The policy will not let the agent know where the tab went, such as to a Blocked site: only its Site, if it has one. */
+  | { state: "hidden"; site?: string };
+
 export interface SelectParams extends ClickParams {
   /** The options to choose, each by its value or label: one for a single select. */
   options: string[];
@@ -365,12 +384,21 @@ export const DaemonMethods = {
 /** How long the extension waits for a page to load. */
 export const PAGE_LOAD_TIMEOUT_MS = 30_000;
 
+/** How long an action waits for a navigation it started to load before it says the page is still loading. */
+export const ACTION_LOAD_WAIT_MS = 10_000;
+
 /** Per-method timeouts; anything not listed uses the 30 s default. */
 export const METHOD_TIMEOUTS: Record<string, number> = {
   [ExtensionMethods.ping]: 5_000,
   // Longer than the extension's own wait, so its clearer error arrives first.
   [ExtensionMethods.navigate]: PAGE_LOAD_TIMEOUT_MS + 5_000,
   [ExtensionMethods.history]: PAGE_LOAD_TIMEOUT_MS + 5_000,
+  // Finding the target, then the wait for the page it loads.
+  [ExtensionMethods.click]: DEFAULT_TIMEOUT_MS + ACTION_LOAD_WAIT_MS,
+  [ExtensionMethods.dblclick]: DEFAULT_TIMEOUT_MS + ACTION_LOAD_WAIT_MS,
+  [ExtensionMethods.hover]: DEFAULT_TIMEOUT_MS + ACTION_LOAD_WAIT_MS,
+  [ExtensionMethods.select]: DEFAULT_TIMEOUT_MS + ACTION_LOAD_WAIT_MS,
+  [ExtensionMethods.check]: DEFAULT_TIMEOUT_MS + ACTION_LOAD_WAIT_MS,
 };
 
 /** Loopback port the extension connects to unless the user picks another. */

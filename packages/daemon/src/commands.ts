@@ -4,6 +4,7 @@
  * To add a command, write a `CommandSpec` and add it to `COMMANDS`.
  */
 import {
+  ACTION_LOAD_WAIT_MS,
   ErrorCodes,
   ExtensionMethods,
   MAX_FIND_QUERY_CHARS,
@@ -15,6 +16,7 @@ import {
   type RpcPeer,
   type FindResult,
   type AmbiguousTargetData,
+  type ActionResult,
   type CountResult,
   type TabInfo,
   type SnapshotResult,
@@ -343,6 +345,14 @@ const find: CommandSpec = {
   },
 };
 
+/** What every action's help says about what happens after it. */
+const AFTER_ACTION_HELP =
+  `If the action starts a navigation, the step waits up to ${ACTION_LOAD_WAIT_MS / 1000} s for the new page to load, so the next\n` +
+  "step sees it, and says `navigated to <url>`. If the page has not loaded by then it adds \"page still\n" +
+  "loading\": take a snapshot in a moment. Refs from the old page are gone after a navigation. A tab\n" +
+  "the page opens at once shows as `opened tab <id>`; `tab select <id>` makes it the current tab. One\n" +
+  "opened later shows in `tab list`.";
+
 /** What every pointer action checks before it acts, and how long it waits: in each one's help. */
 const ACTION_CHECKS =
   "Before it acts, it scrolls the element into the middle of the view and checks that a user could do the\n" +
@@ -365,14 +375,15 @@ const ACTION_RULES =
 const pointerAction = (name: "click" | "dblclick" | "hover", method: string, summary: string, what: string): CommandSpec => ({
   name,
   summary,
-  details: `${what}\n\n${ACTION_CHECKS}\n\n${ACTION_RULES}\n\n${SEE_TARGETS}`,
+  details: `${what}\n\n${ACTION_CHECKS}\n\n${ACTION_RULES}\n\n${AFTER_ACTION_HELP}\n\n${SEE_TARGETS}`,
   args: [{ name: "target", required: true }],
   check({ args: [target] }) {
     checkTarget(name, target!);
   },
   async run({ engine }, { args: [target] }) {
     const tabId = engine.session.requireTab();
-    await callTab(engine, method, { tabId, target: toTarget(engine.session, tabId, target!) });
+    const result = await callTab<ActionResult>(engine, method, { tabId, target: toTarget(engine.session, tabId, target!) });
+    return describeSideEffects(result);
   },
 });
 
@@ -403,6 +414,27 @@ const hover = pointerAction(
     "            element need not be enabled.",
 );
 
+/** The lines an action's step adds for what it set off: a navigation, and tabs the page opened. */
+function describeSideEffects({ navigation, opened }: ActionResult): string {
+  const lines: string[] = [];
+  switch (navigation?.state) {
+    case "loaded":
+      lines.push(`navigated to ${navigation.url}`);
+      break;
+    case "loading":
+      lines.push(`navigated to ${navigation.url}: page still loading. Take a snapshot in a moment to see it.`);
+      break;
+    case "failed":
+      lines.push(`navigated to ${navigation.url}, but the page failed to load (${navigation.error}).`);
+      break;
+    case "hidden":
+      lines.push(navigation.site === undefined ? "navigated to a page QuickBrownFox never reads." : `navigated to a page on ${navigation.site}, which QuickBrownFox may not show.`);
+      break;
+  }
+  for (const tab of opened) lines.push(`opened ${describeTab(tab)}`);
+  return lines.join("\n");
+}
+
 const select: CommandSpec = {
   name: "select",
   summary: "Choose options in a <select>, by value or label.",
@@ -415,7 +447,7 @@ const select: CommandSpec = {
     "then click the option. `get value` shows what is chosen.\n\n" +
     "It checks the select is visible and enabled, waiting up to 3 s, but not that it is uncovered: a\n" +
     "styled select often hides behind its own drawing.\n\n" +
-    `${ACTION_RULES}\n\n${SEE_TARGETS}`,
+    `${ACTION_RULES}\n\n${AFTER_ACTION_HELP}\n\n${SEE_TARGETS}`,
   args: [
     { name: "target", required: true },
     { name: "option", required: true, rest: true },
@@ -428,7 +460,7 @@ const select: CommandSpec = {
   },
   async run({ engine }, { args: [target, ...options] }) {
     const tabId = engine.session.requireTab();
-    await callTab(engine, ExtensionMethods.select, { tabId, target: toTarget(engine.session, tabId, target!), options });
+    return describeSideEffects(await callTab<ActionResult>(engine, ExtensionMethods.select, { tabId, target: toTarget(engine.session, tabId, target!), options }));
   },
 };
 
@@ -448,14 +480,14 @@ const setChecked = (checked: boolean): CommandSpec => {
       "custom-styled checkbox whose input is hidden is clicked through its label." +
       (checked ? "" : " A radio can't be\nunchecked: check another option in its group.") +
       " `get value` shows the state.\n\n" +
-      `${ACTION_CHECKS}\n\n${ACTION_RULES}\n\n${SEE_TARGETS}`,
+      `${ACTION_CHECKS}\n\n${ACTION_RULES}\n\n${AFTER_ACTION_HELP}\n\n${SEE_TARGETS}`,
     args: [{ name: "target", required: true }],
     check({ args: [target] }) {
       checkTarget(name, target!);
     },
     async run({ engine }, { args: [target] }) {
       const tabId = engine.session.requireTab();
-      await callTab(engine, ExtensionMethods.check, { tabId, target: toTarget(engine.session, tabId, target!), checked });
+      return describeSideEffects(await callTab<ActionResult>(engine, ExtensionMethods.check, { tabId, target: toTarget(engine.session, tabId, target!), checked }));
     },
   };
 };
