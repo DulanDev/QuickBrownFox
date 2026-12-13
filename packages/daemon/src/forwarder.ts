@@ -3,7 +3,7 @@
  * over stdio, makes sure a Daemon is running, and forwards `tools/list` and
  * `tools/call` to it. It holds no state of its own.
  */
-import { DaemonMethods, type RpcPeer } from "@quickbrownfox/protocol";
+import { DAEMON_METHOD_TIMEOUTS, DaemonMethods, type RpcPeer } from "@quickbrownfox/protocol";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
@@ -98,7 +98,10 @@ async function isDaemonUp(info: DaemonInfo): Promise<boolean> {
 async function connect(info: DaemonInfo, app: string, onClose: () => void): Promise<RpcPeer> {
   const ws = await openSocket(info, { [APP_HEADER]: encodeAppName(app) });
   ws.on("close", onClose);
-  return peerOver(ws, {}, { closedMessage: "lost the link to the QuickBrownFox Daemon" });
+  return peerOver(ws, {}, {
+    timeouts: DAEMON_METHOD_TIMEOUTS,
+    closedMessage: "lost the link to the QuickBrownFox Daemon",
+  });
 }
 
 function openSocket(info: DaemonInfo, headers: Record<string, string>): Promise<WebSocket> {
