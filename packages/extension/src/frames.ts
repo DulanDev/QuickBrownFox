@@ -96,6 +96,24 @@ export class PageChanged extends Error {
 export async function snapshotFrames(io: FrameIO, topUrl: string, options: FrameSnapshotOptions): Promise<PageSnapshot> {
   const top = await io.snapshot(0, topUrl, { ...options, prefix: "" });
   if (top === undefined) throw new PageChanged();
+  const { text, frames } = await nestFrameSnapshots(io, topUrl, top, topUrl, options);
+  return { text, document: top.document, frames };
+}
+
+/**
+ * One frame's Snapshot, `snapshot`, with each readable frame's Snapshot under
+ * its iframe's line, down through nested frames. `siteUrl` is the URL whose
+ * Site the frame's content belongs to (see `effectiveUrl`); `topUrl` is the
+ * page the policy allowed. Returns the text, and each frame shown by its
+ * prefix: the id of its document.
+ */
+export async function nestFrameSnapshots(
+  io: FrameIO,
+  topUrl: string,
+  snapshot: FrameSnapshot,
+  siteUrl: string,
+  options: FrameSnapshotOptions,
+): Promise<Omit<PageSnapshot, "document">> {
   const frames = await io.frames();
   const documents: Record<string, string> = {};
   let budget = MAX_FRAMES;
@@ -140,8 +158,8 @@ export async function snapshotFrames(io: FrameIO, topUrl: string, options: Frame
     return nestFrames(snapshot, children);
   };
 
-  const text = await nest(top, topUrl);
-  return { text, document: top.document, frames: documents };
+  const text = await nest(snapshot, siteUrl);
+  return { text, frames: documents };
 }
 
 /** A child frame the policy lets the Snapshot read. */

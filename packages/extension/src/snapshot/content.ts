@@ -12,11 +12,11 @@ import { describeTarget, type LocatorTarget, type Target } from "@quickbrownfox/
 import type { FrameSlot, FrameSnapshot } from "../frames.ts";
 import { findMatches, formatElementMatch, formatMatch, narrowTo, nodeElements, normalizeQuery } from "./find.ts";
 import { locate, textOf } from "./locate.ts";
-import { formatOutline, keepInteractive, limitDepth } from "./outline.ts";
+import { formatOutline, keepInteractive, limitDepth, type OutlineChild } from "./outline.ts";
 import { renderedOrder, renderedText } from "./rendered.ts";
 import { FrameNumbers, RefRegistry } from "./refs.ts";
 import { readValue, secretField, type FieldValue } from "./value.ts";
-import { nodeOf, walkDocument } from "./walk.ts";
+import { nodeOf, walkDocument, walkScope } from "./walk.ts";
 
 export interface SnapshotOptions {
   /** Only interactive elements and their labelled ancestors. */
@@ -72,6 +72,10 @@ export interface FindOptions {
 export interface PageEngine {
   /** This frame's own Snapshot: each iframe is its line alone, and `slots` says where. */
   snapshot(options: SnapshotOptions): FrameSnapshot;
+  /** As `snapshot`, of the target's subtree only, starting with its own line; depth counts from it. Empty if it is hidden. */
+  scopedSnapshot(options: SnapshotOptions & { target: Target }): PageAnswer<FrameSnapshot>;
+  /** The id of this frame's document, which gives out its Refs. */
+  documentId(): string;
   /** The first `max` matches for the text, as outline lines with Refs, and how many there are in all. */
   find(options: FindOptions): { lines: string[]; total: number; document: string };
   /** The visible text of the target, or of the whole page. */
@@ -130,28 +134,45 @@ if (globalThis.qbfPage === undefined) {
     return { failed: "several", target: written, count: found.elements.length, matches: listed, document: refs.document };
   };
 
+  /** An outline as this frame's Snapshot, cut to `depth`, each iframe's line a slot for its frame's own. */
+  const frameSnapshot = (whole: OutlineChild[], depth: number | undefined, prefix: string): FrameSnapshot => {
+    const outline = depth === undefined ? whole : limitDepth(whole, depth);
+    const slots: FrameSlot[] = [];
+    const text = formatOutline(
+      outline,
+      (element) => prefix + refs.refFor(element),
+      (element, { line, indent, level }) => {
+        const slot: FrameSlot = { line, indent };
+        // The frame's Snapshot starts one level below its line.
+        const left = depth === undefined ? undefined : depth - level;
+        const frameId = frameIdOfElement(element);
+        if (frameId !== undefined && (left === undefined || left > 0)) {
+          slot.frameId = frameId;
+          if (left !== undefined) slot.depth = left;
+        }
+        slots.push(slot);
+      },
+    );
+    return { text, document: refs.document, slots };
+  };
+
   globalThis.qbfPage = {
     snapshot({ interactive, depth, prefix = "" }) {
       let outline = walkDocument(document);
       if (interactive) outline = keepInteractive(outline);
-      if (depth !== undefined) outline = limitDepth(outline, depth);
-      const slots: FrameSlot[] = [];
-      const text = formatOutline(
-        outline,
-        (element) => prefix + refs.refFor(element),
-        (element, { line, indent, level }) => {
-          const slot: FrameSlot = { line, indent };
-          // The frame's Snapshot starts one level below its line.
-          const left = depth === undefined ? undefined : depth - level;
-          const frameId = frameIdOfElement(element);
-          if (frameId !== undefined && (left === undefined || left > 0)) {
-            slot.frameId = frameId;
-            if (left !== undefined) slot.depth = left;
-          }
-          slots.push(slot);
-        },
-      );
-      return { text, document: refs.document, slots };
+      return frameSnapshot(outline, depth, prefix);
+    },
+    scopedSnapshot({ target, interactive, depth, prefix = "" }) {
+      const found = resolve(target);
+      if ("failed" in found) return found;
+      const root = walkScope(found.element);
+      if (root === undefined) return { ok: { text: "", document: refs.document, slots: [] } };
+      // The target's own line stays, interactive or not: -i cuts only what it holds.
+      const outline = interactive ? [{ ...root, children: keepInteractive(root.children) }] : [root];
+      return { ok: frameSnapshot(outline, depth, prefix) };
+    },
+    documentId() {
+      return refs.document;
     },
     frameNumbers(frameIds) {
       return frameIds.map((id) => frames.numberFor(id));

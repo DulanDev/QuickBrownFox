@@ -75,6 +75,9 @@ describe("shadow DOM", () => {
       ),
     });
 
+    // A scoped Snapshot starts from an element inside a closed root.
+    expect(await app.browser("snapshot e4")).toEqual({ isError: false, text: '✓ snapshot e4\n- textbox "Nested field" [ref=e4]: "deep"' });
+
     // Text, of the page or of a host, is what the page renders: shadow content and slotted content, once.
     const page = await app.browser("get text");
     for (const shown of ["Open card", "Slotted note", "No footer", "Closed action", "Nested action"]) expect(page.text).toContain(shown);
