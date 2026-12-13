@@ -5,7 +5,7 @@
  * The caller gathers the facts (the tab's URL and group, the Session's agent
  * tab group) and acts only on an `allow`.
  */
-import { ErrorCodes } from "@quickbrownfox/protocol";
+import { ErrorCodes, STOPPED_MESSAGE } from "@quickbrownfox/protocol";
 import { getDomain, parse } from "tldts";
 
 /** A Session, as a "This session" grant or a consent request names it. */
@@ -35,6 +35,8 @@ export interface PolicyState {
   blocked: readonly string[];
   /** Read any site (ADR 0005): Read consent for every Site that is not Blocked. Off if unset. */
   readAnySite?: boolean;
+  /** The user pressed Stop and has not pressed Resume: every request is refused. Off if unset. */
+  stopped?: boolean;
 }
 
 /** A tab as the policy sees it. */
@@ -154,6 +156,8 @@ function hostOf(url: URL): string {
 }
 
 export function decide(state: PolicyState, request: PolicyRequest): Decision {
+  // Stop comes before every other rule: while stopped, nothing is allowed.
+  if (state.stopped === true) return refuse(ErrorCodes.stopped, STOPPED_MESSAGE);
   switch (request.action) {
     case "navigate":
       return refusePage(state, request.url) ?? ALLOW;

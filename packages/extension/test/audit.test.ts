@@ -123,6 +123,7 @@ describe("describeResult", () => {
     [{ ok: false, code: "REFUSED", reason: "refused: QuickBrownFox never opens about: pages." } as const, "refused: QuickBrownFox never opens about: pages."],
     [{ ok: false, code: "NOT_AGENT_TAB", reason: "this tab is not one of this Session's agent tabs." } as const, "refused: this tab is not one of this Session's agent tabs."],
     [{ ok: false, code: "BLOCKED", reason: "qbf.test is blocked by the user." } as const, "refused: qbf.test is blocked by the user."],
+    [{ ok: false, code: "STOPPED", reason: "Stopped by the user." } as const, "refused: Stopped by the user."],
     [{ ok: false, code: "TIMEOUT", reason: "the page did not finish loading." } as const, "failed: the page did not finish loading."],
   ])("words %j as %s", (result, words) => {
     expect(describeResult(result)).toBe(words);

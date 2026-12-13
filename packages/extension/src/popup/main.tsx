@@ -4,7 +4,8 @@
  * Deny, and to act on one, with Allow Interact this session or always, and Deny;
  * the Read any site switch, the Sites agents may read and may act on, each with Revoke,
  * the Blocked sites, each with Unblock, and the newest entries of the audit
- * log. All state lives in the background page; this only shows it.
+ * log. The Stop group halts every agent, and Resume lets them carry on. All
+ * state lives in the background page; this only shows it.
  */
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
@@ -13,16 +14,19 @@ import { Audit } from "./audit.tsx";
 import { useBackground } from "./background.ts";
 import { Blocked, Grants, InteractGrants, ReadAnySite, Requests } from "./consent.tsx";
 import { Connection } from "./pairing.tsx";
+import { StopControl } from "./stop.tsx";
 
 /** The header's short word for how the link to the Daemon stands; the Connection group says it in full. */
-function StatusPill({ status }: { status?: LinkStatus }) {
-  const [tone, word] = !status
-    ? ["idle", "Looking…"]
-    : status.connection === "connected"
-      ? ["ok", "Connected"]
-      : status.connection === "refused"
-        ? ["warn", "Refused"]
-        : ["idle", "Not connected"];
+function StatusPill({ status, stopped }: { status?: LinkStatus; stopped: boolean }) {
+  const [tone, word] = stopped
+    ? ["warn", "Stopped"]
+    : !status
+      ? ["idle", "Looking…"]
+      : status.connection === "connected"
+        ? ["ok", "Connected"]
+        : status.connection === "refused"
+          ? ["warn", "Refused"]
+          : ["idle", "Not connected"];
   return (
     <span className="pill" data-tone={tone}>
       {word}
@@ -31,19 +35,21 @@ function StatusPill({ status }: { status?: LinkStatus }) {
 }
 
 function Popup() {
-  const { status, consent, audit, showConsent } = useBackground();
+  const { status, consent, audit, stopped, showStopped, showConsent } = useBackground();
   // Lay out once, with everything the background page holds: a popup that grows
   // as each answer arrives makes Firefox resize its panel under the user's pointer.
-  if (!status || !consent || !audit) return null;
+  if (!status || !consent || !audit || stopped === undefined) return null;
   return (
     <>
       <header>
         <img src="icon.svg" alt="" width="22" height="22" />
         <h1>QuickBrownFox</h1>
-        <StatusPill status={status} />
+        <StatusPill status={status} stopped={stopped} />
       </header>
       <main>
-        {/* A waiting agent comes first. */}
+        {/* Stop comes first, where the user finds it at once. */}
+        <StopControl stopped={stopped} show={showStopped} />
+        {/* A waiting agent comes next. */}
         <Requests view={consent} show={showConsent} />
         <Connection status={status} />
         <ReadAnySite view={consent} show={showConsent} />

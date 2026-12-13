@@ -210,6 +210,25 @@ describe("click", () => {
     await expect.poll(() => status(app)).toBe("Frame button clicked on other.test");
   });
 
+  it("refuses a click while the user has pressed Stop, and clicks again after Resume", async () => {
+    const { app, firefox } = await onPage();
+    await allowInteract(app, firefox, "qbf.test", "always");
+    const popup = await firefox.openPopup();
+    await popup.click("Stop all agents");
+    await popup.waitForText(/Stopped/);
+
+    const reply = await app.browser(`click ${COUNT}`);
+    expect(reply.isError).toBe(true);
+    expect(reply.text).toMatch(/^✗ click getByRole\('button', \{name: 'Count'\}\)\nStopped by the user/);
+
+    const again = await firefox.openPopup();
+    await again.click("Resume");
+    await again.waitForText(/Stop all agents/);
+    // The stopped click never reached the page.
+    expect(await status(app)).toBe("Nothing clicked");
+    expect((await app.browser(`click ${COUNT}`)).text).toBe(`✓ click ${COUNT}`);
+  });
+
   it("records each click in the Audit log with its Session and target", async () => {
     const { app, firefox } = await onPage();
     await allowInteract(app, firefox, "qbf.test", "always");
