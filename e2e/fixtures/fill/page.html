@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Fill</title>
+  </head>
+  <body>
+    <h1>Fill</h1>
+    <p id="status">Nothing yet</p>
+
+    <!-- A controlled input, as React makes one: see the script. -->
+    <label>Name <input id="name"></label>
+    <p id="name-state">name state: (empty)</p>
+
+    <label>Message <textarea id="message">old text</textarea></label>
+    <div id="editor" contenteditable="true" role="textbox" aria-label="Editor"><p>old <b>rich</b> text</p></div>
+
+    <label>Age <input id="age" type="number"></label>
+    <label>Code <input id="code" value="ABC" readonly></label>
+    <label>Off <input id="off" disabled></label>
+    <label><input type="checkbox" id="agree"> Agree</label>
+    <button id="go" type="button">Go</button>
+    <button id="remove" type="button">Remove name</button>
+
+    <!-- Sent with GET: the text lands in the URL. -->
+    <form id="search" action="result.html">
+      <label>Search <input name="q"></label>
+      <label>Page <input name="page" value="1"></label>
+      <button>Find</button>
+    </form>
+
+    <!-- No submit button and one field: Enter submits it, and the page handles that itself. -->
+    <form id="quick">
+      <label>Quick <input name="quick"></label>
+    </form>
+
+    <!-- No submit button and two fields: Enter submits nothing. -->
+    <form id="pair">
+      <label>First <input name="first"></label>
+      <label>Last <input name="last"></label>
+    </form>
+
+    <script>
+      const status = document.getElementById("status");
+      const log = [];
+      const record = (text) => {
+        log.push(text);
+        status.textContent = log.join("; ");
+      };
+
+      // React keeps a controlled input's value in its state. It tracks the last value it
+      // saw through the element's own `value` property, and on input compares the field's
+      // native value with it: only a difference reaches onChange. Then it puts the state
+      // back into the field. A value set through the page's `value` property is tracked,
+      // so it never reaches the state and is undone.
+      const name = document.getElementById("name");
+      const native = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+      let tracked = "";
+      let state = "";
+      Object.defineProperty(name, "value", {
+        configurable: true,
+        get() { return native.get.call(this); },
+        set(value) { tracked = String(value); native.set.call(this, value); },
+      });
+      const render = () => {
+        name.value = state;
+        document.getElementById("name-state").textContent = `name state: ${state || "(empty)"}`;
+      };
+      name.addEventListener("input", () => {
+        const now = native.get.call(name);
+        if (now !== tracked) {
+          tracked = now;
+          state = now;
+        }
+        render();
+      });
+
+      for (const id of ["message", "editor", "age"]) {
+        const element = document.getElementById(id);
+        element.addEventListener("beforeinput", (event) => record(`${id} beforeinput ${event.inputType}`));
+        element.addEventListener("input", (event) => record(`${id} input ${event.inputType ?? ""}`.trim()));
+        element.addEventListener("change", () => record(`${id} change`));
+      }
+
+      document.getElementById("remove").addEventListener("click", () => name.closest("label").remove());
+      document.getElementById("quick").addEventListener("submit", (event) => {
+        event.preventDefault();
+        record(`quick submitted ${new FormData(event.target).get("quick") === "" ? "empty" : "with text"}`);
+      });
+      document.getElementById("pair").addEventListener("submit", (event) => {
+        event.preventDefault();
+        record("pair submitted");
+      });
+    </script>
+  </body>
+</html>

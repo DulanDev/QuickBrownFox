@@ -125,7 +125,7 @@ describe("the step runner", () => {
     const tooMany = await browser("fill e5 hunter two");
     const dashed = await browser("fill e5 -hunter2");
 
-    expect(ok.text).toBe('✓ fill e5 "***" --submit --delay 5 --note "***"');
+    expect(ok.text).toBe("✓ fill e5 --submit --delay 5 --note");
     expect(tooMany.text).not.toMatch(/hunter|two/);
     expect(dashed.text).not.toMatch(/hunter/);
     expect(dashed.text).toMatch(/fill: unknown flag\. Quote an argument that starts with "-"/);

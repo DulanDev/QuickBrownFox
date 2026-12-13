@@ -6,10 +6,11 @@
  * - Steps run in order. The first error stops the call, and the output names
  *   the failed step and says how many later steps did not run.
  * - Each finished step is reported as `✓ <command>`, followed by its output.
- *   Secret arguments (typed text) are never echoed.
+ *   Secret arguments (typed text) are never echoed, not even in an error.
  * - The whole output is capped, and the cap is reported when it applies.
  */
-import { COMMANDS, describeStep, type EngineContext, type Registry } from "./commands.ts";
+import { redact } from "@quickbrownfox/protocol";
+import { COMMANDS, describeStep, secretsOf, type EngineContext, type Registry } from "./commands.ts";
 import { parseCommandLine, type ParsedCommand } from "./parse.ts";
 
 export type { EngineContext } from "./commands.ts";
@@ -96,10 +97,13 @@ async function runSteps(
     } catch (error) {
       const notRun = steps.length - index - 1;
       const tail = notRun > 0 ? `\n${notRun} later step${notRun === 1 ? "" : "s"} did not run.` : "";
-      return { output, failure: failedStep(index, steps.length, label, message(error)) + tail };
+      // The error is written never to repeat the step's typed text; this makes sure.
+      const reason = redact(message(error), secretsOf(step.command, spec));
+      return { output, failure: failedStep(index, steps.length, label, reason) + tail };
     }
     output.push(`✓ ${label}`);
-    if (stepOutput) output.push(stepOutput);
+    // A form sent with GET puts the text in the URL the step reports: it shows as *** there too.
+    if (stepOutput) output.push(redact(stepOutput, secretsOf(step.command, spec)));
   }
   return { output };
 }

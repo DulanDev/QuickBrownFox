@@ -33,6 +33,12 @@ export const ExtensionMethods = {
   select: "page.select",
   /** Bring a checkbox, radio or switch to a state by clicking it, unless it is there already, as `click` checks and consents it. */
   check: "page.check",
+  /**
+   * Replace a text field's or contenteditable editor's text, as `click` checks
+   * and consents it, then maybe submit its form as Enter would. The text is
+   * typed text: it never appears in an error or in the audit log.
+   */
+  fill: "page.fill",
   /** Every tab an agent may know of, user tabs without Read consent cut to their Site. With `tabId`, that tab only. */
   tabList: "tab.list",
   /** Close one of the Session's agent tabs. */
@@ -307,6 +313,21 @@ export interface CheckParams extends ClickParams {
   checked: boolean;
 }
 
+export interface FillParams extends ClickParams {
+  /** The text to put in the field, in place of what it holds. Typed text: never echoed. */
+  text: string;
+  /** Submit the field's form afterwards, as pressing Enter in it would. */
+  submit?: boolean;
+}
+
+/** The longest text one `fill` (or later `type`) puts in a field. */
+export const MAX_TYPED_CHARS = 100_000;
+
+/** Text an action can type: a string of at most MAX_TYPED_CHARS characters, empty included. */
+export function isTypedText(value: unknown): value is string {
+  return typeof value === "string" && value.length <= MAX_TYPED_CHARS;
+}
+
 export interface CountParams extends TabParams {
   target: Target;
 }
@@ -401,6 +422,7 @@ export const METHOD_TIMEOUTS: Record<string, number> = {
   [ExtensionMethods.hover]: DEFAULT_TIMEOUT_MS + ACTION_LOAD_WAIT_MS,
   [ExtensionMethods.select]: DEFAULT_TIMEOUT_MS + ACTION_LOAD_WAIT_MS,
   [ExtensionMethods.check]: DEFAULT_TIMEOUT_MS + ACTION_LOAD_WAIT_MS,
+  [ExtensionMethods.fill]: DEFAULT_TIMEOUT_MS + ACTION_LOAD_WAIT_MS,
 };
 
 /** Loopback port the extension connects to unless the user picks another. */
