@@ -18,6 +18,14 @@ declare global {
   }
 }
 
+/**
+ * Whether content with this `display` runs on with the text around it: an
+ * inline element, or one with no box of its own (`contents`, as a slot is).
+ */
+export function flowsInline(display: string | undefined): boolean {
+  return display === "inline" || display === "contents";
+}
+
 /** The element's shadow root, open or closed, if it hosts one. */
 export function shadowRootOf(element: Element): ShadowRoot | null {
   return element.openOrClosedShadowRoot ?? element.shadowRoot ?? null;
@@ -49,6 +57,8 @@ export function renderedParent(element: Element): Element | null | "unrendered" 
   if (parent === null) return null;
   if (isShadowRoot(parent)) return parent.host;
   if (parent.nodeType !== Node.ELEMENT_NODE) return null;
+  // A slot's own children are its fallback, shown only while nothing is assigned to it.
+  if (parent instanceof HTMLSlotElement && parent.assignedNodes().length > 0) return "unrendered";
   const root = shadowRootOf(parent as Element);
   if (root === null) return parent as Element;
   // `assignedSlot` is null for a closed root's slot, so look for the slot that took the element.
@@ -103,15 +113,15 @@ export function selectorMatcher(doc: Document, selector: string): ((element: Ele
   } catch {
     return "bad-selector";
   }
-  const steps = splitSelector(selector);
+  const selectors = splitSelector(selector);
   // A selector this reading cannot split still matches within each tree.
-  if (steps === undefined) return (element) => matchesSafely(element, selector);
+  if (selectors === undefined) return (element) => matchesSafely(element, selector);
   const tree: SelectorTree<Element> = {
     matches: matchesSafely,
     parent: treeParent,
     previous: (element) => element.previousElementSibling,
   };
-  return (element) => matchesAcross(element, steps, tree);
+  return (element) => matchesAcross(element, selectors, tree);
 }
 
 /** `element.matches`, false for a compound the browser will not match alone (a pseudo-element). */
@@ -121,4 +131,67 @@ function matchesSafely(element: Element, selector: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** Elements whose contents are never shown as text. */
+const NO_TEXT = new Set(["script", "style", "noscript", "template", "head"]);
+
+/**
+ * The text the element shows, as `innerText` gives it, but with shadow
+ * roots and slots in it: Firefox's `innerText` leaves shadow content out.
+ * Where no shadow root or slot is below an element, its own `innerText` is
+ * used as it is.
+ */
+export function renderedText(element: Element): string {
+  const composed = composedAncestors(element);
+  if (composed.size === 0) return element instanceof HTMLElement ? element.innerText : (element.textContent ?? "");
+  const text = (at: Element): string => {
+    if (!composed.has(at)) return at instanceof HTMLElement ? at.innerText : (at.textContent ?? "");
+    const style = at.ownerDocument.defaultView?.getComputedStyle(at);
+    const shown = style?.visibility !== "hidden" && style?.visibility !== "collapse";
+    let out = "";
+    for (const child of renderedChildren(at)) {
+      if (child.nodeType === Node.TEXT_NODE) {
+        if (shown) out += (child.textContent ?? "").replace(/\s+/g, " ");
+      } else if (child.nodeType === Node.ELEMENT_NODE) {
+        const inner = child as Element;
+        if (NO_TEXT.has(inner.localName)) continue;
+        const display = inner.ownerDocument.defaultView?.getComputedStyle(inner)?.display;
+        if (display === "none") continue;
+        out += flowsInline(display) ? text(inner) : `\n${text(inner)}\n`;
+      }
+    }
+    return out;
+  };
+  return text(element)
+    .replace(/[ \t]*\n[ \t]*/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+/**
+ * The elements under `root`, `root` included, whose text must be put
+ * together from the rendered tree: each shadow host and slot (a slot has no
+ * box, so `innerText` would run its blocks together), and every element
+ * that holds one.
+ */
+function composedAncestors(root: Element): Set<Element> {
+  const marked = new Set<Element>();
+  const mark = (from: Element) => {
+    for (let at: Element | null = from; at !== null && !marked.has(at); at = at === root ? null : treeParent(at)) marked.add(at);
+  };
+  const search = (scope: Element | ShadowRoot) => {
+    const all = scope instanceof Element ? [scope, ...scope.querySelectorAll("*")] : [...scope.querySelectorAll("*")];
+    for (const element of all) {
+      const shadow = shadowRootOf(element);
+      if (shadow !== null) {
+        mark(element);
+        search(shadow);
+      } else if (element instanceof HTMLSlotElement) {
+        mark(element);
+      }
+    }
+  };
+  search(root);
+  return marked;
 }

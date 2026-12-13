@@ -12,7 +12,7 @@
  * the DOM half of narrowing.
  */
 import { formatOutline, type OutlineChild, type OutlineNode } from "./outline.ts";
-import { renderedChildren, renderedElementChildren } from "./rendered.ts";
+import { flowsInline, renderedChildren, renderedElementChildren } from "./rendered.ts";
 
 /** A node of the outline, or an element the outline leaves out that holds the text. */
 export type FindMatch<E> = { node: OutlineNode<E> } | { element: E };
@@ -114,7 +114,7 @@ export function narrowTo(container: Element, query: string, nodes: ReadonlySet<E
   for (const child of renderedElementChildren(container)) {
     if (nodes.has(child) || !isShown(child)) continue;
     const display = child.ownerDocument.defaultView?.getComputedStyle(child).display;
-    if (display === "inline" || display === "contents") continue;
+    if (flowsInline(display)) continue;
     if (!normalizeQuery(ownText(child, nodes)).includes(query)) continue;
     const inner = narrowTo(child, query, nodes);
     found.push(...(inner.length > 0 ? inner : [child]));

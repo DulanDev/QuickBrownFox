@@ -1,6 +1,6 @@
 /**
- * Locator resolution: the elements a locator target matches, in document
- * order. Runs in the page. Roles, names and labels come from the Snapshot's
+ * Locator resolution: the elements a locator target matches, in the order
+ * the page renders them. Runs in the page. Roles, names and labels come from the Snapshot's
  * own walk, so a locator built from a Snapshot line finds that line's
  * element, and hidden elements never match. Like the Snapshot, locators
  * reach into shadow roots, open and closed, and a CSS selector's
@@ -9,7 +9,7 @@
 import type { LocatorTarget } from "@quickbrownfox/protocol";
 import { textMatches } from "./match.ts";
 import type { OutlineChild, OutlineNode } from "./outline.ts";
-import { renderedChildren, renderedElements, selectorMatcher } from "./rendered.ts";
+import { flowsInline, renderedChildren, renderedElements, renderedText, selectorMatcher } from "./rendered.ts";
 import { hidesContents, isInvisible, isShown, walkDocument } from "./walk.ts";
 
 /** The elements the locator matches, or "bad-selector" for CSS that Firefox rejects. */
@@ -42,7 +42,7 @@ export function locate(doc: Document, target: LocatorTarget): Element[] | "bad-s
   }
 }
 
-/** Every node of the Snapshot outline, in document order. */
+/** Every node of the Snapshot outline, in rendered order. */
 function nodes(doc: Document): OutlineNode[] {
   const all: OutlineNode[] = [];
   const add = (children: readonly OutlineChild[]) => {
@@ -90,13 +90,13 @@ function byText(doc: Document, wanted: string, exact: boolean): Element[] {
           matched ||= inner.matched;
           // A block's text does not run into the text around it.
           const display = doc.defaultView?.getComputedStyle(child as Element)?.display ?? "inline";
-          text += display === "inline" || display === "contents" ? inner.text : ` ${inner.text} `;
+          text += flowsInline(display) ? inner.text : ` ${inner.text} `;
         }
       }
     }
     if (matched) return { text, matched };
     if (invisible || !textMatches(text, wanted, exact)) return { text, matched: false };
-    // Matches never nest, so post-order puts them in document order.
+    // Matches never nest, so post-order puts them in rendered order.
     found.push(element);
     return { text, matched: true };
   };
@@ -108,5 +108,5 @@ function byText(doc: Document, wanted: string, exact: boolean): Element[] {
 /** The text an element shows. */
 export function textOf(element: Element): string {
   if (element instanceof HTMLInputElement && BUTTON_INPUTS.has(element.type)) return element.value;
-  return element instanceof HTMLElement ? element.innerText : (element.textContent ?? "");
+  return renderedText(element);
 }

@@ -13,7 +13,7 @@ import type { FrameSlot, FrameSnapshot } from "../frames.ts";
 import { findMatches, formatElementMatch, formatMatch, narrowTo, nodeElements, normalizeQuery } from "./find.ts";
 import { locate, textOf } from "./locate.ts";
 import { formatOutline, keepInteractive, limitDepth } from "./outline.ts";
-import { renderedOrder } from "./rendered.ts";
+import { renderedOrder, renderedText } from "./rendered.ts";
 import { FrameNumbers, RefRegistry } from "./refs.ts";
 import { readValue, secretField, type FieldValue } from "./value.ts";
 import { nodeOf, walkDocument } from "./walk.ts";
@@ -233,5 +233,5 @@ function describeMatch(element: Element, refs: RefRegistry, prefix = ""): string
 
 function visibleText(element: Element | null): string {
   if (element === null) return "";
-  return element instanceof HTMLElement ? element.innerText : (element.textContent ?? "");
+  return renderedText(element);
 }

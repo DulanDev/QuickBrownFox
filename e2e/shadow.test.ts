@@ -75,6 +75,14 @@ describe("shadow DOM", () => {
       ),
     });
 
+    // Text, of the page or of a host, is what the page renders: shadow content and slotted content, once.
+    const page = await app.browser("get text");
+    for (const shown of ["Open card", "Slotted note", "No footer", "Closed action", "Nested action"]) expect(page.text).toContain(shown);
+    expect(page.text).not.toContain("Never shown");
+    expect(page.text.match(/Slotted note/g)).toHaveLength(1);
+    const card = await app.browser("get text open-card");
+    expect(card.text).toMatch(/^✓ get text open-card\nOpen card\s+Slotted note\s+Email\s+Open action\s+No footer$/);
+
     // Removing the closed card's host ends the Refs inside it, nested ones included.
     await app.browser(`goto ${harness.siteUrl("qbf.test", "/shadow/page.html#remove")}`);
     expect(await app.browser("get text e3")).toEqual({ isError: true, text: "✗ get text e3\ne3 is gone; take a new snapshot." });

@@ -12,7 +12,7 @@
  */
 import { computeAccessibleName, getRole, isDisabled } from "dom-accessibility-api";
 import type { OutlineChild, OutlineNode } from "./outline.ts";
-import { renderedChildren, renderedParent } from "./rendered.ts";
+import { flowsInline, renderedChildren, renderedParent } from "./rendered.ts";
 import { secretField } from "./value.ts";
 
 /** Roles of elements an agent can act on: each gets a Ref. */
@@ -101,7 +101,7 @@ function walkElement(element: Element, withText: boolean): OutlineChild[] {
     const namesSomething = (element instanceof HTMLLabelElement && element.control !== null) || element.localName === "legend";
     const children = walkChildren(element, visible && withText && !namesSomething);
     // A block element's text does not run into the text around it. A slot, `display: contents`, has no box of its own.
-    if (visible && style.display !== "inline" && style.display !== "contents" && children.length > 0) return [" ", ...children, " "];
+    if (visible && !flowsInline(style.display) && children.length > 0) return [" ", ...children, " "];
     return children;
   }
   return [nodeFor(element, role)];
