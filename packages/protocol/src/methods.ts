@@ -33,6 +33,13 @@ export const ExtensionMethods = {
   select: "page.select",
   /** Bring a checkbox, radio or switch to a state by clicking it, unless it is there already, as `click` checks and consents it. */
   check: "page.check",
+  /**
+   * Scroll the page, or inside an element, up or down, or scroll an element
+   * into view. Only in the Session's agent tabs, under Interact consent, as `click`.
+   */
+  scroll: "page.scroll",
+  /** Wait a time, or until text or an element shows on the page. Needs Read consent for its Site, but for a plain time. */
+  wait: "page.wait",
   /** Every tab an agent may know of, user tabs without Read consent cut to their Site. With `tabId`, that tab only. */
   tabList: "tab.list",
   /** Close one of the Session's agent tabs. */
@@ -307,6 +314,71 @@ export interface CheckParams extends ClickParams {
   checked: boolean;
 }
 
+export type ScrollDirection = "up" | "down";
+
+/**
+ * `scroll`: with a direction, scrolls the page, or inside the target, by
+ * `pixels` or by a page (most of the view's height); without one, scrolls
+ * the target into view.
+ */
+export interface ScrollParams extends TabParams {
+  target?: Target;
+  direction?: ScrollDirection;
+  pixels?: number;
+}
+
+/** The most pixels one `scroll` moves. */
+export const MAX_SCROLL_PIXELS = 1_000_000;
+
+/** A valid `scroll` distance: a whole number of pixels, 1 to MAX_SCROLL_PIXELS. */
+export function isScrollPixels(value: unknown): value is number {
+  return Number.isInteger(value) && (value as number) >= 1 && (value as number) <= MAX_SCROLL_PIXELS;
+}
+
+/**
+ * What a scroll did: brought its target into view, or moved the page or an
+ * element, and where that left it.
+ */
+export type ScrollResult =
+  | { kind: "into-view" }
+  | {
+      kind: "moved";
+      /** How many pixels it moved: less than asked at the top or the bottom, 0 if already there. */
+      moved: number;
+      /** How far down it is now, in pixels. */
+      top: number;
+      /** How far down it can go, in pixels: `top` equals it at the bottom. */
+      max: number;
+    };
+
+/**
+ * `wait`: for `ms` milliseconds; or until the page's visible text holds
+ * `text` (case and runs of white space ignored); or until the target names a
+ * visible element. Fails with TIMEOUT after `timeoutMs`.
+ */
+export type WaitParams =
+  | { session: SessionRef; ms: number }
+  | (TabParams & { text: string; timeoutMs?: number })
+  | (TabParams & { target: Target; timeoutMs?: number });
+
+/** How long a wait for text or an element lasts unless the agent says otherwise. */
+export const DEFAULT_WAIT_MS = 10_000;
+/**
+ * The longest wait. A whole call to the `browser` tool must end within the
+ * thin forwarder's 30 s, so a wait stays well under it.
+ */
+export const MAX_WAIT_MS = 20_000;
+
+/** A valid wait: a whole number of milliseconds, 0 to MAX_WAIT_MS. */
+export function isWaitMs(value: unknown): value is number {
+  return Number.isInteger(value) && (value as number) >= 0 && (value as number) <= MAX_WAIT_MS;
+}
+
+/** What a wait for text or an element waited: how long, in milliseconds. */
+export interface WaitResult {
+  waitedMs: number;
+}
+
 export interface CountParams extends TabParams {
   target: Target;
 }
@@ -401,6 +473,10 @@ export const METHOD_TIMEOUTS: Record<string, number> = {
   [ExtensionMethods.hover]: DEFAULT_TIMEOUT_MS + ACTION_LOAD_WAIT_MS,
   [ExtensionMethods.select]: DEFAULT_TIMEOUT_MS + ACTION_LOAD_WAIT_MS,
   [ExtensionMethods.check]: DEFAULT_TIMEOUT_MS + ACTION_LOAD_WAIT_MS,
+  // Finding the target, which may wait for it to show.
+  [ExtensionMethods.scroll]: DEFAULT_TIMEOUT_MS,
+  // Longer than the longest wait, so the extension's clearer TIMEOUT arrives first.
+  [ExtensionMethods.wait]: MAX_WAIT_MS + 5_000,
 };
 
 /** Loopback port the extension connects to unless the user picks another. */

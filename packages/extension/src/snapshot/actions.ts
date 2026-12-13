@@ -8,6 +8,7 @@
  * to (`aim`). Each action that takes an element, such as `fill` later, calls
  * `aim` with the checks it needs, then acts on the element and point it gives.
  */
+import type { ScrollDirection, ScrollResult } from "@quickbrownfox/protocol";
 import { computeAccessibleName } from "dom-accessibility-api";
 import { renderedElements, shadowRootOf } from "./rendered.ts";
 
@@ -240,6 +241,74 @@ async function check(element: Element, checked: boolean): Promise<ActionFailure 
 
 /** How long `check` gives a widget to show its new state after the click. */
 const SETTLE_MS = 500;
+
+/** How a scroll with no distance moves: most of a page, so the agent keeps a few lines it saw in view. */
+const PAGE_FRACTION = 0.9;
+
+/** Why an element can't be scrolled: hidden, out of reach, or nothing in it or around it scrolls. */
+export type ScrollFailure = AimFailure | { failed: "not-scrollable" };
+
+/**
+ * Scrolls the page up or down by `pixels`, or by most of the view's height,
+ * at once, as a mouse wheel would. A page that doesn't scroll itself, as an
+ * app with a scrolling main panel, scrolls the box at the middle of the view.
+ */
+export function scrollPage(doc: Document, direction: ScrollDirection, pixels?: number): ScrollResult {
+  const page = doc.scrollingElement ?? doc.documentElement;
+  const view = doc.defaultView;
+  const centre = view === null ? null : hitAt(doc, { x: view.innerWidth / 2, y: view.innerHeight / 2 });
+  const inner = page.scrollHeight > page.clientHeight || centre === null ? undefined : scrollBoxOf(centre);
+  return scrollBy(inner ?? page, direction, pixels, view?.innerHeight);
+}
+
+/**
+ * Scrolls inside the element up or down by `pixels`, or by most of its
+ * height: inside the element itself if it scrolls, else the nearest box
+ * around it that does, short of the page.
+ */
+export function scrollWithin(element: Element, direction: ScrollDirection, pixels?: number): ScrollResult | ScrollFailure {
+  if (!element.isConnected || !isVisible(element)) return { failed: "hidden" };
+  const box = scrollBoxOf(element);
+  if (box === undefined) return { failed: "not-scrollable" };
+  return scrollBy(box, direction, pixels);
+}
+
+/**
+ * Scrolls the element into the middle of the view, as `aim` does before an
+ * action, once it is attached and visible. It need not be enabled or uncovered.
+ */
+export function scrollIntoView(element: Element): ScrollResult | ScrollFailure {
+  const aimed = aim(element, { enabled: false, uncovered: false });
+  return "failed" in aimed ? aimed : { kind: "into-view" };
+}
+
+/** Moves `box` up or down, at once even on a page that scrolls smoothly, and says where that left it. */
+function scrollBy(box: Element, direction: ScrollDirection, pixels: number | undefined, viewHeight?: number): ScrollResult {
+  const page = box === box.ownerDocument.scrollingElement;
+  const height = page && viewHeight !== undefined ? viewHeight : box.clientHeight;
+  const distance = pixels ?? Math.max(1, Math.round(height * PAGE_FRACTION));
+  const before = box.scrollTop;
+  box.scrollBy({ top: direction === "down" ? distance : -distance, behavior: "instant" });
+  const top = Math.round(box.scrollTop);
+  return { kind: "moved", moved: Math.round(Math.abs(box.scrollTop - before)), top, max: Math.max(0, Math.round(box.scrollHeight - box.clientHeight)) };
+}
+
+/** Overflow values that let a user scroll a box. */
+const SCROLLS = new Set(["auto", "scroll", "overlay"]);
+
+/**
+ * The element, or the nearest box around it, across shadow roots, that a user
+ * could scroll up or down: its content is taller than it, and its overflow
+ * lets it scroll. Never the page itself, nor the body standing in for it.
+ */
+function scrollBoxOf(element: Element): Element | undefined {
+  const doc = element.ownerDocument;
+  for (let at: Element | null = element; at !== null; at = composedParent(at)) {
+    if (at === doc.scrollingElement || at === doc.documentElement || at === doc.body) return undefined;
+    if (at.scrollHeight > at.clientHeight && SCROLLS.has(getComputedStyle(at).overflowY)) return at;
+  }
+  return undefined;
+}
 
 /** One press and release of the main button: the `detail`th click of a run. */
 function press(element: Element, point: Point, detail: number): void {

@@ -18,6 +18,15 @@ import {
   MAX_SELECT_OPTION_CHARS,
   MAX_SELECT_OPTIONS,
   type SelectParams,
+  DEFAULT_WAIT_MS,
+  isScrollPixels,
+  isWaitMs,
+  MAX_SCROLL_PIXELS,
+  MAX_WAIT_MS,
+  type ScrollParams,
+  type ScrollResult,
+  type WaitParams,
+  type WaitResult,
   type CountParams,
   describeTarget,
   type LocatorTarget,
@@ -415,19 +424,139 @@ export class AgentTabs {
   async act({ session, tabId, target }: ClickParams, spec: ActionSpec): Promise<ActionResult> {
     checkTarget(target);
     return this.withSideEffects(session, tabId, async (watch) => {
-      const { answer, waitedMs } = await this.untilActionable(() =>
-        this.readTarget(session, tabId, target, "interact", async (frame, t) => {
-          // Ask again right before acting: the user may have pressed Stop, or revoked consent, while the target was found.
-          enforce(await this.check(session, { action: "interact", tab: await requireTab(tabId) }));
-          watch();
-          const acted = await runInFrame(tabId, frame.frameId, frame.url, "act", { ...spec, target: t });
-          // A frame that answers late may have acted: trying again could act twice.
-          if (acted === undefined && frame.frameId !== 0) throw frameSilent(describeTarget(target));
-          return acted;
-        }),
-      );
-      answered(answer, waitedMs);
+      await this.onTarget(session, tabId, target, (frame, t) => {
+        watch();
+        return runInFrame(tabId, frame.frameId, frame.url, "act", { ...spec, target: t });
+      });
     });
+  }
+
+  /**
+   * Runs `run` on what the target names, as `act` does: in one of the
+   * Session's agent tabs, under Interact consent, asked again right before
+   * `run`, and tried again while the element is hidden or a locator matches
+   * nothing yet, until ACTIONABLE_WAIT_MS have passed. Its answer, or the error for its failure.
+   */
+  private async onTarget<T>(
+    session: SessionRef,
+    tabId: number,
+    target: Target,
+    run: (frame: TargetFrame, target: Target) => Promise<PageAnswer<T> | undefined>,
+  ): Promise<T> {
+    const { answer, waitedMs } = await this.untilActionable(() =>
+      this.readTarget(session, tabId, target, "interact", async (frame, t) => {
+        // Ask again right before acting: the user may have pressed Stop, or revoked consent, while the target was found.
+        enforce(await this.check(session, { action: "interact", tab: await requireTab(tabId) }));
+        const acted = await run(frame, t);
+        // A frame that answers late may have acted: trying again could act twice.
+        if (acted === undefined && frame.frameId !== 0) throw frameSilent(describeTarget(target));
+        return acted;
+      }),
+    );
+    return answered(answer, waitedMs);
+  }
+
+  /**
+   * Scrolls the page, or inside what the target names, up or down; or brings
+   * the target into view. Scrolling acts on the page: only in the Session's
+   * agent tabs, under Interact consent, as `act`. It sets off no navigation to wait for.
+   */
+  async scroll({ session, tabId, target, direction, pixels }: ScrollParams): Promise<ScrollResult> {
+    if (target !== undefined) checkTarget(target);
+    if (direction !== undefined && direction !== "up" && direction !== "down") throw new RpcError(ErrorCodes.refused, "scroll goes up or down.");
+    if (pixels !== undefined && (direction === undefined || !isScrollPixels(pixels))) {
+      throw new RpcError(ErrorCodes.refused, `scroll takes a direction and 1 to ${MAX_SCROLL_PIXELS.toLocaleString("en-US")} pixels.`);
+    }
+    if (target === undefined && direction === undefined) throw new RpcError(ErrorCodes.refused, "scroll takes a direction, a target, or both.");
+    const arg = { ...(direction !== undefined ? { direction } : {}), ...(pixels !== undefined ? { pixels } : {}) };
+    if (target !== undefined) {
+      return this.onTarget(session, tabId, target, (frame, t) => runInFrame(tabId, frame.frameId, frame.url, "scroll", { ...arg, target: t }));
+    }
+    const tab = await requireTab(tabId);
+    enforce(await this.check(session, { action: "interact", tab }));
+    const answer = await runInFrame(tabId, 0, tab.url ?? "", "scroll", arg);
+    if (answer === undefined) throw pageChanged();
+    return answered(answer);
+  }
+
+  /**
+   * Waits `ms` milliseconds; or, under Read consent for the page's Site,
+   * until the page's visible text holds some text, or until a target names a
+   * visible element, looking again every little while, and fails with
+   * TIMEOUT after its limit. Each look asks the policy afresh, so a revoked
+   * consent ends the wait at once; so does Stop. Frames count, each under its
+   * own Site's Read consent, as for `find`.
+   */
+  async wait(params: WaitParams): Promise<WaitResult> {
+    if ("ms" in params) {
+      if (!isWaitMs(params.ms)) throw new RpcError(ErrorCodes.refused, `wait takes 0 to ${MAX_WAIT_MS.toLocaleString("en-US")} ms.`);
+      await new Promise((resolve) => setTimeout(resolve, params.ms));
+      return { waitedMs: params.ms };
+    }
+    const { session, tabId } = params;
+    const timeoutMs = params.timeoutMs ?? DEFAULT_WAIT_MS;
+    if (!isWaitMs(timeoutMs)) throw new RpcError(ErrorCodes.refused, `wait takes a limit of 0 to ${MAX_WAIT_MS.toLocaleString("en-US")} ms.`);
+    let look: () => Promise<boolean>;
+    let what: string;
+    if ("text" in params) {
+      const { text } = params;
+      if (!isFindQuery(text)) throw new RpcError(ErrorCodes.refused, "wait --text takes some text, at most 1,000 characters long.");
+      look = () => this.pageHasText(session, tabId, text);
+      what = `the text ${JSON.stringify(text)}`;
+    } else {
+      const { target } = params;
+      checkTarget(target);
+      look = () => this.targetShows(session, tabId, target);
+      what = describeTarget(target);
+    }
+    const started = Date.now();
+    const deadline = started + timeoutMs;
+    for (let tries = 0; ; tries++) {
+      if (await look()) return { waitedMs: Date.now() - started };
+      if (Date.now() >= deadline) break;
+      const pause = WAIT_RETRY_MS[Math.min(tries, WAIT_RETRY_MS.length - 1)]!;
+      await new Promise((resolve) => setTimeout(resolve, Math.min(pause, Math.max(deadline - Date.now(), 0))));
+    }
+    throw new RpcError(
+      ErrorCodes.timeout,
+      `waited ${seconds(timeoutMs)}, but ${what} did not show on the page. Run \`snapshot\` to see what it shows now. ` +
+        "A background tab loads lazy content slowly: `scroll down` first may help.",
+    );
+  }
+
+  /** Whether the visible text of the tab's page, or of a frame the agent may read, holds `text`. False while the page is changing. */
+  private async pageHasText(session: SessionRef, tabId: number, text: string): Promise<boolean> {
+    const tab = await requireTab(tabId);
+    enforce(await this.check(session, { action: "read", tab }));
+    try {
+      if ((await runInFrame(tabId, 0, tab.url ?? "", "hasText", text)) === true) return true;
+      for (const { frameId, url } of await this.readableFrames(session, tab)) {
+        if ((await runInFrame(tabId, frameId, url, "hasText", text)) === true) return true;
+      }
+      return false;
+    } catch (error) {
+      if (isPassing(error)) return false;
+      throw error;
+    }
+  }
+
+  /**
+   * Whether the target names a visible element: a Ref's element is attached and
+   * shown, or a locator matches at least one element, which it does only for
+   * shown ones. A Ref that is gone or unknown fails at once: it never comes back.
+   */
+  private async targetShows(session: SessionRef, tabId: number, target: Target): Promise<boolean> {
+    try {
+      if (target.kind === "ref") return answered(await this.readTarget(session, tabId, target, "read", askFrame(tabId, "shows")));
+      const tab = await requireTab(tabId);
+      enforce(await this.check(session, { action: "read", tab }));
+      const matched = await this.matchLocator(session, tab, target);
+      if ("failed" in matched) return answered<boolean>(matched);
+      return matched.found.length > 0;
+    } catch (error) {
+      if (isPassing(error)) return false;
+      throw error;
+    }
   }
 
   /** Chooses options in a `<select>`: `act` with the options, once they are checked to be well formed. */
@@ -770,6 +899,19 @@ export class AgentTabs {
   }
 }
 
+/** How long `wait` pauses between looks: soon at first, then every quarter second. */
+const WAIT_RETRY_MS = [50, 100, 250];
+
+/**
+ * Whether an error while waiting is the page changing under the wait, as when
+ * it loads a new page or a frame is not ready: the next look may succeed.
+ * executeScript fails, too, while the tab is between pages.
+ */
+function isPassing(error: unknown): boolean {
+  if (error instanceof RpcError) return error.code === ErrorCodes.navigationFailed;
+  return !(error instanceof RpcError);
+}
+
 /** A wait as an error message says it, in whole seconds: an action's wait is ACTIONABLE_WAIT_MS or a little more. */
 function seconds(ms: number): string {
   return `${Math.max(1, Math.round(ms / 1000))} s`;
@@ -857,6 +999,11 @@ function answered<T>(answer: PageAnswer<T>, waitedMs = ACTIONABLE_WAIT_MS): T {
         ErrorCodes.wrongElement,
         `${target} was clicked but is still ${answer.checked ? "checked" : "unchecked"}: the page ignored or undid the click. ` +
           "Run `snapshot` to see why, such as a field it needs first.",
+      );
+    case "not-scrollable":
+      throw new RpcError(
+        ErrorCodes.wrongElement,
+        `${target} can't be scrolled, and nor can any box around it: its content fits. Use \`scroll down\` or \`scroll up\` for the page.`,
       );
     case "secret":
       throw new RpcError(ErrorCodes.refused, `${target} is ${answer.what}: QuickBrownFox never reads its value. Don't ask the user for it.`);
@@ -970,7 +1117,7 @@ interface LocatorMatches {
 }
 
 /** `readTarget`'s `ask` for a page-engine method that takes the target alone. */
-function askFrame<M extends "text" | "value" | "count">(tabId: number, method: M) {
+function askFrame<M extends "text" | "value" | "count" | "shows">(tabId: number, method: M) {
   return (frame: TargetFrame, target: Target) => runInFrame(tabId, frame.frameId, frame.url, method, target as Parameters<PageEngine[M]>[0]);
 }
 

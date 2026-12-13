@@ -81,6 +81,18 @@ export function describeCall(method: string, params: unknown): string {
     }
     case ExtensionMethods.check:
       return `${p.checked === false ? "uncheck" : "check"} ${describeTarget(p.target)}`;
+    case ExtensionMethods.scroll: {
+      const words = ["scroll"];
+      if (p.target !== undefined) words.push(describeTarget(p.target));
+      if (p.direction === "up" || p.direction === "down") words.push(p.direction);
+      if (typeof p.pixels === "number") words.push(String(p.pixels));
+      return words.join(" ");
+    }
+    case ExtensionMethods.wait:
+      // The text waited for is the agent's own, not text typed into a page: kept as find's is.
+      if (typeof p.ms === "number") return `wait ${p.ms}`;
+      if (p.text !== undefined) return `wait --text ${describeQuery(p.text)}`;
+      return `wait ${describeTarget(p.target)}`;
     case ExtensionMethods.tabList:
       return typeof p.tabId === "number" ? `tab select ${p.tabId}` : "tab list";
     case ExtensionMethods.tabClose:
