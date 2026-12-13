@@ -8,8 +8,12 @@
  * - Each finished step is reported as `✓ <command>`, followed by its output.
  *   Secret arguments (typed text) are never echoed, not even in an error.
  * - The whole output is capped, and the cap is reported when it applies.
+ * - The Daemon owns every time limit: each step has its own, and the call as a
+ *   whole has `MAX_CALL_MS`, checked between steps. The thin forwarder waits
+ *   longer than both, and gives up only on a Daemon that hangs.
+ * - When the App disconnects, the call stops before its next step.
  */
-import { redact } from "@quickbrownfox/protocol";
+import { MAX_CALL_MS, redact } from "@quickbrownfox/protocol";
 import { COMMANDS, describeStep, secretsOf, type EngineContext, type Registry } from "./commands.ts";
 import { parseCommandLine, type ParsedCommand } from "./parse.ts";
 
@@ -44,6 +48,7 @@ export interface ToolResult {
 export interface EngineOptions {
   commands?: Registry;
   maxOutputChars?: number;
+  maxCallMs?: number;
 }
 
 export async function callTool(
@@ -54,8 +59,8 @@ export async function callTool(
 ): Promise<ToolResult> {
   if (name !== BROWSER_TOOL.name) return result(`unknown tool ${name}`, true);
   const text = typeof args?.commands === "string" ? args.commands : "";
-  const { commands = COMMANDS, maxOutputChars = MAX_OUTPUT_CHARS } = options;
-  const { output, failure } = await runSteps(context, commands, text);
+  const { commands = COMMANDS, maxOutputChars = MAX_OUTPUT_CHARS, maxCallMs = MAX_CALL_MS } = options;
+  const { output, failure } = await runSteps(context, commands, text, maxCallMs);
   return result(capOutput(output, failure, maxOutputChars), failure !== undefined);
 }
 
@@ -68,7 +73,9 @@ async function runSteps(
   engine: EngineContext,
   commands: Registry,
   text: string,
+  maxCallMs: number,
 ): Promise<{ output: string[]; failure?: string }> {
+  const deadline = Date.now() + maxCallMs;
   const lines = text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l !== "");
   if (lines.length === 0) {
     return { output: [], failure: "no command given. Pass `commands`, e.g. `help`." };
@@ -89,6 +96,16 @@ async function runSteps(
 
   const output: string[] = [];
   for (const [index, step] of steps.entries()) {
+    const notRun = steps.length - index;
+    const notRunNote = `${notRun} step${notRun === 1 ? "" : "s"} did not run.`;
+    // No one is waiting for the answer: don't act for an App that has gone.
+    if (engine.session.ended) return { output, failure: `✗ the App disconnected. ${notRunNote}` };
+    if (index > 0 && Date.now() >= deadline) {
+      const failure = `✗ the call ran for its limit of ${maxCallMs / 1000} s. ${notRunNote}
+` +
+        "Send the rest in another call.";
+      return { output, failure };
+    }
     const spec = commands.get(step.command.name)!;
     const label = ellipsize(describeStep(step.command, spec), MAX_LABEL_CHARS);
     let stepOutput: string | void;

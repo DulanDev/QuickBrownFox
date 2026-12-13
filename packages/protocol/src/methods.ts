@@ -404,6 +404,7 @@ export const DaemonMethods = {
   callTool: "tools.call",
 } as const;
 
+
 /** How long the extension waits for a page to load. */
 export const PAGE_LOAD_TIMEOUT_MS = 30_000;
 
@@ -423,6 +424,22 @@ export const METHOD_TIMEOUTS: Record<string, number> = {
   [ExtensionMethods.select]: DEFAULT_TIMEOUT_MS + ACTION_LOAD_WAIT_MS,
   [ExtensionMethods.check]: DEFAULT_TIMEOUT_MS + ACTION_LOAD_WAIT_MS,
   [ExtensionMethods.fill]: DEFAULT_TIMEOUT_MS + ACTION_LOAD_WAIT_MS,
+};
+
+/**
+ * How long a `browser` call may run before the Daemon starts no more of its
+ * steps. A step already running when the cap passes still runs to its own limit.
+ */
+export const MAX_CALL_MS = 120_000;
+
+/**
+ * The thin forwarder's timeouts for its calls to the Daemon. The Daemon owns a
+ * `browser` call's limits: each step's, and the call's overall cap. So the
+ * forwarder waits as long as the Daemon can be working, the cap plus its
+ * longest step plus a margin, and gives up only on a Daemon that hangs.
+ */
+export const DAEMON_METHOD_TIMEOUTS: Record<string, number> = {
+  [DaemonMethods.callTool]: MAX_CALL_MS + Math.max(DEFAULT_TIMEOUT_MS, ...Object.values(METHOD_TIMEOUTS)) + 30_000,
 };
 
 /** Loopback port the extension connects to unless the user picks another. */

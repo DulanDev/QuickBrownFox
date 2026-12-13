@@ -67,6 +67,7 @@ export async function runDaemon(): Promise<void> {
       { closedMessage: "app disconnected" },
     );
     ws.on("close", () => {
+      session.ended = true;
       log(`app disconnected: ${app} (session ${session.ref.id})`);
       // Let the extension free the Session's agent tab group for the App's next Session.
       try {
