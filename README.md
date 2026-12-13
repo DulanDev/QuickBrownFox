@@ -8,16 +8,6 @@ QuickBrownFox is an [MCP](https://modelcontextprotocol.io) server and a browser 
 
 > **Early preview (0.1).** Agents can open pages, move between them, read text, take accessibility snapshots and list tabs. Interaction (click, type, fill) and screenshots are planned next.
 
-## How it works
-
-```
-AI app ─stdio─▶ quickbrownfox (thin forwarder) ─▶ Daemon (one per user) ─▶ QuickBrownFox extension in Firefox
-```
-
-- Each AI app starts `quickbrownfox` as an MCP server. It starts one shared Daemon in the background, so several apps can use the same Firefox at once, each in its own tab group.
-- The extension connects to the Daemon over loopback only and trusts it only after you pair them.
-- The MCP server has one tool, `browser`, which takes command lines such as `goto example.com` or `snapshot -i`. Run `help` for the list.
-
 ## Install
 
 You need Node.js 20 or later and Firefox 142 or later.
@@ -140,6 +130,24 @@ The extension enforces these rules, whatever the Daemon or an agent asks:
 | --- | --- | --- |
 | `QUICKBROWNFOX_HOME` | `~/.quickbrownfox` | Where the Daemon keeps its state, Pairing and log |
 | `QUICKBROWNFOX_PORT` | `8089` | Loopback port the extension connects to |
+
+## How it works
+
+```
+AI app ─stdio─▶ quickbrownfox (thin forwarder) ─▶ Daemon (one per user) ─▶ QuickBrownFox extension in Firefox
+```
+
+- Each AI app starts `quickbrownfox` as an MCP server. It starts one shared Daemon in the background, so several apps can use the same Firefox at once, each in its own tab group.
+- The extension connects to the Daemon over loopback only and trusts it only after you pair them.
+- The MCP server has one tool, `browser`, which takes command lines such as `goto example.com` or `snapshot -i`. Run `help` for the list.
+
+## Roadmap
+
+- [x] **Foundations.** The shared Daemon, Pairing, the `browser` tool, tabs and history, Read consent, Blocked sites and the audit log. Several AI apps can use one Firefox at once.
+- [ ] **Read the page.** Accessibility snapshots with Refs, `find`, locators, and pages with iframes and shadow DOM. *In progress.*
+- [ ] **Interact.** `click`, `hover`, `fill`, `type`, `press`, `select`, `check`, `scroll` and `wait`, with Interact consent, the Stop button and redaction of typed text.
+- [ ] **Power features.** `screenshot`, `eval` (off until you turn it on), dialogs, console and network requests, `upload`, `download` and `drag`.
+- [ ] **Polish and release.** A redesigned popup and audit log viewer, `npx @dulanh/quickbrownfox setup`, and a listing on addons.mozilla.org.
 
 ## Development
 
