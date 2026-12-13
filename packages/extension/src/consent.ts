@@ -125,8 +125,9 @@ export class Consent {
   }
 
   /**
-   * Allow agents to act on `site`: "always", or only for the Sessions that
-   * asked ("session"), until each ends. Interact implies Read, so a Read
+   * Allow agents to act on `site`: "always", which replaces any "This
+   * session" grants for it, or only for the Sessions that asked ("session"),
+   * until each ends. Interact implies Read, so a Read
    * request that the grant covers is dropped too.
    */
   async allowInteract(site: string, duration: InteractDuration): Promise<void> {
@@ -137,7 +138,9 @@ export class Consent {
     const sessions = [...(asked?.sessions ?? [])].map(([id, app]) => ({ id, app }));
     const has = (session?: string) => this.grants.some((g) => isInteractGrant(g, site) && g.session?.id === session);
     if (duration === "always") {
-      if (!has(undefined)) this.grants.push({ site, level: "interact" });
+      // "Always" covers every Session: it replaces the Site's "This session" grants.
+      this.grants = this.grants.filter((g) => !isInteractGrant(g, site));
+      this.grants.push({ site, level: "interact" });
     } else {
       for (const session of sessions) if (!has(session.id)) this.grants.push({ site, level: "interact", session });
     }

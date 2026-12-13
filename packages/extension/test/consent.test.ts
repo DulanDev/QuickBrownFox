@@ -112,20 +112,28 @@ describe("Interact consent requests and grants", () => {
   });
 });
 
+it("replaces a Site's This session grants with an Always grant", async () => {
+  await consent.request("qbf.test", "interact", A);
+  await consent.allowInteract("qbf.test", "session");
+  await consent.request("qbf.test", "interact", B);
+  await consent.allowInteract("qbf.test", "always");
+  expect(await interactGrants()).toEqual([{ site: "qbf.test", level: "interact" }]);
+});
+
 describe("revoking Interact grants", () => {
   beforeEach(async () => {
+    await consent.request("qbf.test", "interact", C);
+    await consent.allowInteract("qbf.test", "always");
     await consent.request("qbf.test", "interact", A);
     await consent.request("qbf.test", "interact", B);
     await consent.allowInteract("qbf.test", "session");
-    await consent.request("qbf.test", "interact", C);
-    await consent.allowInteract("qbf.test", "always");
     await consent.request("qbf.test", "read", C);
     await consent.allowRead("qbf.test");
   });
 
   it("revokes one Session's grant, leaving the others", async () => {
     await consent.revoke("qbf.test", "interact", A.id);
-    expect((await interactGrants()).map((g) => g.session?.id)).toEqual([B.id, undefined]);
+    expect((await interactGrants()).map((g) => g.session?.id)).toEqual([undefined, B.id]);
   });
 
   it("revokes the Always grant alone, leaving This session grants and Read", async () => {
