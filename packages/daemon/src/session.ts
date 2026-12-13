@@ -31,9 +31,9 @@ export class Session {
   }
 
   /**
-   * The Session got Refs from these documents without a Snapshot, as an
-   * ambiguous target lists them. They join the Refs it has from the same top
-   * document; from another, they replace them.
+   * The Session got Refs from these documents without a full Snapshot: from
+   * a scoped Snapshot, `find`, or an ambiguous target's list. They join the
+   * Refs it has from the same top document; from another, they replace them.
    */
   gotRefs(tabId: number, document: string, frames: Record<string, string>): void {
     const known = this.snapshotDocuments.get(tabId);

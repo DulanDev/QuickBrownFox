@@ -3,6 +3,7 @@ import {
   effectiveUrl,
   frameChain,
   nestFrames,
+  nestFrameSnapshots,
   snapshotFrames,
   splitRef,
   type FrameIO,
@@ -226,5 +227,24 @@ describe("snapshotFrames", () => {
     io.snapshot = async () => undefined;
 
     await expect(snapshotFrames(io, TOP, { interactive: false })).rejects.toThrow(/changed while it was being read/);
+  });
+
+  it("nests from a frame's own Snapshot, as a scoped Snapshot inside a frame needs", async () => {
+    const { io, calls } = page();
+    // The Pay frame's scoped Snapshot: its about:srcdoc child belongs to the Pay frame's Site.
+    const scoped: FrameSnapshot = {
+      text: ['- group "Card":', '  - iframe "Inner"'].join("\n"),
+      document: "doc-pay",
+      slots: [{ line: 1, indent: "  ", frameId: 7 }],
+    };
+
+    const result = await nestFrameSnapshots(io, TOP, scoped, "https://shop.example/pay", { interactive: true });
+
+    expect(result).toEqual({
+      // The fake frame's text is fixed; the prefix it was asked for is checked below.
+      text: ['- group "Card":', '  - iframe "Inner":', '    - button "Confirm" [ref=f3e1]'].join("\n"),
+      frames: { f1: "doc-inner" },
+    });
+    expect(calls).toEqual([{ frameId: 7, prefix: "f1" }]);
   });
 });

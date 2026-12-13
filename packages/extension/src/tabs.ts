@@ -36,8 +36,19 @@ import {
   type ValueResult,
 } from "@quickbrownfox/protocol";
 import type { Consent } from "./consent.ts";
-import { frameChain, MAX_FRAMES, PageChanged, snapshotFrames, splitRef, type FrameFacts } from "./frames.ts";
-import type { PageAnswer, PageEngine } from "./snapshot/content.ts";
+import {
+  effectiveUrl,
+  frameChain,
+  MAX_FRAMES,
+  nestFrameSnapshots,
+  PageChanged,
+  snapshotFrames,
+  splitRef,
+  type FrameFacts,
+  type FrameIO,
+  type FrameSnapshotOptions,
+} from "./frames.ts";
+import type { FrameMatches, PageAnswer, PageEngine } from "./snapshot/content.ts";
 import { groupTitle } from "./group-title.ts";
 import { decide, isAgentTab, type Decision, type PolicyRequest, type SessionFacts, type TabFacts } from "./policy.ts";
 
@@ -189,7 +200,7 @@ export class AgentTabs {
   async text({ session, tabId, target }: TextParams): Promise<TextResult> {
     if (target !== undefined) checkTarget(target);
     const text = answered(
-      target === undefined ? await this.readPage(session, tabId, "text", target) : await this.readTarget(session, tabId, "text", target),
+      target === undefined ? await this.readPage(session, tabId, "text", target) : await this.readTarget(session, tabId, target, askFrame(tabId, "text")),
     );
     return capText(text, MAX_TEXT_CHARS);
   }
@@ -197,13 +208,19 @@ export class AgentTabs {
   /** How many elements a target matches, under Read consent for its Site. */
   async count({ session, tabId, target }: CountParams): Promise<CountResult> {
     checkTarget(target);
-    return { count: answered(await this.readTarget(session, tabId, "count", target)) };
+    if (target.kind === "ref") return { count: answered(await this.readTarget(session, tabId, target, askFrame(tabId, "count"))) };
+    // A locator's matches add up across the frames.
+    const tab = await requireTab(tabId);
+    enforce(await this.check(session, { action: "read", tab }));
+    const matched = await this.matchLocator(tab, target);
+    if ("failed" in matched) return { count: answered<number>(matched) };
+    return { count: matched.found.reduce((sum, f) => sum + f.count, 0) };
   }
 
   /** A form field's value, under Read consent for its Site, its text cut at MAX_VALUE_CHARS. */
   async value({ session, tabId, target }: ValueParams): Promise<ValueResult> {
     checkTarget(target);
-    const value = answered(await this.readTarget(session, tabId, "value", target));
+    const value = answered(await this.readTarget(session, tabId, target, askFrame(tabId, "value")));
     if (value.kind === "text") return { kind: "text", ...capText(value.text, MAX_VALUE_CHARS) };
     if (value.kind === "options") return capOptions(value.selected, MAX_VALUE_CHARS);
     return value;
@@ -214,32 +231,65 @@ export class AgentTabs {
    * readable frame's own Snapshot under its iframe's line, cut at
    * MAX_SNAPSHOT_CHARS. The engine and its Ref registries live in the frames.
    */
-  async snapshot({ session, tabId, interactive, depth }: SnapshotParams): Promise<SnapshotResult> {
+  async snapshot({ session, tabId, interactive, depth, target }: SnapshotParams): Promise<SnapshotResult> {
     const options = { interactive: interactive === true, ...(isSnapshotDepth(depth) ? { depth } : {}) };
-    const tab = await requireTab(tabId);
-    enforce(await this.check(session, { action: "read", tab }));
-    const topUrl = tab.url ?? "";
+    if (target !== undefined) checkTarget(target);
     try {
-      const page = await snapshotFrames(
-        {
-          // The Snapshot shows a refused frame's line, so a frame the user could allow becomes a request.
-          decide: (frameUrl) => this.check(session, { action: "read-frame", tab, frame: { url: frameUrl } }),
-          frames: () => allFrames(tabId),
-          snapshot: (frameId, url, frameOptions) => runInFrame(tabId, frameId, url, "snapshot", frameOptions),
-          prefixes: async (frameIds) => {
-            const numbers = await runInFrame(tabId, 0, topUrl, "frameNumbers", frameIds);
-            if (numbers === undefined) throw new PageChanged();
-            return numbers;
-          },
-        },
-        topUrl,
-        options,
-      );
+      if (target !== undefined) return await this.scopedSnapshot(session, tabId, target, options);
+      const tab = await requireTab(tabId);
+      enforce(await this.check(session, { action: "read", tab }));
+      const topUrl = tab.url ?? "";
+      const page = await snapshotFrames(this.frameIO(session, tab), topUrl, options);
       return { ...capText(page.text, MAX_SNAPSHOT_CHARS), document: page.document, frames: page.frames };
     } catch (error) {
       if (error instanceof PageChanged) throw new RpcError(ErrorCodes.navigationFailed, error.message);
       throw error;
     }
+  }
+
+  /**
+   * A Snapshot of the target's subtree, starting with its own line, in
+   * whichever frame holds it, with the frames inside it nested as in a full
+   * Snapshot, each under its own consent. Its Refs are the frames' own, the
+   * same as a full Snapshot's.
+   */
+  private async scopedSnapshot(
+    session: SessionRef,
+    tabId: number,
+    target: Target,
+    options: FrameSnapshotOptions,
+  ): Promise<SnapshotResult> {
+    const { frame, snapshot } = answered(
+      await this.readTarget(session, tabId, target, async (frame, t) => {
+        const own = await runInFrame(tabId, frame.frameId, frame.url, "scopedSnapshot", { ...options, target: t, prefix: frame.prefix });
+        return own === undefined || !("ok" in own) ? own : { ok: { frame, snapshot: own.ok } };
+      }),
+    );
+    const { tab } = frame;
+    const topUrl = tab.url ?? "";
+    const siteUrl = frame.frameId === 0 ? topUrl : (effectiveUrl(await allFrames(tabId), frame.frameId) ?? frame.url);
+    const nested = await nestFrameSnapshots(this.frameIO(session, tab), topUrl, snapshot, siteUrl, options);
+    const document = frame.frameId === 0 ? snapshot.document : await runInFrame(tabId, 0, topUrl, "documentId", undefined);
+    if (document === undefined) throw new PageChanged();
+    const frames = frame.prefix === "" ? nested.frames : { [frame.prefix]: snapshot.document, ...nested.frames };
+    return { ...capText(nested.text, MAX_SNAPSHOT_CHARS), document, frames };
+  }
+
+  /** How `snapshotFrames` reads the tab's frames for the Session. */
+  private frameIO(session: SessionRef, tab: browser.tabs.Tab): FrameIO {
+    const tabId = tab.id!;
+    const topUrl = tab.url ?? "";
+    return {
+      // The Snapshot shows a refused frame's line, so a frame the user could allow becomes a request.
+      decide: (frameUrl) => this.check(session, { action: "read-frame", tab, frame: { url: frameUrl } }),
+      frames: () => allFrames(tabId),
+      snapshot: (frameId, url, frameOptions) => runInFrame(tabId, frameId, url, "snapshot", frameOptions),
+      prefixes: async (frameIds) => {
+        const numbers = await runInFrame(tabId, 0, topUrl, "frameNumbers", frameIds);
+        if (numbers === undefined) throw new PageChanged();
+        return numbers;
+      },
+    };
   }
 
   /**
@@ -305,29 +355,37 @@ export class AgentTabs {
   }
 
   /**
-   * Calls `text`, `value` or `count` on what a target names, under Read
-   * consent for the page's Site. A Ref is looked up in whichever frame gave it
-   * out: a frame's Ref is gone once its frame is gone or has loaded another
+   * Finds the frame that holds what a target names, under Read consent for
+   * the page's Site, and asks that frame with `ask`, passing the target as
+   * that frame knows it. A Ref is looked up in whichever frame gave it out: a
+   * frame's Ref is gone once its frame is gone or has loaded another
    * document, and fails for want of consent if the user no longer lets the
-   * agent read that frame or one it sits in. A locator is matched in
-   * the top frame and in every frame the Snapshot would read.
+   * agent read that frame or one it sits in. A locator is matched in the top
+   * frame and in every frame the Snapshot would read, and must match exactly
+   * one element; with several, the failure lists the first few, each with a
+   * Ref from its own frame.
    */
-  private async readTarget<M extends "text" | "value" | "count">(
+  private async readTarget<T>(
     session: SessionRef,
     tabId: number,
-    method: M,
     target: Target,
-  ): Promise<ReturnType<PageEngine[M]>> {
-    if (target.kind !== "ref") return this.readLocator(session, tabId, method, target);
-    const { frame, ref } = splitRef(target.ref);
-    if (frame === undefined) return this.readPage(session, tabId, method, target);
+    ask: (frame: TargetFrame, target: Target) => Promise<PageAnswer<T> | undefined>,
+  ): Promise<PageAnswer<T>> {
     const tab = await requireTab(tabId);
     enforce(await this.check(session, { action: "read", tab }));
     const topUrl = tab.url ?? "";
-    const failed = (why: "gone" | "unknown") => ({ failed: why, target: target.ref }) as ReturnType<PageEngine[M]>;
+    if (target.kind !== "ref") return this.readLocator(tab, target, ask);
+
+    const { frame, ref } = splitRef(target.ref);
+    if (frame === undefined) {
+      const answer = await ask({ frameId: 0, url: topUrl, prefix: "", tab }, target);
+      if (answer === undefined) throw pageChanged();
+      return answer;
+    }
+    const failed = (why: "gone" | "unknown"): PageAnswer<T> => ({ failed: why, target: target.ref });
     if (target.document === undefined) return failed("unknown");
     const frameId = await runInFrame(tabId, 0, topUrl, "frameId", frame);
-    if (frameId === undefined) throw new RpcError(ErrorCodes.navigationFailed, new PageChanged().message);
+    if (frameId === undefined) throw pageChanged();
     if (frameId === null) return failed("gone");
     const frames = await allFrames(tabId);
     const url = frames.get(frameId)?.url;
@@ -335,48 +393,24 @@ export class AgentTabs {
     if (url === undefined || chain === undefined) return failed("gone");
     // Reading a frame needs its own Site's consent, and that of every frame it sits in (ADR 0006).
     for (const frameUrl of chain) enforce(await this.check(session, { action: "read-frame", tab, frame: { url: frameUrl } }));
-    const answer = await runInFrame(tabId, frameId, url, method, { ...target, ref } as Parameters<PageEngine[M]>[0]);
+    const answer = await ask({ frameId, url, prefix: frame, tab }, { ...target, ref });
     if (answer === undefined) return failed("gone");
     // The frame's engine knows only its own Ref: errors name the Ref the agent used.
-    return ("failed" in answer ? { ...answer, target: target.ref } : answer) as ReturnType<PageEngine[M]>;
+    return "failed" in answer ? { ...answer, target: target.ref } : answer;
   }
 
-  /**
-   * Matches a locator in the top frame and in every frame the Snapshot would
-   * read. `count` adds up the matches. `text` and `value` need exactly one,
-   * and ask that element's frame; with several, the failure lists the first
-   * few, each with a Ref from its own frame.
-   */
-  private async readLocator<M extends "text" | "value" | "count">(
-    session: SessionRef,
-    tabId: number,
-    method: M,
+  /** `readTarget` for a locator: it must match exactly one element, in the top frame or a frame the agent may read. */
+  private async readLocator<T>(
+    tab: browser.tabs.Tab,
     target: LocatorTarget,
-  ): Promise<ReturnType<PageEngine[M]>> {
-    type Answer = ReturnType<PageEngine[M]>;
-    const tab = await requireTab(tabId);
-    enforce(await this.check(session, { action: "read", tab }));
-    const topUrl = tab.url ?? "";
-    const changed = () => new RpcError(ErrorCodes.navigationFailed, new PageChanged().message);
-
-    const top = await runInFrame(tabId, 0, topUrl, "matchAll", { target, prefix: "" });
-    if (top === undefined) throw changed();
-    if ("failed" in top) return top as Answer;
-
-    const inFrames = await Promise.all(
-      (await this.readableFrames(tab)).map(async ({ frameId, url, prefix }) => {
-        const answer = await runInFrame(tabId, frameId, url, "matchAll", { target, prefix });
-        return answer !== undefined && "ok" in answer ? { frameId, url, prefix, ...answer.ok } : undefined;
-      }),
-    );
-    const found = [{ frameId: 0, url: topUrl, prefix: "", ...top.ok }, ...inFrames.filter((f) => f !== undefined)].filter(
-      (f) => f.count > 0,
-    );
-
+    ask: (frame: TargetFrame, target: Target) => Promise<PageAnswer<T> | undefined>,
+  ): Promise<PageAnswer<T>> {
+    const matched = await this.matchLocator(tab, target);
+    if ("failed" in matched) return matched;
+    const { found, document } = matched;
     const count = found.reduce((sum, f) => sum + f.count, 0);
-    if (method === "count") return { ok: count } as Answer;
     const written = describeTarget(target);
-    if (count === 0) return { failed: "no-match", target: written } as Answer;
+    if (count === 0) return { failed: "no-match", target: written };
     if (count > 1) {
       const frameDocuments = Object.fromEntries(found.filter((f) => f.prefix !== "").map((f) => [f.prefix, f.document]));
       return {
@@ -384,14 +418,34 @@ export class AgentTabs {
         target: written,
         count,
         matches: found.flatMap((f) => f.matches).slice(0, MAX_MATCHES_LISTED),
-        document: top.ok.document,
+        document,
         frames: frameDocuments,
-      } as Answer;
+      };
     }
     const [only] = found;
-    const answer = await runInFrame(tabId, only!.frameId, only!.url, method, target as Parameters<PageEngine[M]>[0]);
-    if (answer === undefined) return { failed: "no-match", target: written } as Answer;
-    return answer;
+    const answer = await ask({ frameId: only!.frameId, url: only!.url, prefix: only!.prefix, tab }, target);
+    return answer ?? { failed: "no-match", target: written };
+  }
+
+  /**
+   * A locator's matches in the top frame and in every frame the agent may
+   * read: each frame with at least one, and the top frame's document. Throws
+   * if the top frame no longer shows the tab's URL.
+   */
+  private async matchLocator(tab: browser.tabs.Tab, target: LocatorTarget): Promise<LocatorMatches | { failed: "bad-selector"; target: string }> {
+    const tabId = tab.id!;
+    const topUrl = tab.url ?? "";
+    const top = await runInFrame(tabId, 0, topUrl, "matchAll", { target, prefix: "" });
+    if (top === undefined) throw pageChanged();
+    if ("failed" in top) return top;
+    const inFrames = await Promise.all(
+      (await this.readableFrames(tab)).map(async ({ frameId, url, prefix }) => {
+        const answer = await runInFrame(tabId, frameId, url, "matchAll", { target, prefix });
+        return answer !== undefined && "ok" in answer ? { frameId, url, prefix, ...answer.ok } : undefined;
+      }),
+    );
+    const found = [{ frameId: 0, url: topUrl, prefix: "", ...top.ok }, ...inFrames.filter((f) => f !== undefined)].filter((f) => f.count > 0);
+    return { found, document: top.ok.document };
   }
 
   /**
@@ -598,6 +652,33 @@ function cutText(text: string, max: number): string {
   if (lineEnd > max / 2) end = lineEnd;
   if (/[\uD800-\uDBFF]/.test(text[end - 1] ?? "")) end--;
   return text.slice(0, end);
+}
+
+/** The frame that holds what a target names, as `readTarget` found it. */
+interface TargetFrame {
+  frameId: number;
+  /** The frame's URL: it is asked only while it still shows it. */
+  url: string;
+  /** The frame's number before its Refs, such as `f1`, or "" in the top frame. */
+  prefix: string;
+  /** The tab, as the policy allowed it. */
+  tab: browser.tabs.Tab;
+}
+
+/** A locator's matches: each frame with at least one, top frame first, and the top frame's document. */
+interface LocatorMatches {
+  found: (Omit<TargetFrame, "tab"> & FrameMatches)[];
+  document: string;
+}
+
+/** `readTarget`'s `ask` for a page-engine method that takes the target alone. */
+function askFrame<M extends "text" | "value" | "count">(tabId: number, method: M) {
+  return (frame: TargetFrame, target: Target) => runInFrame(tabId, frame.frameId, frame.url, method, target as Parameters<PageEngine[M]>[0]);
+}
+
+/** The error for a tab whose top frame moved on since the policy allowed it. */
+function pageChanged(): RpcError {
+  return new RpcError(ErrorCodes.navigationFailed, new PageChanged().message);
 }
 
 /** Every frame in the tab, by frame id. */

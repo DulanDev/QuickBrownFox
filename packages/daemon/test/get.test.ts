@@ -307,3 +307,53 @@ describe("locator targets", () => {
     ]);
   });
 });
+
+describe("snapshot with a scope target", () => {
+  const FULL = {
+    text: '- button "Go" [ref=e1]\n- iframe "Pay":\n  - textbox "Card" [ref=f1e1]\n  - iframe:\n    - button "Pay" [ref=f2e1]',
+    cut: 0,
+    document: "doc-top",
+    frames: { f1: "doc-pay", f2: "doc-inner" },
+  };
+
+  it("sends the target, a Ref with its frame's document, and the depth", async () => {
+    const { calls, browser } = fixture({ [ExtensionMethods.snapshot]: () => FULL });
+
+    await browser("snapshot\nsnapshot f1e1 -i --depth 2\nsnapshot getByRole('form')");
+
+    expect(calls.slice(1).map((c) => c.params)).toEqual([
+      expect.objectContaining({ tabId: 7, interactive: true, depth: 2, target: { kind: "ref", ref: "f1e1", document: "doc-pay" } }),
+      expect.objectContaining({ tabId: 7, interactive: false, target: { kind: "role", role: "form" } }),
+    ]);
+  });
+
+  it("keeps the Refs the Session has from the rest of the page, and adds the frames it showed", async () => {
+    let snapshot: unknown = FULL;
+    const { calls, browser } = fixture({
+      [ExtensionMethods.snapshot]: () => snapshot,
+      [ExtensionMethods.text]: { text: "x", cut: 0 },
+    });
+    await browser("snapshot");
+    // The Pay frame reloaded; a scoped Snapshot of it shows its new document only.
+    snapshot = { text: '- iframe "Pay":\n  - textbox "Card" [ref=f1e1]', cut: 0, document: "doc-top", frames: { f1: "doc-pay-2" } };
+
+    const reply = await browser("snapshot \"iframe[title='Pay']\"\nget text e1\nget text f1e1\nget text f2e1");
+
+    expect(reply.isError).toBe(false);
+    expect(calls.filter((c) => c.method === ExtensionMethods.text).map((c) => c.params.target)).toEqual([
+      { kind: "ref", ref: "e1", document: "doc-top" },
+      { kind: "ref", ref: "f1e1", document: "doc-pay-2" },
+      { kind: "ref", ref: "f2e1", document: "doc-inner" },
+    ]);
+  });
+
+  it("says when the target is hidden, and rejects a malformed target before any step runs", async () => {
+    const { calls, browser } = fixture({ [ExtensionMethods.snapshot]: { text: "", cut: 0, document: "doc-top", frames: {} } });
+
+    expect(await browser("snapshot e3")).toEqual({ isError: false, text: "✓ snapshot e3\n(e3 is hidden)" });
+    const malformed = await browser("snapshot e0");
+    expect(malformed.isError).toBe(true);
+    expect(malformed.text).toContain('snapshot: "e0" is not a Ref');
+    expect(calls).toHaveLength(1);
+  });
+});
