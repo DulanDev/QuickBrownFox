@@ -13,6 +13,7 @@ import {
 import { AuditLog } from "./audit.ts";
 import { Consent, READ_ANY_SITE_MODES, type ConsentView, type ReadAnySite } from "./consent.ts";
 import { DaemonLink, type LinkStatus } from "./daemon-link.ts";
+import type { ConsentLevel } from "./policy.ts";
 import { Stop } from "./stop.ts";
 import { AgentTabs } from "./tabs.ts";
 import type { PopupNotice, PopupRequest } from "./popup-messages.ts";
@@ -43,6 +44,7 @@ const agentCalls: RpcHandlers = {
   [ExtensionMethods.count]: (params) => tabs.count(params),
   [ExtensionMethods.snapshot]: (params) => tabs.snapshot(params),
   [ExtensionMethods.find]: (params) => tabs.find(params),
+  [ExtensionMethods.click]: (params) => tabs.click(params),
   [ExtensionMethods.tabList]: (params) => tabs.list(params),
   [ExtensionMethods.tabClose]: (params) => tabs.close(params),
 };
@@ -95,10 +97,19 @@ browser.runtime.onMessage.addListener((message: PopupRequest, sender) => {
       return consent.view();
     case "allow-read":
       return consent.allowRead(String(message.site)).then(() => consent.view());
+    case "allow-interact":
+      if (message.duration !== "always" && message.duration !== "session") return undefined;
+      return consent.allowInteract(String(message.site), message.duration).then(() => consent.view());
     case "deny":
-      return consent.deny(String(message.site)).then(() => consent.view());
+      return consent.deny(String(message.site), levelOf(message.level)).then(() => consent.view());
     case "revoke":
-      return consent.revoke(String(message.site)).then(() => consent.view());
+      return consent
+        .revoke(
+          String(message.site),
+          levelOf(message.level),
+          typeof message.session === "string" ? message.session : undefined,
+        )
+        .then(() => consent.view());
     case "block":
       return consent.block(String(message.input ?? ""));
     case "unblock":
@@ -118,5 +129,10 @@ browser.runtime.onMessage.addListener((message: PopupRequest, sender) => {
       return undefined;
   }
 });
+
+/** The consent level a popup message names: Read unless it says Interact. */
+function levelOf(level: unknown): ConsentLevel {
+  return level === "interact" ? "interact" : "read";
+}
 
 link.start();

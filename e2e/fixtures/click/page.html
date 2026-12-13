@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+  <head><meta charset="utf-8"><title>Clicks</title></head>
+  <body>
+    <h1>Clicks</h1>
+    <p id="status">Nothing clicked</p>
+    <!-- Below the fold, so a click must scroll it into view first. -->
+    <div style="height: 3000px"></div>
+    <button id="count">Count</button>
+    <!-- A closed shadow root holding a button. -->
+    <action-card></action-card>
+    <!-- A same-Site frame, and a frame from other.test. -->
+    <iframe title="Same site" src="/click/frame.html"></iframe>
+    <script>
+      const status = document.getElementById("status");
+      const show = (text) => (status.textContent = text);
+
+      // Every pointer and mouse event the Count button gets, in order, and how it stood when clicked.
+      // Focus is checked, not listened for: a background tab gets no focus events.
+      const count = document.getElementById("count");
+      const seen = [];
+      for (const type of [
+        "pointerover", "pointerenter", "mouseover", "mouseenter", "pointermove", "mousemove",
+        "pointerdown", "mousedown", "pointerup", "mouseup", "click",
+      ]) {
+        count.addEventListener(type, () => seen.push(type));
+      }
+      let clicks = 0;
+      count.addEventListener("click", (event) => {
+        clicks++;
+        const box = count.getBoundingClientRect();
+        const inView = box.top >= 0 && box.bottom <= innerHeight;
+        show(
+          `Count clicked ${clicks} time(s) ${inView ? "in view" : "out of view"}, ` +
+            `focused: ${document.activeElement === count}, at the centre: ${Math.abs(event.clientX - (box.left + box.width / 2)) < 1}. ` +
+            `Events: ${seen.join(" ")}`,
+        );
+        seen.length = 0;
+      });
+
+      customElements.define(
+        "action-card",
+        class extends HTMLElement {
+          constructor() {
+            super();
+            const root = this.attachShadow({ mode: "closed" });
+            root.innerHTML = "<button>Shadow action</button>";
+            root.querySelector("button").addEventListener("click", () => show("Shadow action clicked"));
+          }
+        },
+      );
+
+      const other = document.createElement("iframe");
+      other.title = "Other site";
+      other.src = `${location.protocol}//other.test:${location.port}/click/frame.html`;
+      document.body.append(other);
+      // Each frame says when its button was clicked.
+      addEventListener("message", (event) => {
+        if (typeof event.data === "string") show(event.data);
+      });
+    </script>
+  </body>
+</html>

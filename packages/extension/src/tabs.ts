@@ -11,6 +11,7 @@ import {
   type FindParams,
   type FindResult,
   type AmbiguousTargetData,
+  type ClickParams,
   type CountParams,
   describeTarget,
   type LocatorTarget,
@@ -76,8 +77,11 @@ const HISTORY_START_MS = 2_000;
 /** A policy request, with the tab as the WebExtension API gives it; `check` fills in the facts. */
 type PolicyCheck =
   | Extract<PolicyRequest, { action: "navigate" }>
-  | { action: Exclude<PolicyRequest["action"], "navigate" | "read-frame">; tab: browser.tabs.Tab }
-  | { action: "read-frame"; tab: browser.tabs.Tab; frame: { url: string } };
+  | { action: Exclude<PolicyRequest["action"], "navigate" | "read-frame" | "interact-frame">; tab: browser.tabs.Tab }
+  | { action: "read-frame" | "interact-frame"; tab: browser.tabs.Tab; frame: { url: string } };
+
+/** What a target is used for: reading it needs Read consent, acting on it Interact consent and an agent tab. */
+type TargetUse = "read" | "interact";
 
 export class AgentTabs {
   /** Each live Session's agent tab group. Sessions live only as long as the Daemon's link. */
@@ -97,7 +101,10 @@ export class AgentTabs {
    * Queued after any agent tab being opened, so that opening cannot claim the group again.
    */
   endSession(session: SessionRef): Promise<void> {
-    const ended = this.opening.then(() => void this.groups.delete(session.id));
+    const ended = this.opening.then(async () => {
+      this.groups.delete(session.id);
+      await this.consent.endSession(session.id);
+    });
     this.opening = ended;
     return ended;
   }
@@ -105,6 +112,7 @@ export class AgentTabs {
   /** The Daemon's link dropped, and every Session with it. */
   endAllSessions(): void {
     this.groups.clear();
+    void this.consent.endAllSessions();
   }
 
   async navigate({ session, tabId, url }: NavigateParams): Promise<TabInfo> {
@@ -202,7 +210,7 @@ export class AgentTabs {
   async text({ session, tabId, target }: TextParams): Promise<TextResult> {
     if (target !== undefined) checkTarget(target);
     const text = answered(
-      target === undefined ? await this.readPage(session, tabId, "text", target) : await this.readTarget(session, tabId, target, askFrame(tabId, "text")),
+      target === undefined ? await this.readPage(session, tabId, "text", target) : await this.readTarget(session, tabId, target, "read", askFrame(tabId, "text")),
     );
     return capText(text, MAX_TEXT_CHARS);
   }
@@ -210,11 +218,11 @@ export class AgentTabs {
   /** How many elements a target matches, under Read consent for its Site. */
   async count({ session, tabId, target }: CountParams): Promise<CountResult> {
     checkTarget(target);
-    if (target.kind === "ref") return { count: answered(await this.readTarget(session, tabId, target, askFrame(tabId, "count"))) };
+    if (target.kind === "ref") return { count: answered(await this.readTarget(session, tabId, target, "read", askFrame(tabId, "count"))) };
     // A locator's matches add up across the frames.
     const tab = await requireTab(tabId);
     enforce(await this.check(session, { action: "read", tab }));
-    const matched = await this.matchLocator(tab, target);
+    const matched = await this.matchLocator(session, tab, target);
     if ("failed" in matched) return { count: answered<number>(matched) };
     return { count: matched.found.reduce((sum, f) => sum + f.count, 0) };
   }
@@ -222,7 +230,7 @@ export class AgentTabs {
   /** A form field's value, under Read consent for its Site, its text cut at MAX_VALUE_CHARS. */
   async value({ session, tabId, target }: ValueParams): Promise<ValueResult> {
     checkTarget(target);
-    const value = answered(await this.readTarget(session, tabId, target, askFrame(tabId, "value")));
+    const value = answered(await this.readTarget(session, tabId, target, "read", askFrame(tabId, "value")));
     if (value.kind === "text") return { kind: "text", ...capText(value.text, MAX_VALUE_CHARS) };
     if (value.kind === "options") return capOptions(value.selected, MAX_VALUE_CHARS);
     return value;
@@ -262,7 +270,7 @@ export class AgentTabs {
     options: FrameSnapshotOptions,
   ): Promise<SnapshotResult> {
     const { frame, snapshot } = answered(
-      await this.readTarget(session, tabId, target, async (frame, t) => {
+      await this.readTarget(session, tabId, target, "read", async (frame, t) => {
         const own = await runInFrame(tabId, frame.frameId, frame.url, "scopedSnapshot", { ...options, target: t, prefix: frame.prefix });
         return own === undefined || !("ok" in own) ? own : { ok: { frame, snapshot: own.ok } };
       }),
@@ -308,7 +316,7 @@ export class AgentTabs {
     if (top === undefined) throw new RpcError(ErrorCodes.navigationFailed, new PageChanged().message);
     // Then every frame the Snapshot would read, each with its own Refs.
     const inFrames = await Promise.all(
-      (await this.readableFrames(tab)).map(async ({ frameId, url, prefix }) => {
+      (await this.readableFrames(session, tab)).map(async ({ frameId, url, prefix }) => {
         const found = await runInFrame(tabId, frameId, url, "find", { query, max: MAX_FIND_MATCHES, prefix });
         return found === undefined ? undefined : { prefix, ...found };
       }),
@@ -339,6 +347,22 @@ export class AgentTabs {
   }
 
   /**
+   * Clicks what the target names, in one of the Session's agent tabs, under
+   * Interact consent for the page's Site and, in a frame, for the frame's
+   * Site and every frame it sits in (ADR 0002, ADR 0006).
+   */
+  async click({ session, tabId, target }: ClickParams): Promise<void> {
+    checkTarget(target);
+    answered(
+      await this.readTarget(session, tabId, target, "interact", async (frame, t) => {
+        // Ask again right before clicking: the user may have pressed Stop, or revoked consent, while the target was found.
+        enforce(await this.check(session, { action: "interact", tab: await requireTab(tabId) }));
+        return askFrame(tabId, "click")(frame, t);
+      }),
+    );
+  }
+
+  /**
    * Calls the page engine's `method` with `arg` in the tab's top frame, under
    * Read consent for its Site, and returns its answer. Reads only the document
    * the policy allowed: if the tab moved on since, it refuses rather than read the new page.
@@ -357,26 +381,28 @@ export class AgentTabs {
   }
 
   /**
-   * Finds the frame that holds what a target names, under Read consent for
-   * the page's Site, and asks that frame with `ask`, passing the target as
+   * Finds the frame that holds what a target names, under the consent `use`
+   * needs for the page's Site, and asks that frame with `ask`, passing the target as
    * that frame knows it. A Ref is looked up in whichever frame gave it out: a
    * frame's Ref is gone once its frame is gone or has loaded another
    * document, and fails for want of consent if the user no longer lets the
    * agent read that frame or one it sits in. A locator is matched in the top
    * frame and in every frame the Snapshot would read, and must match exactly
    * one element; with several, the failure lists the first few, each with a
-   * Ref from its own frame.
+   * Ref from its own frame. To act on an element in a frame, that frame and
+   * every frame it sits in need Interact consent for their own Sites.
    */
   private async readTarget<T>(
     session: SessionRef,
     tabId: number,
     target: Target,
+    use: TargetUse,
     ask: (frame: TargetFrame, target: Target) => Promise<PageAnswer<T> | undefined>,
   ): Promise<PageAnswer<T>> {
     const tab = await requireTab(tabId);
-    enforce(await this.check(session, { action: "read", tab }));
+    enforce(await this.check(session, { action: use, tab }));
     const topUrl = tab.url ?? "";
-    if (target.kind !== "ref") return this.readLocator(tab, target, ask);
+    if (target.kind !== "ref") return this.readLocator(session, tab, target, use, ask);
 
     const { frame, ref } = splitRef(target.ref);
     if (frame === undefined) {
@@ -394,20 +420,31 @@ export class AgentTabs {
     const chain = frameChain(frames, frameId);
     if (url === undefined || chain === undefined) return failed("gone");
     // Reading a frame needs its own Site's consent, and that of every frame it sits in (ADR 0006).
-    for (const frameUrl of chain) enforce(await this.check(session, { action: "read-frame", tab, frame: { url: frameUrl } }));
+    await this.enforceFrameChain(session, tab, chain, use);
     const answer = await ask({ frameId, url, prefix: frame, tab }, { ...target, ref });
     if (answer === undefined) return failed("gone");
     // The frame's engine knows only its own Ref: errors name the Ref the agent used.
     return "failed" in answer ? { ...answer, target: target.ref } : answer;
   }
 
+  /**
+   * The consent a frame needs for `use`, checked for each frame in its
+   * `chain`; a refusal for want of consent becomes a request.
+   */
+  private async enforceFrameChain(session: SessionRef, tab: browser.tabs.Tab, chain: string[], use: TargetUse): Promise<void> {
+    const action = use === "read" ? "read-frame" : "interact-frame";
+    for (const frameUrl of chain) enforce(await this.check(session, { action, tab, frame: { url: frameUrl } }));
+  }
+
   /** `readTarget` for a locator: it must match exactly one element, in the top frame or a frame the agent may read. */
   private async readLocator<T>(
+    session: SessionRef,
     tab: browser.tabs.Tab,
     target: LocatorTarget,
+    use: TargetUse,
     ask: (frame: TargetFrame, target: Target) => Promise<PageAnswer<T> | undefined>,
   ): Promise<PageAnswer<T>> {
-    const matched = await this.matchLocator(tab, target);
+    const matched = await this.matchLocator(session, tab, target);
     if ("failed" in matched) return matched;
     const { found, document } = matched;
     const count = found.reduce((sum, f) => sum + f.count, 0);
@@ -425,6 +462,12 @@ export class AgentTabs {
       };
     }
     const [only] = found;
+    if (use === "interact" && only!.frameId !== 0) {
+      // Found under Read consent: acting there needs the frame's own Interact consent.
+      const chain = frameChain(await allFrames(tab.id!), only!.frameId);
+      if (chain === undefined) return { failed: "no-match", target: written };
+      await this.enforceFrameChain(session, tab, chain, use);
+    }
     const answer = await ask({ frameId: only!.frameId, url: only!.url, prefix: only!.prefix, tab }, target);
     return answer ?? { failed: "no-match", target: written };
   }
@@ -434,14 +477,18 @@ export class AgentTabs {
    * read: each frame with at least one, and the top frame's document. Throws
    * if the top frame no longer shows the tab's URL.
    */
-  private async matchLocator(tab: browser.tabs.Tab, target: LocatorTarget): Promise<LocatorMatches | { failed: "bad-selector"; target: string }> {
+  private async matchLocator(
+    session: SessionRef,
+    tab: browser.tabs.Tab,
+    target: LocatorTarget,
+  ): Promise<LocatorMatches | { failed: "bad-selector"; target: string }> {
     const tabId = tab.id!;
     const topUrl = tab.url ?? "";
     const top = await runInFrame(tabId, 0, topUrl, "matchAll", { target, prefix: "" });
     if (top === undefined) throw pageChanged();
     if ("failed" in top) return top;
     const inFrames = await Promise.all(
-      (await this.readableFrames(tab)).map(async ({ frameId, url, prefix }) => {
+      (await this.readableFrames(session, tab)).map(async ({ frameId, url, prefix }) => {
         const answer = await runInFrame(tabId, frameId, url, "matchAll", { target, prefix });
         return answer !== undefined && "ok" in answer ? { frameId, url, prefix, ...answer.ok } : undefined;
       }),
@@ -457,18 +504,19 @@ export class AgentTabs {
    * `find` and locators show nothing of it. Throws if the top frame no longer
    * shows the tab's URL.
    */
-  private async readableFrames(tab: browser.tabs.Tab): Promise<{ frameId: number; url: string; prefix: string }[]> {
+  private async readableFrames(session: SessionRef, tab: browser.tabs.Tab): Promise<{ frameId: number; url: string; prefix: string }[]> {
     const tabId = tab.id!;
     const topUrl = tab.url ?? "";
     const frames = await allFrames(tabId);
     // Asks `decide` directly, not through `check`: a refusal here must not become a consent request.
     const state = await this.consent.state();
     const top = tabFacts(tab);
+    const facts = await this.sessionFacts(session);
     const readable = [...frames]
       .filter(([frameId]) => {
         // As in the Snapshot, a frame inside a frame the agent may not read is not read either.
         const chain = frameId === 0 ? undefined : frameChain(frames, frameId);
-        return chain !== undefined && chain.every((url) => decide(state, { action: "read-frame", tab: top, frame: { url } }).allow);
+        return chain !== undefined && chain.every((url) => decide(state, { action: "read-frame", session: facts, tab: top, frame: { url } }).allow);
       })
       .slice(0, MAX_FRAMES);
     if (readable.length === 0) return [];
@@ -489,14 +537,14 @@ export class AgentTabs {
     );
     // Only a Site the user could allow becomes a request: never a Blocked one.
     if (!decision.allow && decision.code === ErrorCodes.noConsent && decision.site !== undefined) {
-      await this.consent.request(decision.site, session.app);
+      await this.consent.request(decision.site, decision.level ?? "read", session);
     }
     return decision;
   }
 
   private async sessionFacts(session: SessionRef): Promise<SessionFacts> {
     const groupId = await this.liveGroup(session);
-    return groupId === undefined ? {} : { groupId };
+    return groupId === undefined ? { id: session.id } : { groupId, id: session.id };
   }
 
   /** The Session's group, if the user hasn't closed it. */
@@ -674,7 +722,7 @@ interface LocatorMatches {
 }
 
 /** `readTarget`'s `ask` for a page-engine method that takes the target alone. */
-function askFrame<M extends "text" | "value" | "count">(tabId: number, method: M) {
+function askFrame<M extends "text" | "value" | "count" | "click">(tabId: number, method: M) {
   return (frame: TargetFrame, target: Target) => runInFrame(tabId, frame.frameId, frame.url, method, target as Parameters<PageEngine[M]>[0]);
 }
 

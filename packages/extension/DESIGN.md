@@ -214,7 +214,7 @@ A warm, near-neutral ground with one saturated fox orange and a small green/ochr
 - **Fox Cream** (fox-cream) and **Fox Brown** (fox-brown): the mark's tile and eyes. They live in the logo, not in the UI.
 
 ### Named Rules
-**The One Accent Rule.** Orange appears only on the primary action of a request or form (Allow Read, Pair), the focus ring, and the urgent group's border and label. Everything else is neutral or a state tone.
+**The One Accent Rule.** Orange appears only on the primary action of a request or form (Allow Read, Allow Interact this session, Pair), the focus ring, and the urgent group's border and label. Everything else is neutral or a state tone.
 
 **The Mark Keeps Its Orange Rule.** #E8501A belongs to the logo. Any orange that carries or sits behind text uses the accent tokens, which pass WCAG AA.
 
@@ -272,7 +272,7 @@ Quiet, native-feeling, one accent at most per group.
 - **Primary hover:** fill and border move to Ember (accent-hover); the text colour stays. No brightness filters.
 - **Secondary:** Control fill, Control-line border, Ink text; hover moves to Control-hover.
 - **Row action:** a secondary button at 3px 9px, text only (Deny, Revoke, Unblock, Block). Its accessible name says which Site it acts on.
-- **Icons:** Lucide at 14px, decorative (`aria-hidden`), only on primary and mode actions (Allow Read, Pair, Un-pair, Until Firefox closes, Always, Turn off).
+- **Icons:** Lucide at 14px, decorative (`aria-hidden`), only on primary and mode actions (Allow Read, Allow Interact this session, Pair, Un-pair, Until Firefox closes, Always, Turn off).
 - **Disabled:** 55% opacity, default cursor. A row's buttons stay disabled once pressed until the list changes.
 - **Focus:** 2px accent outline, 2px offset.
 

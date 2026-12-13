@@ -10,6 +10,7 @@
  */
 import { describeTarget, type LocatorTarget, type Target } from "@quickbrownfox/protocol";
 import type { FrameSlot, FrameSnapshot } from "../frames.ts";
+import { click } from "./actions.ts";
 import { findMatches, formatElementMatch, formatMatch, narrowTo, nodeElements, normalizeQuery } from "./find.ts";
 import { locate, textOf } from "./locate.ts";
 import { formatOutline, keepInteractive, limitDepth, type OutlineChild } from "./outline.ts";
@@ -83,6 +84,8 @@ export interface PageEngine {
   value(target: Target): PageAnswer<FieldValue>;
   /** How many elements the target matches. */
   count(target: Target): PageAnswer<number>;
+  /** Scroll the one element the target names into view, and click it. */
+  click(target: Target): PageAnswer<true>;
   /**
    * The elements a locator matches in this frame: how many, the first few as
    * outline lines with Refs (each with `prefix`), and this frame's document.
@@ -214,6 +217,12 @@ if (globalThis.qbfPage === undefined) {
     count(target) {
       const found = matches(target);
       return "failed" in found ? found : { ok: found.elements.length };
+    },
+    click(target) {
+      const found = resolve(target);
+      if ("failed" in found) return found;
+      click(found.element);
+      return { ok: true };
     },
     matchAll({ target, prefix }) {
       const found = locate(document, target);

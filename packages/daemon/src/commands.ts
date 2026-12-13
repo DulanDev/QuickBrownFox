@@ -342,6 +342,30 @@ const find: CommandSpec = {
   },
 };
 
+const click: CommandSpec = {
+  name: "click",
+  summary: "Click an element: scroll it into view, then press and release the mouse on it.",
+  details:
+    "click e12   scrolls the element into the middle of the view and clicks its centre with the\n" +
+    "            events a mouse makes: pointer and mouse over and move, down, focus, up, then click.\n" +
+    "Works only in this Session's own agent tabs (the ones goto opened): a tab the user opened can be read\n" +
+    "but never clicked. Needs the user's Interact consent for the page's Site, which Read consent and\n" +
+    "Read any site do not give. Without it the step fails at once and says what to ask the user; they\n" +
+    "allow it in the QuickBrownFox popup for this session or always. An element in a frame from another\n" +
+    "Site needs that Site's own Interact consent. The target must name exactly one element, and may be\n" +
+    "in a frame or a shadow root. The events are synthetic: a page that insists on trusted input may\n" +
+    "ignore them.\n\n" +
+    SEE_TARGETS,
+  args: [{ name: "target", required: true }],
+  check({ args: [target] }) {
+    checkTarget("click", target!);
+  },
+  async run({ engine }, { args: [target] }) {
+    const tabId = engine.session.requireTab();
+    await callTab(engine, ExtensionMethods.click, { tabId, target: toTarget(engine.session, tabId, target!) });
+  },
+};
+
 const TAB_ACTIONS = ["list", "select", "close"] as const;
 
 const tab: CommandSpec = {
@@ -450,5 +474,6 @@ export const COMMANDS: Registry = createRegistry([
   get,
   snapshot,
   find,
+  click,
   tab,
 ]);

@@ -8,12 +8,25 @@
 import { ErrorCodes, STOPPED_MESSAGE } from "@quickbrownfox/protocol";
 import { getDomain, parse } from "tldts";
 
-/** A consent the user gave. Interact consent comes in a later phase. */
-export interface Grant {
-  /** The Site, as `siteOf` gives it. */
-  site: string;
-  level: "read";
+/** A Session, as a "This session" grant or a consent request names it. */
+export interface SessionOwner {
+  /** The Session's id. */
+  id: string;
+  /** Its App's name. */
+  app: string;
 }
+
+/** A consent the user gave for a Site, as `siteOf` gives it. */
+export type Grant =
+  | { site: string; level: "read" }
+  /**
+   * Interact consent, which implies Read consent. Given "Always" it has no
+   * `session`; given "This session" it covers only that Session, and ends with it.
+   */
+  | { site: string; level: "interact"; session?: SessionOwner };
+
+/** A consent level: Interact implies Read. */
+export type ConsentLevel = Grant["level"];
 
 /** What the user has decided, as the policy needs it. */
 export interface PolicyState {
@@ -37,6 +50,8 @@ export interface TabFacts {
 export interface SessionFacts {
   /** The Session's agent tab group, if it has one yet. */
   groupId?: number;
+  /** The Session's id, which "This session" grants name. */
+  id?: string;
 }
 
 export type PolicyRequest =
@@ -48,14 +63,21 @@ export type PolicyRequest =
   | { action: "close"; session: SessionFacts; tab: TabFacts }
   /** Read a tab's URL and title. */
   | { action: "read-tab-info"; session: SessionFacts; tab: TabFacts }
-  /** Read the page's content: its text, its Snapshot, what a target names. */
-  | { action: "read"; tab: TabFacts }
+  /**
+   * Read the page's content: its text, its Snapshot, what a target names.
+   * `session` lets a "This session" Interact grant count as Read consent.
+   */
+  | { action: "read"; session?: SessionFacts; tab: TabFacts }
   /**
    * Read the content of a frame in the tab's page. `frame.url` is the URL its
    * content belongs to (its parent's, for an `about:blank` frame). The top
    * page's consent never covers a frame from another Site (ADR 0006).
    */
-  | { action: "read-frame"; tab: TabFacts; frame: { url: string } };
+  | { action: "read-frame"; session?: SessionFacts; tab: TabFacts; frame: { url: string } }
+  /** Act on the page's content (click, type, fill): only in the Session's agent tabs, under Interact consent. */
+  | { action: "interact"; session: SessionFacts; tab: TabFacts }
+  /** Act on the content of a frame in the page, which needs its own Site's Interact consent (ADR 0006). */
+  | { action: "interact-frame"; session: SessionFacts; tab: TabFacts; frame: { url: string } };
 
 export type ErrorCode = (typeof ErrorCodes)[keyof typeof ErrorCodes];
 
@@ -63,9 +85,10 @@ export type Decision =
   | { allow: true }
   /**
    * `site` is set when the refusal is about the page's Site: NO_CONSENT, which
-   * the user could allow, and BLOCKED, which they never will.
+   * the user could allow, and BLOCKED, which they never will. A NO_CONSENT
+   * refusal also says which `level` of consent the user could allow.
    */
-  | { allow: false; code: ErrorCode; message: string; site?: string };
+  | { allow: false; code: ErrorCode; message: string; site?: string; level?: ConsentLevel };
 
 const ALLOW: Decision = { allow: true };
 
@@ -153,32 +176,56 @@ export function decide(state: PolicyState, request: PolicyRequest): Decision {
       if (requireAgentTab(request.session, request.tab).allow) {
         return request.tab.url === "about:blank" ? ALLOW : (refuseBlocked(state, request.tab.url) ?? ALLOW);
       }
-      return requireReadConsent(state, request.tab.url);
+      return requireConsent(state, "read", request.session, request.tab.url);
     case "read":
-      return requireReadConsent(state, request.tab.url);
+      return requireConsent(state, "read", request.session, request.tab.url);
     case "read-frame": {
-      const top = requireReadConsent(state, request.tab.url);
+      const top = requireConsent(state, "read", request.session, request.tab.url);
       if (!top.allow) return top;
-      return requireReadConsent(state, request.frame.url, "frame");
+      return requireConsent(state, "read", request.session, request.frame.url, "frame");
+    }
+    case "interact":
+    case "interact-frame": {
+      const notAgent = requireAgentTab(request.session, request.tab);
+      if (!notAgent.allow) return notAgent;
+      const top = requireConsent(state, "interact", request.session, request.tab.url);
+      if (!top.allow || request.action === "interact") return top;
+      return requireConsent(state, "interact", request.session, request.frame.url, "frame");
     }
   }
 }
 
-/** Reading needs the user's Read consent for the page's (or the frame's) Site, or Read any site. */
-function requireReadConsent(state: PolicyState, url: string, what: "page" | "frame" = "page"): Decision {
+/**
+ * Reading needs the user's Read consent for the page's (or the frame's) Site,
+ * or Read any site; acting needs Interact consent, which Read any site never
+ * gives. An Interact grant counts as Read consent too, and a "This session"
+ * grant counts only for its own Session.
+ */
+function requireConsent(
+  state: PolicyState,
+  level: ConsentLevel,
+  session: SessionFacts | undefined,
+  url: string,
+  what: "page" | "frame" = "page",
+): Decision {
   const refusal = refusePage(state, url);
   if (refusal) return refusal;
-  if (state.readAnySite === true) return ALLOW;
+  if (level === "read" && state.readAnySite === true) return ALLOW;
   const site = siteOf(url)!;
-  if (state.grants.some((g) => g.site === site && g.level === "read")) return ALLOW;
+  const covers = (g: Grant) =>
+    g.site === site &&
+    (g.level === "interact" ? g.session === undefined || (session?.id !== undefined && g.session.id === session.id) : level === "read");
+  if (state.grants.some(covers)) return ALLOW;
+  const name = level === "read" ? "Read" : "Interact";
   return {
     allow: false,
     code: ErrorCodes.noConsent,
     site,
+    level,
     message:
-      `no Read consent for ${site}${what === "frame" ? ", which a frame on this page shows" : ""}. ` +
+      `no ${name} consent for ${site}${what === "frame" ? ", which a frame on this page shows" : ""}. ` +
       `Ask the user to allow it: they click the QuickBrownFox button ` +
-      `in the Firefox toolbar and choose Allow Read for ${site}. Then try again.`,
+      `in the Firefox toolbar and choose Allow ${name} for ${site}. Then try again.`,
   };
 }
 
