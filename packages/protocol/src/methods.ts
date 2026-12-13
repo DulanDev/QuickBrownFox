@@ -297,7 +297,13 @@ export const ErrorCodes = {
   ambiguousTarget: "AMBIGUOUS_TARGET",
   /** The page could not use the target, such as a CSS selector Firefox rejects. */
   badTarget: "BAD_TARGET",
+  /** The user pressed Stop: every call fails until they press Resume. */
+  stopped: "STOPPED",
 } as const;
+
+/** How a call refused or cut short by Stop fails: it starts "Stopped by the user", as the spec says. */
+export const STOPPED_MESSAGE =
+  "Stopped by the user. They pressed Stop in QuickBrownFox, and every call fails until they press Resume. Tell the user, and don't retry until they say so.";
 
 /** Methods the Daemon answers for a thin forwarder. */
 export const DaemonMethods = {

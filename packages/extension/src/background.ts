@@ -13,17 +13,25 @@ import {
 import { AuditLog } from "./audit.ts";
 import { Consent, READ_ANY_SITE_MODES, type ConsentView, type ReadAnySite } from "./consent.ts";
 import { DaemonLink, type LinkStatus } from "./daemon-link.ts";
+import { Stop } from "./stop.ts";
 import { AgentTabs } from "./tabs.ts";
 import type { PopupNotice, PopupRequest } from "./popup-messages.ts";
 
 /** Tell an open popup; with none open there is nobody to tell. */
 const notifyPopup = (notice: PopupNotice) => browser.runtime.sendMessage(notice).catch(() => {});
 
-const consent = new Consent((view: ConsentView) => notifyPopup({ type: "consent-changed", consent: view }));
+const stop = new Stop((stopped) => {
+  void consent.showBadge();
+  notifyPopup({ type: "stop-changed", stopped });
+});
+const consent = new Consent(
+  (view: ConsentView) => notifyPopup({ type: "consent-changed", consent: view }),
+  () => stop.stopped,
+);
 const tabs = new AgentTabs(consent);
 const audit = new AuditLog(() => notifyPopup({ type: "audit-changed" }));
 
-/** The agent calls, each recorded in the audit log. */
+/** The agent calls: each recorded in the audit log, and refused or cut short by Stop. */
 const agentCalls: RpcHandlers = {
   [ExtensionMethods.navigate]: (params) => tabs.navigate(params),
   [ExtensionMethods.history]: (params) => tabs.history(params),
@@ -38,7 +46,7 @@ const agentCalls: RpcHandlers = {
 };
 
 const handlers: RpcHandlers = {
-  ...Object.fromEntries(Object.entries(agentCalls).map(([method, handler]) => [method, audit.audited(method, handler)])),
+  ...Object.fromEntries(Object.entries(agentCalls).map(([method, handler]) => [method, audit.audited(method, stop.guarded(handler))])),
   // The Daemon's own bookkeeping: no agent makes these calls, so they are not logged.
   [ExtensionMethods.sessionEnded]: async ({ session }: SessionEndedParams) => tabs.endSession(session),
   [ExtensionMethods.ping]: async (): Promise<PingResult> => ({
@@ -98,6 +106,12 @@ browser.runtime.onMessage.addListener((message: PopupRequest, sender) => {
       return consent.setReadAnySite(message.mode).then(() => consent.view());
     case "audit":
       return audit.latest(AUDIT_SHOWN);
+    case "stopped":
+      return Promise.resolve(stop.stopped);
+    case "stop":
+      return stop.stop().then(() => stop.stopped);
+    case "resume":
+      return stop.resume().then(() => stop.stopped);
     default:
       return undefined;
   }

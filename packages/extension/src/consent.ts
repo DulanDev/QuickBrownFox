@@ -43,7 +43,11 @@ export class Consent {
   private readonly pending = new Map<string, Set<string>>();
   private readonly loaded: Promise<void>;
 
-  constructor(private readonly onChange: (view: ConsentView) => void) {
+  constructor(
+    private readonly onChange: (view: ConsentView) => void,
+    /** Whether the user pressed Stop: the policy refuses everything, and the badge says so. */
+    private readonly isStopped: () => boolean = () => false,
+  ) {
     // A saved Read any site shows on the badge from the start.
     this.loaded = this.load().then(() => this.showBadge());
   }
@@ -51,7 +55,7 @@ export class Consent {
   /** The state the policy decides from. */
   async state(): Promise<PolicyState> {
     await this.loaded;
-    return { grants: [...this.grants], blocked: [...this.blocked], readAnySite: this.readAnySite !== "off" };
+    return { grants: [...this.grants], blocked: [...this.blocked], readAnySite: this.readAnySite !== "off", stopped: this.isStopped() };
   }
 
   async view(): Promise<ConsentView> {
@@ -159,8 +163,13 @@ export class Consent {
     this.onChange(await this.view());
   }
 
-  /** The badge: the number of pending requests, else ANY while Read any site is on. */
-  private async showBadge(): Promise<void> {
+  /** The badge: STOP while stopped, else the number of pending requests, else ANY while Read any site is on. */
+  async showBadge(): Promise<void> {
+    if (this.isStopped()) {
+      await browser.browserAction.setBadgeText({ text: "STOP" });
+      await browser.browserAction.setTitle({ title: "QuickBrownFox: stopped. Agents can do nothing until you press Resume." });
+      return;
+    }
     const count = this.pending.size;
     // A pending request needs the user more than a reminder that Read any site is on.
     const on = this.readAnySite !== "off";

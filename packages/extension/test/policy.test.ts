@@ -333,3 +333,30 @@ describe("read-frame: a frame needs its own Site's consent (ADR 0006)", () => {
     expect(readFrame(readGrant("shop.example"), "moz-extension://abc/page.html")).toMatchObject({ allow: false, code: "REFUSED" });
   });
 });
+
+describe("Stop", () => {
+  const stopped: PolicyState = { grants: [{ site: "example.com", level: "read" }], blocked: ["blocked.com"], readAnySite: true, stopped: true };
+  const page = "https://example.com/";
+
+  it.each([
+    ["navigate", { action: "navigate", url: page }],
+    ["act in an agent tab", { action: "act", session: agentSession, tab: agentTab() }],
+    ["act in a blank agent tab", { action: "act", session: agentSession, tab: agentTab("about:blank") }],
+    ["close an agent tab", { action: "close", session: agentSession, tab: agentTab() }],
+    ["read an agent tab's info", { action: "read-tab-info", session: agentSession, tab: agentTab() }],
+    ["read a user tab's info", { action: "read-tab-info", session: agentSession, tab: userTab() }],
+    ["read a page with consent", { action: "read", tab: { url: page } }],
+    ["read a frame with consent", { action: "read-frame", tab: { url: page }, frame: { url: page } }],
+    ["navigate to a page it never opens", { action: "navigate", url: "about:config" }],
+    ["read a Blocked site", { action: "read", tab: { url: "https://blocked.com/" } }],
+  ] as const)("refuses to %s while stopped, with STOPPED", (_, request) => {
+    const decision = decide(stopped, request);
+    expect(decision).toMatchObject({ allow: false, code: "STOPPED" });
+    expect(decision.allow || decision.message).toMatch(/^Stopped by the user/);
+    expect(decision.allow || decision.site).toBeUndefined();
+  });
+
+  it("allows again once resumed", () => {
+    expect(decide({ ...stopped, stopped: false }, { action: "read", tab: { url: page } })).toEqual({ allow: true });
+  });
+});
