@@ -12,7 +12,9 @@ import {
   RpcError,
   describeTarget as writeTarget,
   isSnapshotDepth,
+  isRequestFilter,
   isTarget,
+  isUploadName,
   parseKey,
   redact,
   type ErrorCode,
@@ -83,6 +85,8 @@ export function describeCall(method: string, params: unknown, result?: unknown):
       return `dblclick ${describeTarget(p.target)}`;
     case ExtensionMethods.hover:
       return `hover ${describeTarget(p.target)}`;
+    case ExtensionMethods.drag:
+      return `drag ${describeTarget(p.target)} ${describeTarget(p.to)}`;
     case ExtensionMethods.select: {
       // The options are the agent's choice among the page's own, not typed text: only how many is kept.
       const count = Array.isArray(p.options) ? p.options.length : 0;
@@ -112,13 +116,46 @@ export function describeCall(method: string, params: unknown, result?: unknown):
       const key = typeof p.key === "string" && parseKey(p.key) !== undefined ? p.key : "?";
       return p.target === undefined ? `press ${key}` : `press ${describeTarget(p.target)} ${key}`;
     }
+    case ExtensionMethods.upload: {
+      // The files' names, never their content: a name that is not well formed shows as ?.
+      const files = Array.isArray(p.files) ? p.files : [];
+      const names = files
+        .slice(0, MAX_UPLOAD_NAMES)
+        .map((f: { name?: unknown } | null) => (isUploadName(f?.name) ? writeName(f.name) : "?"));
+      const more = files.length > MAX_UPLOAD_NAMES ? [`(+${files.length - MAX_UPLOAD_NAMES} more)`] : [];
+      return [`upload ${describeTarget(p.target)}`, ...names, ...more].join(" ");
+    }
+    case ExtensionMethods.screenshot:
+      // Never the image: only what was drawn.
+      return p.target !== undefined ? `screenshot ${describeTarget(p.target)}` : p.full === true ? "screenshot --full" : "screenshot";
     case ExtensionMethods.tabList:
       return typeof p.tabId === "number" ? `tab select ${p.tabId}` : "tab list";
     case ExtensionMethods.tabClose:
       return `tab close ${typeof p.tabId === "number" ? p.tabId : "?"}`;
+    case ExtensionMethods.requests:
+      return describeRequests(p);
+    case ExtensionMethods.dialog:
+      // Never a prompt's text: only that there was one.
+      if (p.accept !== true) return "dialog dismiss";
+      return p.text === undefined ? "dialog accept" : "dialog accept (with text)";
     default:
       return method;
   }
+}
+
+/**
+ * A `requests` call: the id, or the filters. The filters are the agent's own
+ * words, not text typed into a page, so they are kept as find's text is.
+ */
+function describeRequests(p: Record<string, unknown>): string {
+  if (typeof p.id === "number") return `requests ${p.id}`;
+  const words = ["requests"];
+  const filter = isRequestFilter(p.filter) ? p.filter : {};
+  if (filter.failed) words.push("--failed");
+  if (filter.type !== undefined) words.push(`--type ${filter.type}`);
+  if (filter.method !== undefined) words.push(`--method ${describeQuery(filter.method)}`);
+  if (filter.url !== undefined) words.push(`--url ${describeQuery(filter.url)}`);
+  return words.join(" ");
 }
 
 /** The longest find text an entry keeps. */
@@ -131,6 +168,16 @@ const MAX_QUERY_CHARS = 100;
 function describeQuery(query: unknown): string {
   if (typeof query !== "string") return "?";
   return JSON.stringify(query.length > MAX_QUERY_CHARS ? `${query.slice(0, MAX_QUERY_CHARS)}…` : query);
+}
+
+/** How many of an upload's file names an entry keeps, and the longest each may be. */
+const MAX_UPLOAD_NAMES = 5;
+const MAX_UPLOAD_NAME_CHARS = 60;
+
+/** A file name as a command line writes it, cut short: quoted if it has a space or a quote. */
+function writeName(full: string): string {
+  const name = full.length > MAX_UPLOAD_NAME_CHARS ? `${full.slice(0, MAX_UPLOAD_NAME_CHARS - 1)}…` : full;
+  return /[\s"'\\]/.test(name) ? JSON.stringify(name) : name;
 }
 
 /** A target as the agent wrote it, if well formed: never anything else the call holds. */

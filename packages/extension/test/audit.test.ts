@@ -33,6 +33,10 @@ describe("describeCall", () => {
     ["page.count", { session, tabId: 3, target: { kind: "label", text: "Email" } }, "get count getByLabel('Email')"],
     ["page.count", { session, tabId: 3, target: { kind: "label" } }, "get count ?"],
     ["page.snapshot", { session, tabId: 3 }, "snapshot"],
+    ["tab.requests", { session, tabId: 3 }, "requests"],
+    ["tab.requests", { session, tabId: 3, id: 12 }, "requests 12"],
+    ["tab.requests", { session, tabId: 3, filter: { failed: true, type: "fetch", method: "post", url: "/api" } }, 'requests --failed --type fetch --method "post" --url "/api"'],
+    ["tab.requests", { session, tabId: 3, filter: { type: "bogus" } }, "requests"],
     ["page.snapshot", { session, tabId: 3, interactive: true, depth: 2 }, "snapshot -i --depth 2"],
     ["page.snapshot", { session, tabId: 3, interactive: "yes", depth: "2; rm" }, "snapshot"],
     ["page.find", { session, tabId: 3, query: "Sign in" }, 'find "Sign in"'],
@@ -44,6 +48,8 @@ describe("describeCall", () => {
     ["page.click", { session, tabId: 3, target: { kind: "nonsense" } }, "click ?"],
     ["page.dblclick", { session, tabId: 3, target: { kind: "ref", ref: "e7", document: "d1" } }, "dblclick e7"],
     ["page.hover", { session, tabId: 3, target: { kind: "css", selector: "#menu" } }, "hover #menu"],
+    ["page.drag", { session, tabId: 3, target: { kind: "ref", ref: "e3", document: "d1" }, to: { kind: "css", selector: "#done" } }, "drag e3 #done"],
+    ["page.drag", { session, tabId: 3, target: { kind: "ref", ref: "e3", document: "d1" }, to: "x" }, "drag e3 ?"],
     ["page.select", { session, tabId: 3, target: { kind: "ref", ref: "e2", document: "d1" }, options: ["Red", "Blue"] }, "select e2 (2 options)"],
     ["page.check", { session, tabId: 3, target: { kind: "ref", ref: "e4", document: "d1" }, checked: true }, "check e4"],
     ["page.check", { session, tabId: 3, target: { kind: "ref", ref: "e4", document: "d1" }, checked: false }, "uncheck e4"],
@@ -60,6 +66,15 @@ describe("describeCall", () => {
     ["page.press", { session, tabId: 3, key: "Enter" }, "press Enter"],
     ["page.press", { session, tabId: 3, target: { kind: "ref", ref: "e5" }, key: "Shift+Tab" }, "press e5 Shift+Tab"],
     ["page.press", { session, tabId: 3, key: "Shift+Tab; rm -rf" }, "press ?"],
+    [
+      "page.upload",
+      { session, tabId: 3, target: { kind: "ref", ref: "e9", document: "d1" }, files: [{ name: "cv.pdf", type: "application/pdf", data: "U0VDUkVU" }, { name: "a b.png", type: "", data: "" }] },
+      'upload e9 cv.pdf "a b.png"',
+    ],
+    ["page.upload", { session, tabId: 3, target: { kind: "ref", ref: "e9" }, files: [{ name: ".env", data: "" }, { name: 7 }] }, "upload e9 ? ?"],
+    ["page.screenshot", { session, tabId: 3 }, "screenshot"],
+    ["page.screenshot", { session, tabId: 3, full: true }, "screenshot --full"],
+    ["page.screenshot", { session, tabId: 3, target: { kind: "ref", ref: "e5", document: "d1" } }, "screenshot e5"],
     ["tab.list", { session }, "tab list"],
     ["tab.list", { session, tabId: 3 }, "tab select 3"],
     ["tab.close", { session, tabId: 3 }, "tab close 3"],
@@ -78,6 +93,19 @@ describe("describeCall", () => {
     expect(describeCall("tab.download", { session, tabId: 3, target }, { url, path: "/d/report(1).csv", bytes: 9 })).toBe(
       `download e4 (${url}) → /d/report(1).csv`,
     );
+  });
+
+  it("names an upload's files but never carries their content", () => {
+    const files = [{ name: "notes.txt", type: "text/plain", data: Buffer.from("top secret notes").toString("base64") }];
+    const command = describeCall("page.upload", { session, tabId: 3, target: { kind: "ref", ref: "e9" }, files });
+    expect(command).toBe("upload e9 notes.txt");
+    expect(command).not.toContain(files[0]!.data);
+  });
+
+  it("keeps at most five of an upload's file names, each cut short", () => {
+    const files = Array.from({ length: 7 }, (_, i) => ({ name: `${"n".repeat(200)}${i}.txt`, type: "", data: "" }));
+    const command = describeCall("page.upload", { session, tabId: 3, target: { kind: "ref", ref: "e9" }, files });
+    expect(command).toBe(`upload e9 ${Array(5).fill(`${"n".repeat(59)}…`).join(" ")} (+2 more)`);
   });
 
   it("never carries typed or filled text, whatever the call holds", () => {

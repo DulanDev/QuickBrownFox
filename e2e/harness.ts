@@ -27,6 +27,8 @@ const FIXTURES = join(root, "e2e/fixtures");
 export interface BrowserReply {
   text: string;
   isError: boolean;
+  /** The images the reply carries after its text, such as screenshots. Left out when it carries none. */
+  images?: { data: string; mimeType: string }[];
 }
 
 export interface App {
@@ -73,6 +75,8 @@ export interface Firefox {
   clickLink(text: string): Promise<void>;
   /** Firefox's downloads folder: a temporary folder of the harness's own, so tests never touch the user's. */
   downloadDir: string;
+  /** Wait for a tab to show Firefox's own dialog (alert, confirm, prompt), answer it as a user does, and return its message. */
+  answerDialog(accept: boolean): Promise<string>;
   /** The text on the QuickBrownFox toolbar button's badge, "" when it shows none. */
   badgeText(): Promise<string>;
   exit(): Promise<void>;
@@ -251,6 +255,26 @@ export async function startHarness(): Promise<Harness> {
             await marionette.send("Marionette:SetContext", { value: "chrome" });
           }
         },
+        async answerDialog(accept) {
+          // Marionette's content context sees each tab's dialogs; asking for one's text leaves it open.
+          await marionette.send("Marionette:SetContext", { value: "content" });
+          try {
+            const deadline = Date.now() + 10_000;
+            for (;;) {
+              for (const handle of await marionette.send<string[]>("WebDriver:GetWindowHandles")) {
+                await marionette.send("WebDriver:SwitchToWindow", { handle, focus: false });
+                const shown = await marionette.send<{ value: string }>("WebDriver:GetAlertText").catch(() => undefined);
+                if (shown === undefined) continue;
+                await marionette.send(accept ? "WebDriver:AcceptAlert" : "WebDriver:DismissAlert");
+                return shown.value;
+              }
+              if (Date.now() > deadline) throw new Error("no tab shows a dialog");
+              await new Promise((resolve) => setTimeout(resolve, 100));
+            }
+          } finally {
+            await marionette.send("Marionette:SetContext", { value: "chrome" });
+          }
+        },
         badgeText: () =>
           marionette.script<string>(
             `const node = CustomizableUI.getWidget(arguments[0])?.forWindow(window)?.node;
@@ -314,11 +338,14 @@ export async function startHarness(): Promise<Harness> {
 function mcpApp(client: Client): App {
   const browser = async (commands: string): Promise<BrowserReply> => {
     const result = await client.callTool({ name: "browser", arguments: { commands } });
-    const content = result.content as { type: string; text?: string }[];
-    return {
-      text: content.map((c) => c.text ?? "").join("\n"),
+    const content = result.content as { type: string; text?: string; data?: string; mimeType?: string }[];
+    const reply: BrowserReply = {
+      text: content.filter((c) => c.type === "text").map((c) => c.text ?? "").join("\n"),
       isError: result.isError === true,
     };
+    const images = content.filter((c) => c.type === "image").map((c) => ({ data: c.data ?? "", mimeType: c.mimeType ?? "" }));
+    if (images.length > 0) reply.images = images;
+    return reply;
   };
   return {
     browser,
@@ -396,6 +423,14 @@ async function serveFixtures(): Promise<{ url: string; signals: Set<string>; clo
       await new Promise((r) => setTimeout(r, 1_000));
       res.writeHead(200, { "content-type": "image/svg+xml" });
       res.end('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>');
+      return;
+    }
+    if (path === "/upload-echo" && req.method === "POST") {
+      // A form sent here gets back what it sent, as plain text: an upload's file names and content show.
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(chunk as Buffer);
+      res.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
+      res.end(Buffer.concat(chunks));
       return;
     }
     const file = normalize(join(FIXTURES, path.endsWith("/") ? `${path}index.html` : path));

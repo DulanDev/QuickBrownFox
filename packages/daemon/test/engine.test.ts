@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createRegistry, type CommandSpec } from "../src/commands.ts";
 import { Session } from "../src/session.ts";
-import { BROWSER_TOOL, callTool, MAX_OUTPUT_CHARS, type EngineOptions } from "../src/engine.ts";
+import { BROWSER_TOOL, callTool, MAX_CALL_IMAGES, MAX_OUTPUT_CHARS, type EngineOptions } from "../src/engine.ts";
 
 /** Commands that record what ran, so tests can check order and stopping. */
 function fixture() {
@@ -67,6 +67,15 @@ function fixture() {
       },
     },
     {
+      name: "picture",
+      summary: "Show a picture.",
+      args: [{ name: "name", required: true }],
+      async run(_, { args: [name] }) {
+        ran.push(`picture ${name}`);
+        return { text: `a picture of ${name}`, image: { data: `${name}-data`, mimeType: "image/png" } };
+      },
+    },
+    {
       name: "leave",
       summary: "The App disconnects while this step runs.",
       async run() {
@@ -81,8 +90,37 @@ function fixture() {
     const reply = await callTool(engine, BROWSER_TOOL.name, { commands: text }, { commands, ...options });
     return { text: reply.content.map((c) => c.text).join(""), isError: reply.isError === true };
   };
-  return { ran, browser };
+  /** The reply as the App gets it, images and all. */
+  const call = (text: string) => callTool(engine, BROWSER_TOOL.name, { commands: text }, { commands });
+  return { ran, browser, call };
 }
+
+describe("images", () => {
+  it("sends a step's image after the text, its line among the others", async () => {
+    const { call } = fixture();
+    const reply = await call("echo hi\npicture cat\nnoop");
+    expect(reply.content).toEqual([
+      { type: "text", text: "✓ echo hi\nhi\n✓ picture cat\na picture of cat\n✓ noop" },
+      { type: "image", data: "cat-data", mimeType: "image/png" },
+    ]);
+  });
+
+  it("keeps the images of the steps that ran before a failure", async () => {
+    const { call } = fixture();
+    const reply = await call("picture cat\nboom\npicture dog");
+    expect(reply.isError).toBe(true);
+    expect(reply.content.filter((c) => c.type === "image")).toEqual([{ type: "image", data: "cat-data", mimeType: "image/png" }]);
+  });
+
+  it("attaches at most a few images to one call, and says which were left out", async () => {
+    const { call } = fixture();
+    const lines = Array.from({ length: MAX_CALL_IMAGES + 1 }, (_, i) => `picture p${i}`);
+    const reply = await call(lines.join("\n"));
+    expect(reply.isError).toBeUndefined();
+    expect(reply.content.filter((c) => c.type === "image")).toHaveLength(MAX_CALL_IMAGES);
+    expect(reply.content[0].text).toContain(`a picture of p${MAX_CALL_IMAGES}\n[image not sent: one call sends at most ${MAX_CALL_IMAGES} images]`);
+  });
+});
 
 describe("the step runner", () => {
   it("runs several lines in order and reports each finished step", async () => {

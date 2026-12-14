@@ -8,7 +8,7 @@
  * to (`aim`). Each action that takes an element, such as `fill`, calls
  * `aim` with the checks it needs, then acts on the element and point it gives.
  */
-import type { ScrollDirection, ScrollResult } from "@quickbrownfox/protocol";
+import type { ScrollDirection, ScrollResult, UploadFile } from "@quickbrownfox/protocol";
 import { computeAccessibleName } from "dom-accessibility-api";
 import { characterKey, parseKey } from "@quickbrownfox/protocol";
 import { caretToEnd, editingHost, isFormatted, replaceEditorText, replaceFieldText, textField, type TextField } from "./editing.ts";
@@ -117,28 +117,29 @@ export function dblclick(element: Element, point: Point): void {
 /**
  * The pointer moves onto the element: out of and leaving the element it was
  * last on in this document, then over and entering the element and each
- * element around it that it was not already in, then moving.
+ * element around it that it was not already in, then moving. `buttons` are
+ * the mouse buttons held down, as in a drag.
  */
-export function hover(element: Element, point: Point): void {
+export function hover(element: Element, point: Point, buttons = 0): void {
   const previous = lastHovered?.deref();
   lastHovered = new WeakRef(element);
   const before = previous?.isConnected && previous !== element ? composedAncestry(previous) : [];
   const after = composedAncestry(element);
   if (previous !== undefined && before.length > 0) {
     const left = before.filter((e) => !after.includes(e));
-    firePointer(previous, "pointerout", point, 0);
-    for (const e of left) firePointer(e, "pointerleave", point, 0);
-    fireMouse(previous, "mouseout", point, 0);
-    for (const e of left) fireMouse(e, "mouseleave", point, 0);
+    firePointer(previous, "pointerout", point, buttons);
+    for (const e of left) firePointer(e, "pointerleave", point, buttons);
+    fireMouse(previous, "mouseout", point, buttons);
+    for (const e of left) fireMouse(e, "mouseleave", point, buttons);
   }
   // Enter events go from the outermost element entered to the innermost.
   const entered = (previous === element ? [] : after.filter((e) => !before.includes(e))).reverse();
-  firePointer(element, "pointerover", point, 0);
-  for (const e of entered) firePointer(e, "pointerenter", point, 0);
-  fireMouse(element, "mouseover", point, 0);
-  for (const e of entered) fireMouse(e, "mouseenter", point, 0);
-  firePointer(element, "pointermove", point, 0);
-  fireMouse(element, "mousemove", point, 0);
+  firePointer(element, "pointerover", point, buttons);
+  for (const e of entered) firePointer(e, "pointerenter", point, buttons);
+  fireMouse(element, "mouseover", point, buttons);
+  for (const e of entered) fireMouse(e, "mouseenter", point, buttons);
+  firePointer(element, "pointermove", point, buttons);
+  fireMouse(element, "mousemove", point, buttons);
 }
 
 /** The element the pointer was last moved onto in this document, so the next move can leave it. */
@@ -156,7 +157,9 @@ export type ActionSpec =
   /** Type this at the end of a field's text, key by key. Never echoed. */
   | { action: "type"; text: string }
   /** Press this key, such as `Shift+Tab`, on the element. */
-  | { action: "press"; key: string };
+  | { action: "press"; key: string }
+  /** Set a file input's files to these, as choosing them in the file picker does. */
+  | { action: "upload"; files: UploadFile[] };
 
 /** Why an action can't be done on its element, as `perform` says. */
 export type ActionFailure =
@@ -172,6 +175,8 @@ export type ActionFailure =
   | { failed: "rejected" | "type-formatted"; type: string }
   /** The key name is not one `parseKey` knows; or, pressing on the focused element, focus is inside a frame. */
   | { failed: "bad-key" | "focus-in-frame" }
+  /** Not a file input, nor a label for one; or several files for an input without `multiple`. */
+  | { failed: "not-file-input" | "single-file" }
   /** Enter in the field submits nothing; `filled` if `fill` put its text in first. */
   | (NotSubmitted & { filled?: true });
 
@@ -207,7 +212,34 @@ export function perform(element: Element, spec: ActionSpec): ActionFailure | und
       return type(element, spec.text);
     case "press":
       return pressOn(element, spec.key);
+    case "upload":
+      return upload(element, spec.files);
   }
+}
+
+/**
+ * Sets a file input's files, as choosing them in the file picker does, then
+ * fires `input` and `change`. The target may be the input or a label for it.
+ * The input may be hidden, as a styled upload button's often is, but it must
+ * be enabled and not under a modal dialog.
+ */
+function upload(element: Element, files: UploadFile[]): ActionFailure | undefined {
+  const control = element instanceof HTMLLabelElement ? element.control : element;
+  if (!(control instanceof HTMLInputElement) || control.type !== "file") return { failed: "not-file-input" };
+  if (files.length > 1 && !control.multiple) return { failed: "single-file" };
+  if (!control.isConnected) return { failed: "hidden" };
+  if (isDisabled(control)) return { failed: "disabled" };
+  const modal = modalOver(control);
+  if (modal !== undefined) return { failed: "covered", by: describeElement(modal) };
+  const transfer = new DataTransfer();
+  for (const file of files) {
+    const bytes = Uint8Array.from(atob(file.data), (c) => c.charCodeAt(0));
+    transfer.items.add(new File([bytes], file.name, { type: file.type }));
+  }
+  control.files = transfer.files;
+  control.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+  control.dispatchEvent(new Event("change", { bubbles: true }));
+  return undefined;
 }
 
 /**
@@ -524,7 +556,7 @@ function centreOf(element: Element): Point | undefined {
 }
 
 /** The innermost element at the point, inside shadow roots too, open or closed. */
-function hitAt(doc: Document, point: Point): Element | null {
+export function hitAt(doc: Document, point: Point): Element | null {
   let hit = doc.elementFromPoint(point.x, point.y);
   for (let root = hit && shadowRootOf(hit); hit !== null && root !== null; root = shadowRootOf(hit)) {
     const inner = root.elementFromPoint(point.x, point.y);
@@ -588,7 +620,7 @@ export function describeElement(element: Element): string {
 }
 
 /** The element's parent, or a shadow root child's host. */
-function composedParent(element: Element): Element | null {
+export function composedParent(element: Element): Element | null {
   const parent = element.parentNode;
   if (parent !== null && parent.nodeType === Node.DOCUMENT_FRAGMENT_NODE) return (parent as ShadowRoot).host ?? null;
   return element.parentElement;
@@ -621,7 +653,7 @@ const isEnterOrLeave = (type: string) => type.endsWith("enter") || type.endsWith
 /** Events whose `detail` counts the clicks in a run. */
 const COUNTED = new Set(["mousedown", "mouseup", "click", "dblclick"]);
 
-function mouseInit(type: string, point: Point, buttons: number, detail: number): MouseEventInit {
+export function mouseInit(type: string, point: Point, buttons: number, detail: number): MouseEventInit {
   const quiet = isEnterOrLeave(type);
   return {
     bubbles: !quiet,
@@ -639,12 +671,12 @@ function mouseInit(type: string, point: Point, buttons: number, detail: number):
 }
 
 /** Fires a mouse event; false if the page cancelled it. */
-function fireMouse(element: Element, type: string, point: Point, buttons: number, detail = 1): boolean {
+export function fireMouse(element: Element, type: string, point: Point, buttons: number, detail = 1): boolean {
   return element.dispatchEvent(new MouseEvent(type, mouseInit(type, point, buttons, detail)));
 }
 
 /** Fires a pointer event for the primary mouse pointer; false if the page cancelled it. */
-function firePointer(element: Element, type: string, point: Point, buttons: number): boolean {
+export function firePointer(element: Element, type: string, point: Point, buttons: number): boolean {
   const init: PointerEventInit = {
     ...mouseInit(type, point, buttons, 0),
     pointerId: 1,

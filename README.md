@@ -6,7 +6,7 @@
 
 QuickBrownFox is an [MCP](https://modelcontextprotocol.io) server and a browser extension that let AI apps, such as Claude Code or Claude Desktop, read pages in **your own Firefox**, with your sign-ins and tabs, under your control.
 
-> **Early preview (0.1).** Agents can open pages, move between them, read text, take accessibility snapshots, list tabs and click, under the user's Interact consent. Typing, filling and screenshots are planned next.
+> **Early preview (0.1).** Agents can open pages, move between them, read text, take accessibility snapshots and screenshots, list tabs and click, under the user's Interact consent. Typing and filling are planned next.
 
 ## How it works
 
