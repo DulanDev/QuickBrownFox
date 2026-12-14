@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Screenshot</title>
+    <style>
+      body { margin: 0; }
+      /* Blue across the top 300 px, red 200×100 at (50, 2000), green to the end: 3,000 px in all. */
+      #top { height: 300px; background: #0000ff; }
+      #middle { height: 1700px; background: #ffffff; }
+      #red { width: 200px; height: 100px; margin-left: 50px; background: #ff0000; }
+      #end { height: 900px; background: #00ff00; }
+    </style>
+  </head>
+  <body>
+    <div id="top"></div>
+    <div id="middle"></div>
+    <div id="red"></div>
+    <div id="end"></div>
+    <!-- Empty, so it draws nothing. -->
+    <div id="empty"></div>
+    <script>
+      // ?tall makes the page 42,100 px tall, beyond what one image may hold.
+      if (location.search.includes("tall")) document.getElementById("end").style.height = "40000px";
+    </script>
+  </body>
+</html>

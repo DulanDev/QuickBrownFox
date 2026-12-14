@@ -50,6 +50,11 @@ export const ExtensionMethods = {
   type: "page.type",
   /** Press a key, with modifiers, on an element or on the focused one, as `click` consents it; the engine does the key's default action. */
   press: "page.press",
+  /**
+   * An image of the visible part of a tab, of one element, or of the whole
+   * page, taken without bringing the tab to the front. Needs Read consent for its Site.
+   */
+  screenshot: "page.screenshot",
   /** Every tab an agent may know of, user tabs without Read consent cut to their Site. With `tabId`, that tab only. */
   tabList: "tab.list",
   /** Close one of the Session's agent tabs. */
@@ -438,6 +443,36 @@ export type ValueResult =
   | { kind: "checked"; checked: boolean }
   | { kind: "options"; selected: string[]; /** How many chosen options were left out, 0 if none. */ cut: number };
 
+export interface ScreenshotParams extends TabParams {
+  /** Just this element; the visible part of the tab if left out. */
+  target?: Target;
+  /** The whole page, not only the visible part. Not with a target. */
+  full?: boolean;
+}
+
+/** An image the extension took, within the size caps, and how it was reduced to fit them. */
+export interface ScreenshotResult {
+  /** The image, base64-encoded. */
+  data: string;
+  mimeType: "image/png" | "image/jpeg";
+  /** The image's size, in pixels. */
+  width: number;
+  height: number;
+  /** The size of what was asked for, in CSS pixels: the view, the element or the page. */
+  asked: { width: number; height: number };
+  /** The share of each CSS pixel the image keeps: 1 at full size, less if scaled down to fit. */
+  scale: number;
+  /** How many CSS pixels from the top the image shows, if it was cut: less than `asked.height`. */
+  cutAt?: number;
+}
+
+/** The longest side of a screenshot, in pixels: a larger one is scaled down. */
+export const MAX_SCREENSHOT_SIDE = 4_000;
+/** The least a screenshot is scaled to fit MAX_SCREENSHOT_SIDE: anything taller is cut instead. */
+export const MIN_SCREENSHOT_SCALE = 0.5;
+/** The most base64 characters a screenshot takes: larger ones are sent as JPEG, then scaled down. */
+export const MAX_SCREENSHOT_CHARS = 5_000_000;
+
 /** Error codes the extension's policy and primitives use. */
 export const ErrorCodes = {
   /** The extension never does this, whatever the Daemon asks. */
@@ -518,6 +553,8 @@ export const METHOD_TIMEOUTS: Record<string, number> = {
   [ExtensionMethods.fill]: DEFAULT_TIMEOUT_MS + ACTION_LOAD_WAIT_MS,
   [ExtensionMethods.type]: DEFAULT_TIMEOUT_MS + ACTION_LOAD_WAIT_MS,
   [ExtensionMethods.press]: DEFAULT_TIMEOUT_MS + ACTION_LOAD_WAIT_MS,
+  // Finding the target, then drawing and encoding a page up to the size cap, maybe more than once.
+  [ExtensionMethods.screenshot]: DEFAULT_TIMEOUT_MS * 2,
 };
 
 /**

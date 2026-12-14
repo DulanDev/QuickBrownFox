@@ -27,6 +27,8 @@ const FIXTURES = join(root, "e2e/fixtures");
 export interface BrowserReply {
   text: string;
   isError: boolean;
+  /** The images the reply carries after its text, such as screenshots. */
+  images: { data: string; mimeType: string }[];
 }
 
 export interface App {
@@ -306,10 +308,11 @@ export async function startHarness(): Promise<Harness> {
 function mcpApp(client: Client): App {
   const browser = async (commands: string): Promise<BrowserReply> => {
     const result = await client.callTool({ name: "browser", arguments: { commands } });
-    const content = result.content as { type: string; text?: string }[];
+    const content = result.content as { type: string; text?: string; data?: string; mimeType?: string }[];
     return {
-      text: content.map((c) => c.text ?? "").join("\n"),
+      text: content.filter((c) => c.type === "text").map((c) => c.text ?? "").join("\n"),
       isError: result.isError === true,
+      images: content.filter((c) => c.type === "image").map((c) => ({ data: c.data ?? "", mimeType: c.mimeType ?? "" })),
     };
   };
   return {
