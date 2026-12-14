@@ -60,11 +60,30 @@ describe("describeCall", () => {
     ["page.press", { session, tabId: 3, key: "Enter" }, "press Enter"],
     ["page.press", { session, tabId: 3, target: { kind: "ref", ref: "e5" }, key: "Shift+Tab" }, "press e5 Shift+Tab"],
     ["page.press", { session, tabId: 3, key: "Shift+Tab; rm -rf" }, "press ?"],
+    [
+      "page.upload",
+      { session, tabId: 3, target: { kind: "ref", ref: "e9", document: "d1" }, files: [{ name: "cv.pdf", type: "application/pdf", data: "U0VDUkVU" }, { name: "a b.png", type: "", data: "" }] },
+      'upload e9 cv.pdf "a b.png"',
+    ],
+    ["page.upload", { session, tabId: 3, target: { kind: "ref", ref: "e9" }, files: [{ name: ".env", data: "" }, { name: 7 }] }, "upload e9 ? ?"],
     ["tab.list", { session }, "tab list"],
     ["tab.list", { session, tabId: 3 }, "tab select 3"],
     ["tab.close", { session, tabId: 3 }, "tab close 3"],
   ])("names %s %j as %s", (method, params, command) => {
     expect(describeCall(method, params)).toBe(command);
+  });
+
+  it("names an upload's files but never carries their content", () => {
+    const files = [{ name: "notes.txt", type: "text/plain", data: Buffer.from("top secret notes").toString("base64") }];
+    const command = describeCall("page.upload", { session, tabId: 3, target: { kind: "ref", ref: "e9" }, files });
+    expect(command).toBe("upload e9 notes.txt");
+    expect(command).not.toContain(files[0]!.data);
+  });
+
+  it("keeps at most five of an upload's file names, each cut short", () => {
+    const files = Array.from({ length: 7 }, (_, i) => ({ name: `${"n".repeat(200)}${i}.txt`, type: "", data: "" }));
+    const command = describeCall("page.upload", { session, tabId: 3, target: { kind: "ref", ref: "e9" }, files });
+    expect(command).toBe(`upload e9 ${Array(5).fill(`${"n".repeat(59)}…`).join(" ")} (+2 more)`);
   });
 
   it("never carries typed or filled text, whatever the call holds", () => {

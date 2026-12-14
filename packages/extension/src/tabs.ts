@@ -18,6 +18,10 @@ import {
   isTypedText,
   MAX_TYPED_CHARS,
   type FillParams,
+  type UploadParams,
+  isUploadFiles,
+  MAX_UPLOAD_BYTES,
+  MAX_UPLOAD_FILES,
   type TypeParams,
   type PressParams,
   parseKey,
@@ -585,6 +589,17 @@ export class AgentTabs {
     return this.act(params, { action: "fill", text: params.text, submit: params.submit === true });
   }
 
+  /** Attaches files to a file input: `act` with the files, once they are checked to be well formed, names with no leading dot. */
+  async upload(params: UploadParams): Promise<ActionResult> {
+    if (!isUploadFiles(params.files)) {
+      throw new RpcError(
+        ErrorCodes.refused,
+        `upload takes 1 to ${MAX_UPLOAD_FILES} files, at most ${MAX_UPLOAD_BYTES / 1024 / 1024} MB in all, each with a plain name that doesn't start with a dot.`,
+      );
+    }
+    return this.act(params, { action: "upload", files: params.files });
+  }
+
   /** Types text into a field key by key: `act` with the text, once it is checked to be well formed. Never echoed. */
   async type(params: TypeParams): Promise<ActionResult> {
     if (!isTypedText(params.text)) {
@@ -1089,6 +1104,13 @@ function answered<T>(answer: PageAnswer<T>, waitedMs = ACTIONABLE_WAIT_MS): T {
       );
     case "bad-key":
       throw new RpcError(ErrorCodes.refused, `that is not a key name. Run \`help press\` for the key names.`);
+    case "not-file-input":
+      throw new RpcError(
+        ErrorCodes.wrongElement,
+        `${target} is not a file input: upload sets an <input type=file>, or the one a label is for. Run \`find\` or \`snapshot\` for it; a styled upload button often hides one.`,
+      );
+    case "single-file":
+      throw new RpcError(ErrorCodes.wrongElement, `${target} takes only one file: it is not a multiple file input.`);
     case "secret":
       throw new RpcError(ErrorCodes.refused, `${target} is ${answer.what}: QuickBrownFox never reads its value. Don't ask the user for it.`);
     case "no-value":

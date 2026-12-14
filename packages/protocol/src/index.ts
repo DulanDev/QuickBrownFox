@@ -4,3 +4,4 @@ export * from "./pairing.ts";
 export * from "./signing.ts";
 export * from "./redaction.ts";
 export * from "./keys.ts";
+export * from "./upload.ts";
