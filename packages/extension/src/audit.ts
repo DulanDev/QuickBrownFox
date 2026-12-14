@@ -146,11 +146,11 @@ export function describeCall(method: string, params: unknown, result?: unknown):
 }
 
 /**
- * A `requests` call: the id, or the filters. The filters are the agent's own
+ * A `requests` call: the id, and whether it asked for the body; or the filters. The filters are the agent's own
  * words, not text typed into a page, so they are kept as find's text is.
  */
 function describeRequests(p: Record<string, unknown>): string {
-  if (typeof p.id === "number") return `requests ${p.id}`;
+  if (typeof p.id === "number") return `requests ${p.id}${p.body === true ? " --body" : ""}`;
   const words = ["requests"];
   const filter = isRequestFilter(p.filter) ? p.filter : {};
   if (filter.failed) words.push("--failed");

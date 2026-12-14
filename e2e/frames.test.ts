@@ -124,7 +124,10 @@ describe("same-Site iframes", () => {
     expect(await app.browser("get text e1")).toEqual({ isError: false, text: "✓ get text e1\nTop button" });
 
     // A new Snapshot gives the reloaded frame new Refs, which work. Its nested frame is a new frame, with a new number.
-    expect((await app.browser("snapshot")).text).toBe(`✓ snapshot\n${CHECKOUT.replace("f2e1", "f3e1")}`);
+    // The reloaded frame may show before its nested frame has loaded again: wait for that.
+    await expect
+      .poll(async () => (await app.browser("snapshot")).text, { timeout: 10_000, interval: 250 })
+      .toBe(`✓ snapshot\n${CHECKOUT.replace("f2e1", "f3e1")}`);
     expect(await app.browser("get value f1e1")).toEqual({ isError: false, text: "✓ get value f1e1\nAda Lovelace" });
   });
 

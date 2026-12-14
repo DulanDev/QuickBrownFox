@@ -1,4 +1,4 @@
-import { ExtensionMethods, type RequestsResult, type RpcPeer } from "@quickbrownfox/protocol";
+import { ExtensionMethods, type BodyAbsence, type RequestDetail, type RequestsResult, type ResponseBody, type RpcPeer } from "@quickbrownfox/protocol";
 import { describe, expect, it } from "vitest";
 import { BROWSER_TOOL, callTool } from "../src/engine.ts";
 import { Session } from "../src/session.ts";
@@ -177,8 +177,78 @@ describe("requests", () => {
     const { browser } = fixture(list([]));
 
     const help = (await browser("help requests")).text;
-    expect(help).toMatch(/Usage: requests \[<id>\] \[--failed\] \[--type <type>\] \[--method <method>\] \[--url <text>\]/);
+    expect(help).toMatch(/Usage: requests \[<id>\] \[--failed\] \[--type <type>\] \[--method <method>\] \[--url <text>\] \[--body\]/);
     expect(help).toMatch(/redacted/);
     expect(help).toMatch(/Read consent/);
+    expect(help).toMatch(/requests <id> --body/);
+    expect(help).toMatch(/--body {2}with an id: show the response body too/);
+  });
+
+  describe("--body", () => {
+    const detail = (body: ResponseBody, more: Partial<RequestDetail> = {}): RequestsResult => ({
+      kind: "request",
+      started: false,
+      request: { id: 3, method: "GET", url: "http://qbf.test/api/data.json", type: "fetch", state: "done", status: 200, size: 20, ...more, body },
+    });
+
+    it("asks for the body and shows it after the request", async () => {
+      const { calls, browser } = fixture(detail({ kind: "text", mimeType: "application/json", text: '{"items": [1, 2, 3]}', bytes: 20, truncated: false }));
+
+      expect((await browser("requests 3 --body")).text).toBe(
+        [
+          "✓ requests 3 --body",
+          "request 3: GET http://qbf.test/api/data.json",
+          "type: fetch",
+          "status: 200",
+          "size: 20 B",
+          "body (application/json, 20 B):",
+          '{"items": [1, 2, 3]}',
+        ].join("\n"),
+      );
+      expect(calls[0]).toEqual({ session: expect.anything(), tabId: 7, id: 3, body: true });
+    });
+
+    it("says when a body was cut, and describes a binary or empty body", async () => {
+      const cut = await fixture(detail({ kind: "text", mimeType: "text/plain", text: "xxx", bytes: 20_480, truncated: true }, { size: 100_000 })).browser("requests 3 --body");
+      expect(cut.text).toMatch(/\nbody \(text\/plain, cut: only the first 20\.0 kB of 97\.7 kB were kept\):\nxxx\n\[body cut at 20\.0 kB: QuickBrownFox keeps at most 20\.0 kB of a response body\]$/);
+
+      const binary = await fixture(detail({ kind: "binary", mimeType: "image/png" }, { size: 1536 })).browser("requests 3 --body");
+      expect(binary.text).toMatch(/\nbody: image\/png, 1\.5 kB, not text, so not shown$/);
+      const untyped = await fixture(detail({ kind: "binary" })).browser("requests 3 --body");
+      expect(untyped.text).toMatch(/\nbody: no Content-Type, 20 B, so not shown$/);
+
+      expect((await fixture(detail({ kind: "empty" })).browser("requests 3 --body")).text).toMatch(/\nbody: empty$/);
+    });
+
+    it("says why there is no body", async () => {
+      const why = async (reason: BodyAbsence) => (await fixture(detail({ kind: "none", reason })).browser("requests 3 --body")).text.split("\n").at(-1);
+
+      expect(await why("pending")).toBe("body: still arriving. Run `requests 3 --body` again once the request is done.");
+      expect(await why("redirected")).toBe("body: none, the response was a redirect. The next hop is a request of its own.");
+      expect(await why("failed")).toBe("body: none, the request failed.");
+      expect(await why("let-go")).toBe("body: let go, this tab keeps at most 2.0 MB of response bodies, the newest.");
+      expect(await why("unreadable")).toBe("body: not readable, Firefox did not let QuickBrownFox read it as it arrived.");
+    });
+
+    it("says a request made before capture started has no body", async () => {
+      const reply = await fixture({ kind: "request", started: true }).browser("requests 3 --body");
+
+      expect(reply.isError).toBe(true);
+      expect(reply.text).toMatch(/capture of this tab's requests started just now, so it has no request 3 yet\. Bodies are kept only for requests made after capture started/);
+    });
+
+    it("says a request it does not know may have been made before capture started", async () => {
+      const reply = await fixture({ kind: "request", started: false }).browser("requests 99 --body");
+
+      expect(reply.isError).toBe(true);
+      expect(reply.text).toMatch(/this page has no request 99\..* Requests made before capture started are not listed, and have no body\./);
+    });
+
+    it("needs a request id", async () => {
+      const reply = await fixture(list([])).browser("requests --body");
+
+      expect(reply.isError).toBe(true);
+      expect(reply.text).toMatch(/requests --body: give a request id, as in `requests 3 --body`/);
+    });
   });
 });
