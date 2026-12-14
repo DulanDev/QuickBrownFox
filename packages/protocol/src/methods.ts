@@ -73,6 +73,12 @@ export const ExtensionMethods = {
   requests: "tab.requests",
   /** Queue the answer for the next dialog in one of the Session's agent tabs, under Interact consent. A prompt's text is typed text, never echoed. */
   dialog: "page.dialog",
+  /**
+   * Run a script in the page's own context in one of the Session's agent tabs,
+   * and give its result as JSON. Only while the user has turned `eval` on in
+   * the popup, and under Interact consent. The audit log keeps a hash of the script, never the script.
+   */
+  evaluate: "page.eval",
   /** The Daemon's notice that a Session has ended, so its agent tab group may be adopted. */
   sessionEnded: "session.ended",
 } as const;
@@ -344,6 +350,32 @@ export interface DialogParams extends TabParams {
   text?: string;
 }
 
+/** `page.eval`: the script to run in the tab's top frame, as one expression or statements; its completion value is the result. */
+export interface EvalParams extends TabParams {
+  script: string;
+}
+
+/** The longest script `eval` runs. */
+export const MAX_EVAL_SCRIPT_CHARS = 100_000;
+
+/** A script `eval` can run: some text, at most MAX_EVAL_SCRIPT_CHARS long. */
+export function isEvalScript(value: unknown): value is string {
+  return typeof value === "string" && value.trim() !== "" && value.length <= MAX_EVAL_SCRIPT_CHARS;
+}
+
+/** How long `eval` waits for the promise a script returns to settle. */
+export const MAX_EVAL_WAIT_MS = 20_000;
+
+/** The longest result `eval` gives, in characters: a longer one is cut. */
+export const MAX_EVAL_RESULT_CHARS = 20_000;
+
+/**
+ * What a script gave, once any promise settled: its result as JSON, or, for a
+ * value JSON can't hold (undefined, a function, an element, a cycle), a short
+ * description of it. `cutFrom` is the full length when the text was cut at MAX_EVAL_RESULT_CHARS.
+ */
+export type EvalResult = ({ json: string } | { described: string }) & { cutFrom?: number };
+
 /** A navigation an action started, as far as it got within ACTION_LOAD_WAIT_MS. */
 export type ActionNavigation =
   | { state: "loaded" | "loading"; url: string }
@@ -599,6 +631,10 @@ export const ErrorCodes = {
   downloadFailed: "DOWNLOAD_FAILED",
   /** The user pressed Stop: every call fails until they press Resume. */
   stopped: "STOPPED",
+  /** `eval` is off: only the user can turn it on, in the popup. */
+  evalOff: "EVAL_OFF",
+  /** The script `eval` ran threw, or its promise rejected. */
+  scriptError: "SCRIPT_ERROR",
 } as const;
 
 /** How a call refused or cut short by Stop fails. It starts "Stopped by the user", so the agent can tell the user why. */
@@ -643,6 +679,8 @@ export const METHOD_TIMEOUTS: Record<string, number> = {
   [ExtensionMethods.upload]: DEFAULT_TIMEOUT_MS + ACTION_LOAD_WAIT_MS,
   // Finding the target, then drawing and encoding a page up to the size cap, maybe more than once.
   [ExtensionMethods.screenshot]: DEFAULT_TIMEOUT_MS * 2,
+  // Waiting for the page to be ready, then for the script's promise, so the extension's clearer TIMEOUT arrives first.
+  [ExtensionMethods.evaluate]: DEFAULT_TIMEOUT_MS + MAX_EVAL_WAIT_MS,
 };
 
 /**

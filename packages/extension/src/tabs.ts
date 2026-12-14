@@ -69,6 +69,12 @@ import {
   MAX_DOWNLOAD_MS,
   type DownloadParams,
   type DownloadResult,
+  type EvalParams,
+  type EvalResult,
+  isEvalScript,
+  MAX_EVAL_SCRIPT_CHARS,
+  MAX_EVAL_RESULT_CHARS,
+  MAX_EVAL_WAIT_MS,
 } from "@quickbrownfox/protocol";
 import { fromPage, startDownload, untilFinished, watchNewDownloads } from "./downloads.ts";
 import type { Consent } from "./consent.ts";
@@ -353,6 +359,30 @@ export class AgentTabs {
       target === undefined ? await this.readPage(session, tabId, "text", target) : await this.readTarget(session, tabId, target, "read", askFrame(tabId, "text")),
     );
     return capText(text, MAX_TEXT_CHARS);
+  }
+
+  /**
+   * `page.eval`: runs the script in the page's own context in the tab's top
+   * frame, and gives its result. Only while the user has `eval` on, as
+   * `evalOn` says, then only in the Session's agent tabs under Interact consent.
+   */
+  async evaluate({ session, tabId, script }: EvalParams, evalOn: boolean): Promise<EvalResult> {
+    if (!isEvalScript(script)) {
+      throw new RpcError(ErrorCodes.refused, `eval takes a script of 1 to ${MAX_EVAL_SCRIPT_CHARS.toLocaleString("en-US")} characters.`);
+    }
+    const tab = await requireTab(tabId);
+    enforce(await this.check(session, { action: "eval", tab }, { evalOn }));
+    const answer = await runInFrame(tabId, 0, tab.url ?? "", "evaluate", { script, waitMs: MAX_EVAL_WAIT_MS, max: MAX_EVAL_RESULT_CHARS });
+    // The page changed since the policy allowed it: the script never ran.
+    if (answer === undefined) throw new RpcError(ErrorCodes.navigationFailed, new PageChanged().message);
+    if ("ok" in answer) return answer.ok;
+    if ("timedOut" in answer) {
+      throw new RpcError(ErrorCodes.timeout, `the script's promise did not settle within ${MAX_EVAL_WAIT_MS / 1000} s.`);
+    }
+    if (/^EvalError: .*\bCSP\b/.test(answer.threw)) {
+      throw new RpcError(ErrorCodes.scriptError, "the page's Content Security Policy forbids eval, so the script can't run on this page. Use the other commands here.");
+    }
+    throw new RpcError(ErrorCodes.scriptError, `the script threw ${answer.threw}`);
   }
 
   /**
@@ -1050,12 +1080,13 @@ export class AgentTabs {
    * Ask the policy, from the current consent and the Session's agent tab group.
    * A refusal for want of consent is shown to the user as a request.
    */
-  private async check(session: SessionRef, request: PolicyCheck): Promise<Decision> {
+  private async check(session: SessionRef, request: PolicyCheck, settings: Partial<PolicyState> = {}): Promise<Decision> {
     const facts = await this.sessionFacts(session);
     const tab = "tab" in request ? tabFacts(request.tab) : undefined;
     // A tab the user dragged into the group is an agent tab too: once it leaves, it was taken over.
     if (tab?.id !== undefined && isAgentTab(facts, tab)) this.agentTabIds.get(session.id)?.add(tab.id);
-    const decision = decide(await this.consent.state(), "tab" in request ? ({ ...request, session: facts, tab } as PolicyRequest) : request);
+    const state = { ...(await this.consent.state()), ...settings };
+    const decision = decide(state, "tab" in request ? ({ ...request, session: facts, tab } as PolicyRequest) : request);
     // Only a Site the user could allow becomes a request: never a Blocked one.
     if (!decision.allow && decision.code === ErrorCodes.noConsent && decision.site !== undefined) {
       await this.consent.request(decision.site, decision.level ?? "read", session);

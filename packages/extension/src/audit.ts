@@ -138,6 +138,9 @@ export function describeCall(method: string, params: unknown, result?: unknown):
       // Never a prompt's text: only that there was one.
       if (p.accept !== true) return "dialog dismiss";
       return p.text === undefined ? "dialog accept" : "dialog accept (with text)";
+    case ExtensionMethods.evaluate:
+      // Never the script, which may hold secrets: a hash lets the user tell scripts apart.
+      return typeof p.script === "string" ? `eval (script ${shortHash(p.script)})` : "eval ?";
     default:
       return method;
   }
@@ -156,6 +159,20 @@ function describeRequests(p: Record<string, unknown>): string {
   if (filter.method !== undefined) words.push(`--method ${describeQuery(filter.method)}`);
   if (filter.url !== undefined) words.push(`--url ${describeQuery(filter.url)}`);
   return words.join(" ");
+}
+
+/**
+ * A short, stable hash of `text` (32-bit FNV-1a over its UTF-16 code units),
+ * as 8 hex digits: enough to tell one script from another, too short to give
+ * a long one away.
+ */
+export function shortHash(text: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, "0");
 }
 
 /** The longest find text an entry keeps. */

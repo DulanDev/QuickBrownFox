@@ -15,6 +15,7 @@ import { Consent, READ_ANY_SITE_MODES, type ConsentView, type ReadAnySite } from
 import { DaemonLink, type LinkStatus } from "./daemon-link.ts";
 import { NetworkCapture } from "./network.ts";
 import { Dialogs } from "./dialogs.ts";
+import { EvalSetting } from "./eval-setting.ts";
 import { PageHooks } from "./page-hooks.ts";
 import type { ConsentLevel } from "./policy.ts";
 import { Stop } from "./stop.ts";
@@ -41,6 +42,8 @@ const network = new NetworkCapture();
 const audit = new AuditLog(() => notifyPopup({ type: "audit-changed" }));
 const hooks = new PageHooks((tabId, frameId, url) => tabs.frameAccess(tabId, frameId, url));
 const dialogs = new Dialogs(hooks, (params) => tabs.requireInteract(params));
+// Only the popup turns eval on or off: no agent call does.
+const evalSetting = new EvalSetting((on) => notifyPopup({ type: "eval-changed", on }));
 
 /** With no Session left, the page hooks leave the user's pages alone. */
 const afterSessionsEnd = () => (tabs.hasSessions() ? hooks.refresh() : hooks.deactivate()).catch(() => {});
@@ -76,6 +79,7 @@ const agentCalls: RpcHandlers = {
     return network.requests(params, tab, (url) => tabs.mayReadFrame(params.session, tab, url));
   },
   [ExtensionMethods.dialog]: (params) => dialogs.queue(params),
+  [ExtensionMethods.evaluate]: async (params) => tabs.evaluate(params, await evalSetting.isOn()),
 };
 
 const handlers: RpcHandlers = {
@@ -162,6 +166,11 @@ browser.runtime.onMessage.addListener((message: PopupRequest, sender) => {
       return stop.stop().then(() => stop.isStopped());
     case "resume":
       return stop.resume().then(() => stop.isStopped());
+    case "eval-state":
+      return evalSetting.isOn();
+    case "set-eval":
+      if (typeof message.on !== "boolean") return undefined;
+      return evalSetting.set(message.on).then(() => evalSetting.isOn());
     default:
       return undefined;
   }

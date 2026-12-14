@@ -580,3 +580,38 @@ describe("Stop", () => {
     expect(decide({ ...stopped, stopped: false }, { action: "read", tab: { url: page } })).toEqual({ allow: true });
   });
 });
+
+describe("eval: off until the user turns it on, then as Interact", () => {
+  const interactAlways: PolicyState = { grants: [{ site: "example.com", level: "interact" }], blocked: [] };
+  const evaluate = (state: PolicyState, tab = agentTab()) => decide(state, { action: "eval", session: agentSession, tab });
+
+  it("is refused while eval is off, the default, with what to ask the user", () => {
+    const decision = evaluate(interactAlways);
+    expect(decision).toMatchObject({ allow: false, code: "EVAL_OFF" });
+    expect(decision.allow === false && decision.message).toMatch(/Ask the user to turn on eval in the QuickBrownFox popup/);
+    expect(evaluate({ ...interactAlways, evalOn: false })).toMatchObject({ code: "EVAL_OFF" });
+  });
+
+  it("is refused while eval is off before consent is asked for, so the user gets no request for it", () => {
+    expect(evaluate(noGrants)).toMatchObject({ code: "EVAL_OFF" });
+    expect(evaluate(noGrants)).not.toHaveProperty("site");
+  });
+
+  it("with eval on, runs in an agent tab under Interact consent", () => {
+    expect(evaluate({ ...interactAlways, evalOn: true })).toEqual({ allow: true });
+  });
+
+  it("with eval on, still needs Interact consent: Read is not enough", () => {
+    expect(evaluate({ ...readGrant("example.com"), evalOn: true })).toMatchObject({ code: "NO_CONSENT", site: "example.com", level: "interact" });
+    expect(evaluate({ ...noGrants, readAnySite: true, evalOn: true })).toMatchObject({ code: "NO_CONSENT", level: "interact" });
+  });
+
+  it("with eval on, never runs in a user tab", () => {
+    expect(evaluate({ ...interactAlways, evalOn: true }, userTab())).toMatchObject({ code: "NOT_AGENT_TAB" });
+  });
+
+  it("is refused while stopped, and on a Blocked site", () => {
+    expect(evaluate({ ...interactAlways, evalOn: true, stopped: true })).toMatchObject({ code: "STOPPED" });
+    expect(evaluate({ ...interactAlways, evalOn: true, blocked: ["example.com"] })).toMatchObject({ code: "BLOCKED" });
+  });
+});

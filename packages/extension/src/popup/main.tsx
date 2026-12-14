@@ -3,7 +3,7 @@
  * and un-pairs. It lists agents' requests to read a Site, with Allow Read and
  * Deny, and to act on one, with Allow Interact this session or always, and Deny;
  * the Read any site switch, the Sites agents may read and may act on, each with Revoke,
- * the Blocked sites, each with Unblock, and the newest entries of the audit
+ * the Blocked sites, each with Unblock, the eval switch with its warning, and the newest entries of the audit
  * log. The Stop group halts every agent, and Resume lets them carry on. All
  * state lives in the background page; this only shows it.
  */
@@ -13,6 +13,7 @@ import type { LinkStatus } from "../daemon-link.ts";
 import { Audit } from "./audit.tsx";
 import { useBackground } from "./background.ts";
 import { Blocked, Grants, InteractGrants, ReadAnySite, Requests } from "./consent.tsx";
+import { EvalControl } from "./eval.tsx";
 import { Connection } from "./pairing.tsx";
 import { StopControl } from "./stop.tsx";
 
@@ -35,10 +36,10 @@ function StatusPill({ status, stopped }: { status?: LinkStatus; stopped: boolean
 }
 
 function Popup() {
-  const { status, consent, audit, stopped, showStopped, showConsent } = useBackground();
+  const { status, consent, audit, stopped, evalOn, showStopped, showConsent, showEval } = useBackground();
   // Lay out once, with everything the background page holds: a popup that grows
   // as each answer arrives makes Firefox resize its panel under the user's pointer.
-  if (!status || !consent || !audit || stopped === undefined) return null;
+  if (!status || !consent || !audit || stopped === undefined || evalOn === undefined) return null;
   return (
     <>
       <header>
@@ -56,6 +57,7 @@ function Popup() {
         <Grants view={consent} show={showConsent} />
         <InteractGrants view={consent} show={showConsent} />
         <Blocked view={consent} show={showConsent} />
+        <EvalControl on={evalOn} show={showEval} />
         <Audit audit={audit} />
       </main>
     </>

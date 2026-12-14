@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en">
+  <head><meta charset="utf-8"><title>Eval fixture</title></head>
+  <body>
+    <h1 id="heading">Eval</h1>
+    <script>
+      // The page's own variables, which a script run by eval sees.
+      var answer = 42;
+      const greeting = "hello from the page";
+      window.later = (value) => new Promise((resolve) => setTimeout(() => resolve(value), 50));
+      window.fails = () => Promise.reject(new TypeError("the page said no"));
+    </script>
+  </body>
+</html>

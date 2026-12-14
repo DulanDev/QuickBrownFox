@@ -18,6 +18,10 @@ export interface PopupState {
   audit?: AuditView;
   /** The user pressed Stop and not Resume. */
   stopped?: boolean;
+  /** The user has turned `eval` on. */
+  evalOn?: boolean;
+  /** Shows the `eval` setting the background page answered with. */
+  showEval: (on: boolean) => void;
   /** Shows the Stop state the background page answered with. */
   showStopped: (stopped: boolean) => void;
   /** Shows a consent view the background page answered with. */
@@ -29,6 +33,7 @@ export function useBackground(): PopupState {
   const [consent, setConsent] = useState<ConsentView>();
   const [audit, setAudit] = useState<AuditView>();
   const [stopped, setStopped] = useState<boolean>();
+  const [evalOn, setEvalOn] = useState<boolean>();
 
   useEffect(() => {
     const refreshAudit = () => void ask<AuditView>({ type: "audit" }).then(setAudit);
@@ -37,14 +42,16 @@ export function useBackground(): PopupState {
       if (message?.type === "consent-changed") setConsent(message.consent);
       if (message?.type === "audit-changed") refreshAudit();
       if (message?.type === "stop-changed") setStopped(message.stopped);
+      if (message?.type === "eval-changed") setEvalOn(message.on);
     };
     browser.runtime.onMessage.addListener(listener);
     void ask<LinkStatus>({ type: "status" }).then(setStatus);
     void ask<ConsentView>({ type: "consent" }).then(setConsent);
     refreshAudit();
     void ask<boolean>({ type: "stop-state" }).then(setStopped);
+    void ask<boolean>({ type: "eval-state" }).then(setEvalOn);
     return () => browser.runtime.onMessage.removeListener(listener);
   }, []);
 
-  return { status, consent, audit, stopped, showStopped: setStopped, showConsent: setConsent };
+  return { status, consent, audit, stopped, evalOn, showStopped: setStopped, showConsent: setConsent, showEval: setEvalOn };
 }
