@@ -59,6 +59,8 @@ export const ExtensionMethods = {
   tabList: "tab.list",
   /** Close one of the Session's agent tabs. */
   tabClose: "tab.close",
+  /** The requests a tab made since capture of it started, or one in full. Needs Read consent; works on user tabs. */
+  requests: "tab.requests",
   /** Queue the answer for the next dialog in one of the Session's agent tabs, under Interact consent. A prompt's text is typed text, never echoed. */
   dialog: "page.dialog",
   /** The Daemon's notice that a Session has ended, so its agent tab group may be adopted. */

@@ -13,6 +13,7 @@ import {
 import { AuditLog } from "./audit.ts";
 import { Consent, READ_ANY_SITE_MODES, type ConsentView, type ReadAnySite } from "./consent.ts";
 import { DaemonLink, type LinkStatus } from "./daemon-link.ts";
+import { NetworkCapture } from "./network.ts";
 import { Dialogs } from "./dialogs.ts";
 import { PageHooks } from "./page-hooks.ts";
 import type { ConsentLevel } from "./policy.ts";
@@ -27,6 +28,8 @@ const notifyPopup = (notice: PopupNotice) => browser.runtime.sendMessage(notice)
 // Stop calls back after an await or a press, and Consent asks Stop only after its own await.
 const stop = new Stop((stopped) => {
   void consent.showBadge();
+  // Stop halts every Session: no capture goes on while it lasts.
+  if (stopped) network.stopAll();
   notifyPopup({ type: "stop-changed", stopped });
 });
 const consent = new Consent(
@@ -34,6 +37,7 @@ const consent = new Consent(
   () => stop.isStopped(),
 );
 const tabs = new AgentTabs(consent);
+const network = new NetworkCapture();
 const audit = new AuditLog(() => notifyPopup({ type: "audit-changed" }));
 const hooks = new PageHooks((tabId, frameId, url) => tabs.frameAccess(tabId, frameId, url));
 const dialogs = new Dialogs(hooks, (params) => tabs.requireInteract(params));
@@ -64,6 +68,10 @@ const agentCalls: RpcHandlers = {
   [ExtensionMethods.screenshot]: (params) => tabs.screenshot(params),
   [ExtensionMethods.tabList]: (params) => tabs.list(params),
   [ExtensionMethods.tabClose]: (params) => tabs.close(params),
+  [ExtensionMethods.requests]: async (params) => {
+    const tab = await tabs.requireRead(params.session, params.tabId);
+    return network.requests(params, tab, (url) => tabs.mayReadFrame(params.session, tab, url));
+  },
   [ExtensionMethods.dialog]: (params) => dialogs.queue(params),
 };
 
@@ -97,6 +105,8 @@ const link = new DaemonLink(handlers, daemonPort, (status: LinkStatus) => {
   // Every Session lives on the Daemon's link: once it drops, they have all ended.
   if (status.connection !== "connected") {
     tabs.endAllSessions();
+    // No agent is left to ask for requests: capture of every tab ends.
+    network.stopAll();
     void afterSessionsEnd();
   }
   notifyPopup({ type: "status-changed", status });
