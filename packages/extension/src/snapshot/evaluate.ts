@@ -8,7 +8,7 @@
  * page's own code would: its getters, its `toJSON`.
  */
 import type { EvalResult } from "@quickbrownfox/protocol";
-import { describeEvalResult } from "../eval-result.ts";
+import { describeEvalResult, evalText } from "../eval-result.ts";
 
 /** Firefox's way to give the page a function it can call, such as a callback for its promise. */
 declare function exportFunction(fn: (...args: never[]) => unknown, target: object): unknown;
@@ -57,15 +57,17 @@ function waive<T>(value: T): T {
   return typeof value === "object" && value !== null ? XPCNativeWrapper.unwrap(value) : value;
 }
 
+/** The longest description of a thrown value that is not an error. */
+const MAX_THROWN_CHARS = 1_000;
+
 /** What the script threw, as the page's console would name it, such as `TypeError: x is undefined`. */
 function describeThrown(error: unknown): string {
   try {
     if (typeof error === "object" && error !== null && "message" in error) {
       const { name, message } = error as { name?: unknown; message?: unknown };
-      return `${typeof name === "string" && name !== "" ? name : "Error"}: ${String(message)}`;
+      return `${typeof name === "string" && name !== "" ? name : "Error"}: ${String(message)}`.slice(0, MAX_THROWN_CHARS);
     }
-    const described = describeEvalResult(error, 1_000);
-    return "json" in described ? described.json : described.described;
+    return evalText(describeEvalResult(error, MAX_THROWN_CHARS));
   } catch {
     return "an error QuickBrownFox can't describe";
   }

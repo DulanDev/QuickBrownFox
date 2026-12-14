@@ -371,7 +371,7 @@ export class AgentTabs {
       throw new RpcError(ErrorCodes.refused, `eval takes a script of 1 to ${MAX_EVAL_SCRIPT_CHARS.toLocaleString("en-US")} characters.`);
     }
     const tab = await requireTab(tabId);
-    enforce(await this.check(session, { action: "eval", tab }, { evalOn }));
+    enforce(await this.check(session, { action: "eval", tab }, evalOn));
     const answer = await runInFrame(tabId, 0, tab.url ?? "", "evaluate", { script, waitMs: MAX_EVAL_WAIT_MS, max: MAX_EVAL_RESULT_CHARS });
     // The page changed since the policy allowed it: the script never ran.
     if (answer === undefined) throw new RpcError(ErrorCodes.navigationFailed, new PageChanged().message);
@@ -1080,12 +1080,13 @@ export class AgentTabs {
    * Ask the policy, from the current consent and the Session's agent tab group.
    * A refusal for want of consent is shown to the user as a request.
    */
-  private async check(session: SessionRef, request: PolicyCheck, settings: Partial<PolicyState> = {}): Promise<Decision> {
+  private async check(session: SessionRef, request: PolicyCheck, evalOn?: boolean): Promise<Decision> {
     const facts = await this.sessionFacts(session);
     const tab = "tab" in request ? tabFacts(request.tab) : undefined;
     // A tab the user dragged into the group is an agent tab too: once it leaves, it was taken over.
     if (tab?.id !== undefined && isAgentTab(facts, tab)) this.agentTabIds.get(session.id)?.add(tab.id);
-    const state = { ...(await this.consent.state()), ...settings };
+    // `eval` is the user's setting, which only `evaluate` passes on: no other request needs it.
+    const state: PolicyState = { ...(await this.consent.state()), ...(evalOn !== undefined ? { evalOn } : {}) };
     const decision = decide(state, "tab" in request ? ({ ...request, session: facts, tab } as PolicyRequest) : request);
     // Only a Site the user could allow becomes a request: never a Blocked one.
     if (!decision.allow && decision.code === ErrorCodes.noConsent && decision.site !== undefined) {

@@ -605,8 +605,9 @@ const evaluate: CommandSpec = {
     "eval is off until the user turns it on in the QuickBrownFox popup, and fails with EVAL_OFF until then:\n" +
     "ask the user, and use the other commands meanwhile. Prefer them anyway: they wait for elements and\n" +
     "check what they act on. Even when eval is on, it works only in this Session's own agent tabs, under\n" +
-    "the user's Interact consent for the page's Site. The user's audit log records a short hash of the\n" +
-    "script, never the script itself.",
+    "the user's Interact consent for the page's Site. Stop fails the step at once, but a script already\n" +
+    "running in the page goes on. The user's audit log records a short hash of the script, never the\n" +
+    "script itself, nor the text of an error it threw.",
   args: [{ name: "script", required: true }],
   check({ args: [script] }) {
     if (script!.trim() === "") throw new ParseError("eval: the script is empty. Run `help eval` for usage.");
@@ -617,10 +618,10 @@ const evaluate: CommandSpec = {
   async run({ engine }, { args: [script] }) {
     const tabId = engine.session.requireTab();
     const result = await callTab<EvalResult>(engine, ExtensionMethods.evaluate, { tabId, script });
-    const text = "json" in result ? result.json : `[not JSON: ${result.described}]`;
+    const shown = "json" in result ? result.json : result.described;
+    const text = "json" in result ? shown : `[not JSON: ${shown}]`;
     if (result.cutFrom === undefined) return text;
-    const shown = ("json" in result ? result.json : result.described).length;
-    return `${text}\n[result cut at ${shown.toLocaleString("en-US")} of ${result.cutFrom.toLocaleString("en-US")} characters]`;
+    return `${text}\n[result cut at ${shown.length.toLocaleString("en-US")} of ${result.cutFrom.toLocaleString("en-US")} characters]`;
   },
 };
 

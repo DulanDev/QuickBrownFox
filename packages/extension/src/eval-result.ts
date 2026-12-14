@@ -8,6 +8,11 @@
  */
 import type { EvalResult } from "@quickbrownfox/protocol";
 
+/** The text of a result: its JSON, or its description. */
+export function evalText(result: EvalResult): string {
+  return "json" in result ? result.json : result.described;
+}
+
 /** `value` as `eval` shows it, cut at `max` characters. */
 export function describeEvalResult(value: unknown, max: number): EvalResult {
   return cut(describe(value), max);
@@ -71,7 +76,7 @@ function messageOf(error: unknown): string {
 
 /** The result, its text cut at `max` characters, never half a surrogate pair. */
 function cut(result: { json: string } | { described: string }, max: number): EvalResult {
-  const text = "json" in result ? result.json : result.described;
+  const text = evalText(result);
   if (text.length <= max) return result;
   const end = /[\uD800-\uDBFF]/.test(text[max - 1]!) ? max - 1 : max;
   const kept = text.slice(0, end);

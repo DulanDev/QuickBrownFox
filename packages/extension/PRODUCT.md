@@ -12,7 +12,7 @@ People who use AI apps (Claude Code, Claude Desktop and other MCP clients) with 
 
 ## Product Purpose
 
-QuickBrownFox is an MCP server plus a Firefox extension that lets AI apps read and act on pages in the user's real Firefox, under the user's control. The popup is where that control lives: Pairing, consent, Blocked sites, the Read any site switch and the audit log. Success: a user can say yes or no to an agent's request in one glance and one click, and always knows what agents may do and did.
+QuickBrownFox is an MCP server plus a Firefox extension that lets AI apps read and act on pages in the user's real Firefox, under the user's control. The popup is where that control lives: Pairing, consent, Blocked sites, the Read any site switch, the eval setting and the audit log. Success: a user can say yes or no to an agent's request in one glance and one click, and always knows what agents may do and did.
 
 ## Positioning
 

@@ -128,9 +128,13 @@ describe("eval", () => {
     await setEval(firefox, true);
     await allowInteract(app, firefox);
     await app.browser("eval \"'sk-secret-token-1234'.length\"");
+    // The error names the script's own words: the log keeps none of it.
+    expect((await app.browser('eval "sk_secret_token_5678 + 1"')).text).toMatch(/sk_secret_token_5678 is not defined/);
 
     const text = await (await firefox.openPopup()).waitForText(/eval \(script [0-9a-f]{8}\) · qbf\.test · ok/);
+    expect(text).toMatch(/eval \(script [0-9a-f]{8}\) · qbf\.test · failed: the script threw an error, whose text the log does not keep\./);
     expect(text).not.toContain("sk-secret");
-    expect((await app.browser("help eval")).text).toMatch(/hash of the\s+script, never the script itself/);
+    expect(text).not.toContain("sk_secret");
+    expect((await app.browser("help eval")).text).toMatch(/hash of the\s+script, never the\s+script itself/);
   });
 });

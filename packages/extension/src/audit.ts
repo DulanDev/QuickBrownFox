@@ -8,6 +8,7 @@
  * make no WebExtension calls, so they can be tested on their own.
  */
 import {
+  ErrorCodes,
   ExtensionMethods,
   RpcError,
   describeTarget as writeTarget,
@@ -216,8 +217,7 @@ export function entryFor(call: AuditedCall, error?: unknown, result?: unknown): 
         : {
             ok: false,
             code: error instanceof RpcError ? error.code : ("INTERNAL" satisfies ErrorCode),
-            // Errors never repeat typed text; this makes sure, before the log keeps the reason.
-            reason: cap(redact(error instanceof Error ? error.message : String(error), typedText(call.params))),
+            reason: reasonFor(call, error),
           },
   };
 }
@@ -238,10 +238,20 @@ export function trim(entries: readonly AuditEntry[], now: number): AuditEntry[] 
   return kept.length > MAX_ENTRIES ? kept.slice(kept.length - MAX_ENTRIES) : kept;
 }
 
-/** The text a call types into a page, which no entry may hold. */
-function typedText(params: unknown): string[] {
-  const text = (params as { text?: unknown } | null | undefined)?.text;
-  return typeof text === "string" ? [text] : [];
+/** Why a call failed, as an entry keeps it: never typed text, and never an `eval` script. */
+function reasonFor(call: AuditedCall, error: unknown): string {
+  // What a script threw is the page's text, and may quote the script: none of it is kept.
+  if (call.method === ExtensionMethods.evaluate && error instanceof RpcError && error.code === ErrorCodes.scriptError) {
+    return "the script threw an error, whose text the log does not keep.";
+  }
+  // Errors never repeat typed text or a script; this makes sure, before the log keeps the reason.
+  return cap(redact(error instanceof Error ? error.message : String(error), secretParams(call.params)));
+}
+
+/** The text a call types into a page, and an `eval` script: no entry may hold them. */
+function secretParams(params: unknown): string[] {
+  const { text, script } = (params ?? {}) as { text?: unknown; script?: unknown };
+  return [text, script].filter((value): value is string => typeof value === "string");
 }
 
 function cap(text: string): string {
