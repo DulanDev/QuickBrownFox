@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Sign in</title>
+  </head>
+  <body>
+    <!-- A sign-in page whose script checks the details, as an app's would call its server. -->
+    <h1>Sign in</h1>
+    <form id="login">
+      <label>User name <input id="user" autocomplete="username"></label>
+      <label>Password <input id="password" type="password" autocomplete="current-password"></label>
+      <label><input type="checkbox" id="show"> Show password</label>
+      <p id="error" role="alert"></p>
+      <button>Sign in</button>
+    </form>
+
+    <script src="framework.js"></script>
+    <script>
+      const state = { user: "", password: "" };
+      bind(document.getElementById("user"), (value) => { state.user = value; });
+      bind(document.getElementById("password"), (value) => { state.password = value; });
+      document.getElementById("show").addEventListener("change", (event) => {
+        document.getElementById("password").type = event.target.checked ? "text" : "password";
+      });
+      document.getElementById("login").addEventListener("submit", (event) => {
+        event.preventDefault();
+        const error = document.getElementById("error");
+        error.textContent = "";
+        // As if the server took a moment to answer.
+        setTimeout(() => {
+          if (state.user === "ada" && state.password === "correct horse battery") {
+            sessionStorage.setItem("user", state.user);
+            location.assign("account.html");
+          } else {
+            error.textContent = "Wrong user name or password.";
+          }
+        }, 150);
+      });
+    </script>
+  </body>
+</html>

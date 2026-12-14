@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>To-do</title>
+    <style>
+      .done span { text-decoration: line-through; }
+    </style>
+  </head>
+  <body>
+    <!--
+      A to-do list as a framework app makes one: the list lives in the app's
+      state, and every change renders the whole list again from it, so each
+      item's elements are new after any change.
+    -->
+    <h1>To-do</h1>
+    <form id="add">
+      <label>New item <input id="new" placeholder="What needs doing?"></label>
+      <button>Add</button>
+    </form>
+    <ul id="items" aria-label="Items"></ul>
+    <p id="count" role="status"></p>
+    <button id="clear" type="button">Clear done</button>
+
+    <script src="framework.js"></script>
+    <script>
+      let items = [];
+      let next = 1;
+      const list = document.getElementById("items");
+      const input = document.getElementById("new");
+      let text = "";
+      const setText = bind(input, (value) => { text = value; });
+
+      const render = () => {
+        list.replaceChildren(...items.map((item) => {
+          const li = document.createElement("li");
+          li.className = item.done ? "done" : "";
+          const label = document.createElement("label");
+          const box = document.createElement("input");
+          box.type = "checkbox";
+          box.checked = item.done;
+          bind(box, (done) => {
+            item.done = done;
+            render();
+          });
+          const span = document.createElement("span");
+          span.textContent = item.text;
+          label.append(box, " ", span);
+          const remove = document.createElement("button");
+          remove.type = "button";
+          remove.textContent = "×";
+          remove.setAttribute("aria-label", `Remove ${item.text}`);
+          remove.addEventListener("click", () => {
+            items = items.filter((i) => i !== item);
+            render();
+          });
+          li.append(label, " ", remove);
+          return li;
+        }));
+        const left = items.filter((i) => !i.done).length;
+        document.getElementById("count").textContent = items.length === 0
+          ? "Nothing to do"
+          : `${left} of ${items.length} left`;
+      };
+
+      document.getElementById("add").addEventListener("submit", (event) => {
+        event.preventDefault();
+        if (!text.trim()) return;
+        items = [...items, { id: next++, text: text.trim(), done: false }];
+        text = "";
+        setText("");
+        render();
+      });
+      document.getElementById("clear").addEventListener("click", () => {
+        items = items.filter((i) => !i.done);
+        render();
+      });
+      render();
+    </script>
+  </body>
+</html>

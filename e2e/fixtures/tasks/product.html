@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Product</title>
+  </head>
+  <body>
+    <h1 id="name"></h1>
+    <p id="price"></p>
+    <script>
+      const PRODUCTS = [
+        "Desk lamp", "Floor lamp", "Reading lamp", "Lamp shade", "Bedside lamp",
+        "Clip-on lamp", "Lava lamp", "Salt lamp", "Wall lamp", "Pendant lamp",
+        "Garden lamp", "Camping lamp", "Lamp bulb pack", "Arc lamp", "Tripod lamp",
+        "Brass lamp", "Paper lamp", "Night lamp", "Solar lamp", "Banker's lamp",
+        "Oak table", "Pine chair", "Wool rug",
+      ];
+      const id = Number(new URLSearchParams(location.search).get("id"));
+      const name = PRODUCTS[id - 1] ?? "No such product";
+      document.title = name;
+      document.getElementById("name").textContent = name;
+      document.getElementById("price").textContent = PRODUCTS[id - 1] ? `$${(id * 7 + 12).toFixed(2)}` : "";
+    </script>
+  </body>
+</html>
