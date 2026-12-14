@@ -29,6 +29,13 @@
           await xhr("/requests/missing.json");
           document.getElementById("state").textContent = "done";
         }
+        if ((await (await fetch("/signal/requests-body")).text()) === "yes") {
+          // A JSON body, a text body far longer than the cap, and a binary one: the page shows what it got.
+          const json = await (await fetch("/requests/data.json?body")).text();
+          const long = await (await fetch("/upload-echo", { method: "POST", body: "0123456789".repeat(10_000) })).text();
+          const binary = await (await fetch("/requests/blob.bin")).arrayBuffer();
+          document.getElementById("state").textContent = `got ${json} and ${long.length} characters and ${binary.byteLength} bytes`;
+        }
         if ((await (await fetch("/signal/requests-many")).text()) === "yes") {
           await Promise.all(Array.from({ length: 700 }, (_, i) => fetch(`/requests/data.json?many=${i}`)));
           document.getElementById("state").textContent = "many done";

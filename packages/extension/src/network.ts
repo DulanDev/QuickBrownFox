@@ -7,17 +7,24 @@
  * only, at most MAX_REQUESTS_PER_TAB of them. Cookie and auth headers are
  * redacted as they arrive, so their values are never kept at all.
  *
+ * Response bodies are read with `filterResponseData` while they stream: every
+ * chunk is passed on to the page unchanged, and the start of a text-like body
+ * (JSON, HTML, text, JavaScript, XML) is kept, at most MAX_BODY_BYTES of each
+ * and MAX_TAB_BODY_BYTES of a tab's. Other bodies are described, not kept.
+ *
  * `RequestLog` is the pure part, one per tab: it makes no WebExtension calls,
- * so it can be tested on its own. A request's entry is the place to keep more
- * of it, such as its response body.
+ * so it can be tested on its own.
  */
 import {
   ErrorCodes,
   isRequestFilter,
+  MAX_BODY_BYTES,
   MAX_REQUESTS_LISTED,
   MAX_REQUESTS_PER_TAB,
+  MAX_TAB_BODY_BYTES,
   REDACTED_HEADER_VALUE,
   RpcError,
+  type ResponseBody,
   type RequestDetail,
   type RequestFilter,
   type RequestHeader,
@@ -88,6 +95,25 @@ interface Entry extends RequestDetail {
   frames: string[];
   /** How many characters of URLs and headers it holds, toward MAX_LOG_CHARS. */
   chars: number;
+  /** Its body is being read as it streams. */
+  watched?: boolean;
+  /**
+   * The body's bytes kept so far, as they came. They become text only when
+   * an agent asks: a chunk may come before Firefox reports the headers that
+   * say what it is.
+   */
+  chunks?: Uint8Array[];
+  /** The body was longer than MAX_BODY_BYTES: only its start is kept. */
+  truncated?: boolean;
+  /**
+   * Bytes of body that went through the filter, kept or not. Firefox reports
+   * a size of 0 for a response a filter reads, so this is its size.
+   */
+  streamed?: number;
+  /** Bytes of body it holds, toward MAX_TAB_BODY_BYTES. */
+  bodyBytes: number;
+  /** Why it has no body to show, or that it is binary or empty, once that is known. */
+  bodyState?: ResponseBody;
 }
 
 /** Which of the page's requests the agent may see. */
@@ -103,6 +129,9 @@ export class RequestLog {
   private entries: Entry[] = [];
   /** The entry each live request of Firefox's is at now. */
   private readonly live = new Map<string, Entry>();
+  /** The entry each body being read belongs to: a redirect hands it to the next hop. */
+  private readonly streaming = new Map<string, Entry>();
+  private bodyBytes = 0;
   private nextId = 1;
   private dropped = 0;
   private chars = 0;
@@ -138,9 +167,12 @@ export class RequestLog {
       type: TYPE_NAMES[start.type] ?? "other",
       state: "pending",
       chars: 0,
+      bodyBytes: 0,
     };
     this.entries.push(entry);
     this.live.set(start.requestId, entry);
+    // A redirect's next hop: the body being read is its own.
+    if (this.streaming.has(start.requestId)) this.watchBody(start.requestId);
     this.resized(entry);
   }
 
@@ -173,6 +205,7 @@ export class RequestLog {
     if (response.statusLine) entry.statusLine = response.statusLine;
     if (response.headers) entry.responseHeaders = kept(response.headers);
     this.resized(entry);
+    if (entry.chunks && !isTextLike(mimeTypeOf(entry))) this.binary(entry);
   }
 
   redirected(requestId: string, redirect: { statusCode: number; redirectUrl: string }): void {
@@ -181,6 +214,7 @@ export class RequestLog {
     entry.state = "redirected";
     entry.status = redirect.statusCode;
     entry.redirectedTo = cut(redirect.redirectUrl, MAX_URL_CHARS);
+    entry.bodyState = { kind: "none", reason: "redirected" };
     this.live.delete(requestId);
     this.resized(entry);
   }
@@ -191,7 +225,7 @@ export class RequestLog {
     // Response headers come with onHeadersReceived; a response from the cache may bring them only now.
     this.headersReceived(requestId, { ...done, headers: entry.responseHeaders ? undefined : done.headers });
     entry.state = "done";
-    entry.size = done.size;
+    entry.size = Math.max(done.size, entry.streamed ?? 0);
     entry.fromCache = done.fromCache;
     this.live.delete(requestId);
   }
@@ -201,7 +235,60 @@ export class RequestLog {
     if (!entry) return;
     entry.state = "failed";
     entry.error = error;
+    entry.bodyState = { kind: "none", reason: "failed" };
+    if (this.streaming.get(requestId) === entry) this.streaming.delete(requestId);
+    this.dropBody(entry);
     this.live.delete(requestId);
+  }
+
+  /** The request's body will be read as it streams. */
+  watchBody(requestId: string): void {
+    const entry = this.live.get(requestId);
+    if (!entry) return;
+    entry.watched = true;
+    this.streaming.set(requestId, entry);
+  }
+
+  /**
+   * A chunk of the request's body arrived. Its bytes are counted, and kept
+   * while the body may be text and is within MAX_BODY_BYTES. Says whether to
+   * go on reading: not for a request the log no longer has.
+   */
+  bodyData(requestId: string, data: Uint8Array): boolean {
+    const entry = this.streaming.get(requestId);
+    if (!entry) return false;
+    entry.streamed = (entry.streamed ?? 0) + data.length;
+    if (entry.bodyState || entry.truncated) return true;
+    // Until the headers are in, it may be text.
+    if (entry.responseHeaders !== undefined && !isTextLike(mimeTypeOf(entry))) {
+      this.binary(entry);
+      return true;
+    }
+    const room = MAX_BODY_BYTES - entry.bodyBytes;
+    const kept = data.length > room ? data.subarray(0, room) : data;
+    (entry.chunks ??= []).push(kept.slice());
+    this.countBody(entry, kept.length);
+    if (data.length > room) entry.truncated = true;
+    return true;
+  }
+
+  /** The request's body ended. */
+  bodyEnd(requestId: string): void {
+    const entry = this.streaming.get(requestId);
+    if (!entry) return;
+    this.streaming.delete(requestId);
+    if (!entry.chunks && !entry.bodyState) entry.bodyState = { kind: "empty" };
+    // The body may end after Firefox called the request done.
+    if (entry.state === "done") entry.size = Math.max(entry.size ?? 0, entry.streamed ?? 0);
+  }
+
+  /** Firefox would not let the body be read, or reading it failed. */
+  bodyError(requestId: string): void {
+    const entry = this.streaming.get(requestId);
+    if (!entry) return;
+    this.streaming.delete(requestId);
+    this.dropBody(entry);
+    entry.bodyState = { kind: "none", reason: "unreadable" };
   }
 
   /** Each frame URL the page's requests on `site` need consent for. */
@@ -226,12 +313,56 @@ export class RequestLog {
     };
   }
 
-  /** One request the agent may see, in full. */
-  get(id: number, visible: Visible): RequestDetail | undefined {
+  /** One request the agent may see, in full, with its body if asked. */
+  get(id: number, visible: Visible, { body = false } = {}): RequestDetail | undefined {
     const entry = this.entries.find((e) => e.id === id && e.page === visible.site && e.frames.every(visible.frame));
     if (!entry) return undefined;
-    const { requestId: _, page: __, frames: ___, chars: ____, ...detail } = entry;
-    return structuredClone(detail);
+    const { requestId: _, page: __, frames: ___, chars: ____, watched: _____, chunks: ______, truncated: _______, bodyBytes: ________, bodyState: _________, ...detail } = entry;
+    return structuredClone(body ? { ...detail, body: this.bodyOf(entry) } : detail);
+  }
+
+  private bodyOf(entry: Entry): ResponseBody {
+    if (entry.bodyState) return entry.bodyState;
+    // A cut body shows what was kept, though the rest still streams.
+    if (this.streaming.get(entry.requestId) === entry && !entry.truncated) return { kind: "none", reason: "pending" };
+    if (entry.chunks) {
+      const mimeType = mimeTypeOf(entry);
+      if (!isTextLike(mimeType)) return binaryBody(mimeType);
+      let text = decode(entry.chunks, charsetOf(entry));
+      // A character cut at the cap decodes as U+FFFD: it is not the page's.
+      if (entry.truncated) text = text.replace(/\uFFFD$/, "");
+      return { kind: "text", mimeType, text, bytes: entry.bodyBytes, truncated: entry.truncated === true };
+    }
+    if (entry.watched) return { kind: "none", reason: entry.state === "pending" ? "pending" : "unreadable" };
+    // Images, fonts and media are never read: they are described.
+    if (entry.state === "pending") return { kind: "none", reason: "pending" };
+    const mimeType = mimeTypeOf(entry);
+    return isTextLike(mimeType) ? { kind: "none", reason: "unreadable" } : binaryBody(mimeType);
+  }
+
+  /** The body is not text: it is described, and none of it is kept. */
+  private binary(entry: Entry): void {
+    const mimeType = mimeTypeOf(entry);
+    this.dropBody(entry);
+    entry.bodyState = binaryBody(mimeType);
+  }
+
+  /** Counts bytes of an entry's body, and lets the oldest bodies go while the tab keeps too many. */
+  private countBody(entry: Entry, bytes: number): void {
+    entry.bodyBytes += bytes;
+    this.bodyBytes += bytes;
+    for (const old of this.entries) {
+      if (this.bodyBytes <= MAX_TAB_BODY_BYTES) break;
+      if (old === entry || old.bodyBytes === 0) continue;
+      this.dropBody(old);
+      old.bodyState = { kind: "none", reason: "let-go" };
+    }
+  }
+
+  private dropBody(entry: Entry): void {
+    this.bodyBytes -= entry.bodyBytes;
+    entry.bodyBytes = 0;
+    entry.chunks = undefined;
   }
 
   /** Counts the entry's new size, and lets the oldest requests go while the log is over either cap. */
@@ -258,6 +389,8 @@ export class RequestLog {
     for (const old of gone) {
       this.chars -= old.chars;
       if (this.live.get(old.requestId) === old) this.live.delete(old.requestId);
+      if (this.streaming.get(old.requestId) === old) this.streaming.delete(old.requestId);
+      this.dropBody(old);
     }
   }
 }
@@ -281,6 +414,40 @@ function pageAndFrames(start: RequestStart, current: string | undefined): { page
   const frames = chain.slice(0, top !== undefined ? -1 : undefined).filter((url) => siteOf(url) !== page);
   // A frame whose URL is unknown is never shown under the page's consent.
   return { page, frames: own === undefined ? ["about:unknown"] : frames };
+}
+
+/** The response's Content-Type, without its parameters, lowercase. */
+function mimeTypeOf(entry: Entry): string | undefined {
+  const value = contentType(entry);
+  const essence = value?.split(";", 1)[0]!.trim().toLowerCase();
+  return essence ? essence : undefined;
+}
+
+function charsetOf(entry: Entry): string {
+  return /;\s*charset\s*=\s*"?([^";\s]+)/i.exec(contentType(entry) ?? "")?.[1] ?? "utf-8";
+}
+
+function contentType(entry: Entry): string | undefined {
+  return entry.responseHeaders?.find((h) => h.name.toLowerCase() === "content-type")?.value;
+}
+
+function binaryBody(mimeType: string | undefined): ResponseBody {
+  return { kind: "binary", ...(mimeType !== undefined ? { mimeType } : {}) };
+}
+
+/** JSON, HTML, text, JavaScript and XML: the bodies worth keeping. A body with no type is not. */
+export function isTextLike(mimeType: string | undefined): mimeType is string {
+  return mimeType !== undefined && (mimeType.startsWith("text/") || /json|javascript|ecmascript|xml/.test(mimeType));
+}
+
+function decode(chunks: readonly Uint8Array[], charset: string): string {
+  let decoder: TextDecoder;
+  try {
+    decoder = new TextDecoder(charset);
+  } catch {
+    decoder = new TextDecoder("utf-8");
+  }
+  return chunks.map((c, i) => decoder.decode(c, { stream: i < chunks.length - 1 })).join("");
 }
 
 function headerChars(headers: readonly RequestHeader[] | undefined): number {
@@ -335,14 +502,24 @@ function headersOf(headers: browser.webRequest.HttpHeaders | undefined): Request
   }));
 }
 
+/**
+ * Requests whose bodies are never read: they are not text, or not HTTP
+ * responses at all. A filter would make the page's media and images pass
+ * through the extension for nothing.
+ */
+const UNREAD_TYPES = new Set<browser.webRequest.ResourceType>(["image", "imageset", "media", "font", "websocket"]);
+
 /** Every tab's capture, fed by `webRequest` while at least one tab is captured. */
 export class NetworkCapture {
   private readonly logs = new Map<number, RequestLog>();
   private readonly filter: browser.webRequest.RequestFilter = { urls: ["<all_urls>"] };
+  /** Firefox's ids of the requests whose body a filter reads, and their tabs: a redirect's next hop keeps its filter. */
+  private readonly filtering = new Map<string, number>();
 
   constructor() {
     browser.tabs.onRemoved.addListener((tabId) => {
       this.logs.delete(tabId);
+      for (const [requestId, tab] of this.filtering) if (tab === tabId) this.filtering.delete(requestId);
       this.listen();
     });
   }
@@ -353,9 +530,10 @@ export class NetworkCapture {
    * `mayReadFrame` says whether it may read a frame at a URL. Capture is the
    * tab's, not a Session's: every Session that may read the page sees it.
    */
-  async requests({ id, filter }: RequestsParams, tab: browser.tabs.Tab, mayReadFrame: (url: string) => Promise<boolean>): Promise<RequestsResult> {
+  async requests({ id, filter, body }: RequestsParams, tab: browser.tabs.Tab, mayReadFrame: (url: string) => Promise<boolean>): Promise<RequestsResult> {
     if (id !== undefined && !(Number.isInteger(id) && id >= 1)) throw new RpcError(ErrorCodes.refused, "a request id is a whole number, 1 or more.");
     if (filter !== undefined && !isRequestFilter(filter)) throw new RpcError(ErrorCodes.refused, "malformed request filter.");
+    if (body !== undefined && (typeof body !== "boolean" || id === undefined)) throw new RpcError(ErrorCodes.refused, "a body is asked for with a request id.");
     const tabId = tab.id!;
     let log = this.logs.get(tabId);
     const started = log === undefined;
@@ -369,7 +547,7 @@ export class NetworkCapture {
     for (const url of log.frameUrls(site)) if (siteOf(url) !== undefined && (await mayReadFrame(url))) readable.add(url);
     const visible = { site, frame: (url: string) => readable.has(url) };
     if (id !== undefined) {
-      const request = log.get(id, visible);
+      const request = log.get(id, visible, { body: body === true });
       return { kind: "request", started, ...(request ? { request } : {}) };
     }
     return { kind: "list", started, ...log.list(filter ?? {}, visible) };
@@ -378,6 +556,7 @@ export class NetworkCapture {
   /** Capture of every tab ends: no agent is left to ask. */
   stopAll(): void {
     this.logs.clear();
+    this.filtering.clear();
     this.listen();
   }
 
@@ -400,7 +579,8 @@ export class NetworkCapture {
       browser.webNavigation.onCommitted.removeListener(this.onCommitted);
       return;
     }
-    events.onBeforeRequest.addListener(this.onBefore, this.filter);
+    // Blocking, so a response's body can be read as it streams; the listener never blocks a request.
+    events.onBeforeRequest.addListener(this.onBefore, this.filter, ["blocking"]);
     events.onSendHeaders.addListener(this.onSend, this.filter, ["requestHeaders"]);
     events.onHeadersReceived.addListener(this.onHeaders, this.filter, ["responseHeaders"]);
     events.onBeforeRedirect.addListener(this.onRedirect, this.filter);
@@ -421,7 +601,46 @@ export class NetworkCapture {
       documentUrl: d.documentUrl,
       frameAncestors,
     });
+    this.readBody(d.tabId, d.requestId, d.type);
   };
+
+  /**
+   * Reads the request's response body as it streams, if its tab is captured.
+   * Every chunk goes on to the page unchanged, whatever the log keeps of it.
+   */
+  private readBody(tabId: number, requestId: string, type: browser.webRequest.ResourceType): void {
+    const log = this.logOf(tabId);
+    if (!log || UNREAD_TYPES.has(type) || this.filtering.has(requestId)) return;
+    let stream: browser.webRequest.StreamFilter;
+    try {
+      stream = browser.webRequest.filterResponseData(requestId);
+    } catch {
+      return;
+    }
+    this.filtering.set(requestId, tabId);
+    log.watchBody(requestId);
+    const done = () => this.filtering.delete(requestId);
+    stream.ondata = (event) => {
+      // A copy: writing the chunk hands it on to the page.
+      const chunk = new Uint8Array(event.data.slice(0));
+      stream.write(event.data);
+      // Once the log no longer has the request, the rest goes straight to the page.
+      if (!this.logOf(tabId)?.bodyData(requestId, chunk)) {
+        stream.disconnect();
+        done();
+      }
+    };
+    stream.onstop = () => {
+      this.logOf(tabId)?.bodyEnd(requestId);
+      stream.close();
+      done();
+    };
+    stream.onerror = () => {
+      this.logOf(tabId)?.bodyError(requestId);
+      done();
+    };
+  }
+
   private readonly onSend = (d: browser.webRequest._OnSendHeadersDetails) => {
     this.logOf(d.tabId)?.sent(d.requestId, headersOf(d.requestHeaders));
   };

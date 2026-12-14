@@ -402,6 +402,7 @@ const CONTENT_TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript",
   ".css": "text/css",
+  ".json": "application/json",
 };
 
 async function serveFixtures(): Promise<{ url: string; signals: Set<string>; close(): Promise<void> }> {

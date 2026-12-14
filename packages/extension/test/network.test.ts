@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { MAX_BODY_BYTES, MAX_TAB_BODY_BYTES } from "@quickbrownfox/protocol";
 import { cut, RequestLog, type Visible } from "../src/network.ts";
 
 const PAGE = "https://shop.example/cart";
@@ -223,5 +224,165 @@ describe("RequestLog", () => {
   it("never cuts between the halves of a surrogate pair", () => {
     expect(cut("ab😀cd", 4)).toBe("ab…");
     expect(cut("abcdef", 4)).toBe("abc…");
+  });
+});
+
+describe("RequestLog bodies", () => {
+  const bytes = (text: string) => new TextEncoder().encode(text);
+  const shop = on("shop.example");
+
+  /** A fetch on PAGE whose response headers have arrived with this Content-Type, if any, and whose body is watched. */
+  function answered(contentType: string | undefined, sizeOf?: (log: RequestLog) => void) {
+    const { requests, begin } = log();
+    const id = begin("https://shop.example/api/cart");
+    requests.watchBody(id);
+    requests.headersReceived(id, { statusCode: 200, headers: contentType === undefined ? [] : [{ name: "Content-Type", value: contentType }] });
+    sizeOf?.(requests);
+    return { requests, id, begin };
+  }
+
+  it("keeps a JSON body as it streams in chunks, and gives it only when asked", () => {
+    const { requests, id } = answered("application/json; charset=utf-8");
+    expect(requests.bodyData(id, bytes('{"items": '))).toBe(true);
+    expect(requests.get(1, shop, { body: true })?.body).toEqual({ kind: "none", reason: "pending" });
+    expect(requests.bodyData(id, bytes("[1, 2, 3]}"))).toBe(true);
+    requests.bodyEnd(id);
+    requests.completed(id, { statusCode: 200, size: 20, fromCache: false });
+
+    expect(requests.get(1, shop, { body: true })?.body).toEqual({
+      kind: "text",
+      mimeType: "application/json",
+      text: '{"items": [1, 2, 3]}',
+      bytes: 20,
+      truncated: false,
+    });
+    expect(requests.get(1, shop)?.body).toBeUndefined();
+  });
+
+  it("keeps HTML, text, JavaScript and XML bodies, and decodes them by their charset", () => {
+    for (const type of ["text/html", "text/plain", "text/javascript", "application/javascript", "application/xml", "image/svg+xml", "application/ld+json"]) {
+      const { requests, id } = answered(type);
+      requests.bodyData(id, bytes("<x/>"));
+      requests.bodyEnd(id);
+      expect(requests.get(1, shop, { body: true })?.body, type).toMatchObject({ kind: "text", text: "<x/>" });
+    }
+    const { requests, id } = answered("text/plain; charset=ISO-8859-1");
+    requests.bodyData(id, new Uint8Array([0x63, 0x61, 0x66, 0xe9]));
+    requests.bodyEnd(id);
+    expect(requests.get(1, shop, { body: true })?.body).toMatchObject({ text: "café" });
+  });
+
+  it("cuts a long body at MAX_BODY_BYTES, never between the bytes of a character, and counts its full size", () => {
+    const { requests, id } = answered("text/plain");
+    expect(requests.bodyData(id, bytes("a".repeat(MAX_BODY_BYTES - 1)))).toBe(true);
+    expect(requests.bodyData(id, bytes("é and more"))).toBe(true);
+    expect(requests.get(1, shop, { body: true })?.body).toMatchObject({ kind: "text", truncated: true });
+    requests.bodyEnd(id);
+    // Firefox reports a size of 0 for a response a filter read.
+    requests.completed(id, { statusCode: 200, size: 0, fromCache: false });
+    expect(requests.get(1, shop)?.size).toBe(MAX_BODY_BYTES - 1 + bytes("é and more").length);
+
+    const body = requests.get(1, shop, { body: true })?.body;
+    expect(body).toMatchObject({ kind: "text", bytes: MAX_BODY_BYTES, truncated: true });
+    expect(body?.kind === "text" && body.text).toBe("a".repeat(MAX_BODY_BYTES - 1));
+  });
+
+  it("keeps a chunk that came before the headers, and decides what it is once they are in", () => {
+    const text = log();
+    const early = text.begin("https://shop.example/api/early");
+    text.requests.watchBody(early);
+    expect(text.requests.bodyData(early, bytes("[1]"))).toBe(true);
+    text.requests.headersReceived(early, { statusCode: 200, headers: [{ name: "Content-Type", value: "application/json" }] });
+    text.requests.bodyEnd(early);
+    expect(text.requests.get(1, shop, { body: true })?.body).toMatchObject({ kind: "text", mimeType: "application/json", text: "[1]" });
+
+    const image = log();
+    const png = image.begin("https://shop.example/logo.png");
+    image.requests.watchBody(png);
+    expect(image.requests.bodyData(png, new Uint8Array([0x89, 0x50]))).toBe(true);
+    image.requests.headersReceived(png, { statusCode: 200, headers: [{ name: "Content-Type", value: "image/png" }] });
+    expect(image.requests.bodyData(png, new Uint8Array([0x4e, 0x47]))).toBe(true);
+    expect(image.requests.get(1, shop, { body: true })?.body).toEqual({ kind: "binary", mimeType: "image/png" });
+  });
+
+  it("describes a binary body by its type, keeping none of it", () => {
+    const { requests, id } = answered("application/octet-stream");
+    requests.bodyData(id, new Uint8Array([0x89, 0x50, 0x4e, 0x47]));
+    requests.bodyEnd(id);
+    requests.completed(id, { statusCode: 200, size: 0, fromCache: false });
+    expect(requests.get(1, shop, { body: true })).toMatchObject({ size: 4, body: { kind: "binary", mimeType: "application/octet-stream" } });
+
+    const untyped = answered(undefined);
+    untyped.requests.bodyData(untyped.id, bytes("??"));
+    expect(untyped.requests.get(1, shop, { body: true })?.body).toEqual({ kind: "binary" });
+
+    // Images, fonts and media are never read, only described.
+    const { requests: images, begin } = log();
+    const logo = begin("https://shop.example/logo.png", { type: "image" });
+    images.completed(logo, { statusCode: 200, size: 300, fromCache: false, headers: [{ name: "Content-Type", value: "image/png" }] });
+    expect(images.get(1, shop, { body: true })?.body).toEqual({ kind: "binary", mimeType: "image/png" });
+  });
+
+  it("says why there is no body: none came, a redirect, a failure, or a stream Firefox would not give", () => {
+    const { requests, begin } = log();
+    const empty = begin("https://shop.example/204");
+    requests.watchBody(empty);
+    requests.headersReceived(empty, { statusCode: 204 });
+    requests.bodyEnd(empty);
+    const failed = begin("https://shop.example/down");
+    requests.watchBody(failed);
+    requests.failed(failed, "NS_ERROR_CONNECTION_REFUSED");
+    const unreadable = begin("https://shop.example/sw");
+    requests.watchBody(unreadable);
+    requests.bodyError(unreadable);
+    const unwatched = begin("https://shop.example/ws");
+    requests.completed(unwatched, { statusCode: 200, size: 0, fromCache: false, headers: [{ name: "Content-Type", value: "text/plain" }] });
+
+    expect([1, 2, 3, 4].map((id) => requests.get(id, shop, { body: true })?.body)).toEqual([
+      { kind: "empty" },
+      { kind: "none", reason: "failed" },
+      { kind: "none", reason: "unreadable" },
+      { kind: "none", reason: "unreadable" },
+    ]);
+  });
+
+  it("follows a redirect: the body belongs to the next hop", () => {
+    const { requests, begin } = log();
+    const id = begin("https://shop.example/old");
+    requests.watchBody(id);
+    requests.redirected(id, { statusCode: 302, redirectUrl: "https://shop.example/new" });
+    requests.begin({ requestId: id, url: "https://shop.example/new", method: "GET", type: "xmlhttprequest", frameId: 0, documentUrl: PAGE });
+    requests.headersReceived(id, { statusCode: 200, headers: [{ name: "content-type", value: "text/plain" }] });
+    requests.bodyData(id, bytes("moved"));
+    requests.bodyEnd(id);
+
+    expect(requests.get(1, shop, { body: true })?.body).toEqual({ kind: "none", reason: "redirected" });
+    expect(requests.get(2, shop, { body: true })?.body).toMatchObject({ kind: "text", text: "moved" });
+  });
+
+  it("lets the oldest bodies go once the tab keeps too many bytes of them, but keeps their requests", () => {
+    const { requests, begin } = log();
+    const count = Math.floor(MAX_TAB_BODY_BYTES / MAX_BODY_BYTES) + 1;
+    for (let i = 0; i < count; i++) {
+      const id = begin(`https://shop.example/${i}`);
+      requests.watchBody(id);
+      requests.headersReceived(id, { statusCode: 200, headers: [{ name: "Content-Type", value: "text/plain" }] });
+      requests.bodyData(id, bytes("x".repeat(MAX_BODY_BYTES)));
+      requests.bodyEnd(id);
+    }
+
+    expect(requests.get(1, shop, { body: true })?.body).toEqual({ kind: "none", reason: "let-go" });
+    expect(requests.get(2, shop, { body: true })?.body).toMatchObject({ kind: "text" });
+    expect(requests.get(count, shop, { body: true })?.body).toMatchObject({ kind: "text" });
+  });
+
+  it("forgets a body when its request goes, so a late chunk of it is not kept", () => {
+    const { requests, begin } = log(1);
+    const id = begin("https://shop.example/a");
+    requests.watchBody(id);
+    requests.headersReceived(id, { statusCode: 200, headers: [{ name: "Content-Type", value: "text/plain" }] });
+    begin("https://shop.example/b");
+
+    expect(requests.bodyData(id, bytes("late"))).toBe(false);
   });
 });
