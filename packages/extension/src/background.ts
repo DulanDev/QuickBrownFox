@@ -16,6 +16,7 @@ import { DaemonLink, type LinkStatus } from "./daemon-link.ts";
 import { NetworkCapture } from "./network.ts";
 import { Dialogs } from "./dialogs.ts";
 import { EvalSetting } from "./eval-setting.ts";
+import { ConsoleCapture } from "./console.ts";
 import { PageHooks } from "./page-hooks.ts";
 import type { ConsentLevel } from "./policy.ts";
 import { Stop } from "./stop.ts";
@@ -44,9 +45,14 @@ const hooks = new PageHooks((tabId, frameId, url) => tabs.frameAccess(tabId, fra
 const dialogs = new Dialogs(hooks, (params) => tabs.requireInteract(params));
 // Only the popup turns eval on or off: no agent call does.
 const evalSetting = new EvalSetting((on) => notifyPopup({ type: "eval-changed", on }));
+const consoleCapture = new ConsoleCapture(hooks);
 
 /** With no Session left, the page hooks leave the user's pages alone. */
-const afterSessionsEnd = () => (tabs.hasSessions() ? hooks.refresh() : hooks.deactivate()).catch(() => {});
+const afterSessionsEnd = () => {
+  if (tabs.hasSessions()) return hooks.refresh().catch(() => {});
+  consoleCapture.forgetAll();
+  return hooks.deactivate().catch(() => {});
+};
 
 /** The agent calls: each recorded in the audit log, and refused or cut short by Stop. */
 const agentCalls: RpcHandlers = {
@@ -80,6 +86,10 @@ const agentCalls: RpcHandlers = {
   },
   [ExtensionMethods.dialog]: (params) => dialogs.queue(params),
   [ExtensionMethods.evaluate]: async (params) => tabs.evaluate(params, await evalSetting.isOn()),
+  [ExtensionMethods.console]: async (params) => {
+    const tab = await tabs.requireHookedRead(params.session, params.tabId);
+    return consoleCapture.console(params, tab, (url) => tabs.mayReadFrame(params.session, tab, url));
+  },
 };
 
 const handlers: RpcHandlers = {

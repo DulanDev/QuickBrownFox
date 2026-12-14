@@ -1,6 +1,6 @@
 /**
  * One frame's side of the page hooks: the shared part that each hook (dialogs,
- * and later console) builds on. It runs at document_start, before any page
+ * and console) builds on. It runs at document_start, before any page
  * script, so a hook can replace what the page sees (`alert`, `console.log`)
  * before the page first uses it.
  *

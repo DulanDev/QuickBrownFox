@@ -79,6 +79,8 @@ export const ExtensionMethods = {
    * the popup, and under Interact consent. The audit log keeps a hash of the script, never the script.
    */
   evaluate: "page.eval",
+  /** The console messages and uncaught errors of an agent tab's page, or empty its buffer. Needs Read consent; agent tabs only. */
+  console: "page.console",
   /** The Daemon's notice that a Session has ended, so its agent tab group may be adopted. */
   sessionEnded: "session.ended",
 } as const;

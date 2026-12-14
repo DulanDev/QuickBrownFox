@@ -35,6 +35,7 @@ describe("describeCall", () => {
     ["page.snapshot", { session, tabId: 3 }, "snapshot"],
     ["tab.requests", { session, tabId: 3 }, "requests"],
     ["tab.requests", { session, tabId: 3, id: 12 }, "requests 12"],
+    ["tab.requests", { session, tabId: 3, id: 12, body: true }, "requests 12 --body"],
     ["tab.requests", { session, tabId: 3, filter: { failed: true, type: "fetch", method: "post", url: "/api" } }, 'requests --failed --type fetch --method "post" --url "/api"'],
     ["tab.requests", { session, tabId: 3, filter: { type: "bogus" } }, "requests"],
     ["page.snapshot", { session, tabId: 3, interactive: true, depth: 2 }, "snapshot -i --depth 2"],
