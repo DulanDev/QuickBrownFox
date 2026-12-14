@@ -66,6 +66,7 @@ const agentCalls: RpcHandlers = {
   [ExtensionMethods.fill]: (params) => tabs.fill(params),
   [ExtensionMethods.type]: (params) => tabs.type(params),
   [ExtensionMethods.press]: (params) => tabs.press(params),
+  [ExtensionMethods.upload]: (params) => tabs.upload(params),
   [ExtensionMethods.screenshot]: (params) => tabs.screenshot(params),
   [ExtensionMethods.tabList]: (params) => tabs.list(params),
   [ExtensionMethods.tabClose]: (params) => tabs.close(params),

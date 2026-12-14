@@ -52,6 +52,8 @@ export const ExtensionMethods = {
   type: "page.type",
   /** Press a key, with modifiers, on an element or on the focused one, as `click` consents it; the engine does the key's default action. */
   press: "page.press",
+  /** Attach files the Daemon read to a file input, firing input and change, as `click` consents it. Its params are `UploadParams`. */
+  upload: "page.upload",
   /**
    * An image of the visible part of a tab, of one element, or of the whole
    * page, taken without bringing the tab to the front. Needs Read consent for its Site.
@@ -597,6 +599,7 @@ export const METHOD_TIMEOUTS: Record<string, number> = {
   [ExtensionMethods.fill]: DEFAULT_TIMEOUT_MS + ACTION_LOAD_WAIT_MS,
   [ExtensionMethods.type]: DEFAULT_TIMEOUT_MS + ACTION_LOAD_WAIT_MS,
   [ExtensionMethods.press]: DEFAULT_TIMEOUT_MS + ACTION_LOAD_WAIT_MS,
+  [ExtensionMethods.upload]: DEFAULT_TIMEOUT_MS + ACTION_LOAD_WAIT_MS,
   // Finding the target, then drawing and encoding a page up to the size cap, maybe more than once.
   [ExtensionMethods.screenshot]: DEFAULT_TIMEOUT_MS * 2,
 };

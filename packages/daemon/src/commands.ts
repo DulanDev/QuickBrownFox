@@ -14,6 +14,8 @@ import {
   DEFAULT_WAIT_MS,
   MAX_WAIT_MS,
   MAX_TYPED_CHARS,
+  MAX_UPLOAD_BYTES,
+  MAX_UPLOAD_FILES,
   KEY_NAMES_HELP,
   parseKey,
   RpcError,
@@ -40,6 +42,8 @@ import {
 import { ParseError, unknownCommand, type CommandShape, type FlagSpec, type ParsedCommand } from "./parse.ts";
 import type { Session } from "./session.ts";
 import { checkTarget, SEE_TARGETS, TARGETS_HELP, toTarget } from "./target.ts";
+import { describeSize, readUploadFiles } from "./upload-files.ts";
+import { ALLOW_FOLDER_HELP } from "./upload-policy.ts";
 import { requests } from "./requests.ts";
 
 export interface EngineContext {
@@ -923,6 +927,45 @@ const press: CommandSpec = {
   },
 };
 
+const upload: CommandSpec = {
+  name: "upload",
+  summary: "Attach files to a file input, as a user choosing them would: only from folders the user allowed.",
+  details:
+    "upload e9 ~/uploads/cv.pdf            sets the file input's files to this one, then fires input and\n" +
+    "                                      change, as choosing it in the file picker does.\n" +
+    "upload e9 ~/uploads/a.png ~/b/c.png   several files, for an input that takes multiple.\n" +
+    "Paths are absolute, or start with ~/ for the user's home. The target is an <input type=file>, or a\n" +
+    "label for one. A styled upload button often hides its input, which no target then matches: name\n" +
+    "the <label> it is drawn with instead, such as getByText('Upload photo'). The page gets the\n" +
+    "files when its form is submitted, as it would from a user.\n\n" +
+    "upload reads only from folders the user allowed, and none are allowed until they allow one. It\n" +
+    "always refuses a file or folder whose name starts with a dot (.env, .ssh), a path with .. in it, and a\n" +
+    "symbolic link that leads out of the allowed folders: don't ask the user to change these.\n" +
+    `${ALLOW_FOLDER_HELP}\n\n` +
+    `At most ${MAX_UPLOAD_FILES} files and ${describeSize(MAX_UPLOAD_BYTES)} at once. The user's audit log records the files' names,\n` +
+    "never their content.\n\n" +
+    "It checks the input is enabled, waiting up to 3 s, but not that it is visible or uncovered.\n" +
+    `${UNDER_MODAL}\n\n` +
+    `${ACTION_RULES}\n\n${AFTER_ACTION_HELP}\n\n${SEE_TARGETS}`,
+  args: [
+    { name: "target", required: true },
+    { name: "path", required: true, rest: true },
+  ],
+  check({ args: [target, ...paths] }) {
+    checkTarget("upload", target!);
+    if (paths.length > MAX_UPLOAD_FILES) {
+      throw new ParseError(`upload: at most ${MAX_UPLOAD_FILES} files at once. Run \`help upload\` for usage.`);
+    }
+  },
+  async run({ engine }, { args: [target, ...paths] }) {
+    const tabId = engine.session.requireTab();
+    const files = await readUploadFiles(paths);
+    const result = await callTab<ActionResult>(engine, ExtensionMethods.upload, { tabId, target: toTarget(engine.session, tabId, target!), files });
+    const attached = files.map((f) => `${f.name} (${describeSize(Buffer.byteLength(f.data, "base64"))})`).join(", ");
+    return [`attached ${attached}`, describeSideEffects(result)].filter((line) => line !== "").join("\n");
+  },
+};
+
 /** Rejects typed text that is too long, without repeating it. */
 function checkTyped(command: string, text: string): void {
   if (text.length > MAX_TYPED_CHARS) {
@@ -1052,6 +1095,7 @@ export const COMMANDS: Registry = createRegistry([
   fill,
   type,
   press,
+  upload,
   dialog,
   screenshot,
   tab,

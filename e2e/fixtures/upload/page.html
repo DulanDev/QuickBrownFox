@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Upload</title>
+    <style>
+      /* A styled upload button: the file input itself is hidden, as many sites hide it. */
+      #photos { display: none; }
+      .button { border: 1px solid #888; padding: 4px 8px; cursor: pointer; }
+    </style>
+  </head>
+  <body>
+    <h1>Upload</h1>
+    <p id="status">Nothing yet</p>
+
+    <!-- Sent as a multipart form: the fixture server echoes what it gets. -->
+    <form id="send" method="post" action="/upload-echo" enctype="multipart/form-data">
+      <label>Resume <input id="resume" name="resume" type="file"></label>
+      <label class="button" for="photos">Photos</label>
+      <input id="photos" name="photos" type="file" multiple>
+      <label>Note <input id="note" name="note"></label>
+      <button>Send</button>
+    </form>
+
+    <script>
+      const log = [];
+      for (const input of document.querySelectorAll("input[type=file]")) {
+        for (const type of ["input", "change"]) {
+          input.addEventListener(type, () => {
+            log.push(`${input.id} ${type}: ${[...input.files].map((f) => `${f.name} ${f.size} ${f.type || "?"}`).join(", ")}`);
+            document.getElementById("status").textContent = log.join("; ");
+          });
+        }
+      }
+    </script>
+  </body>
+</html>

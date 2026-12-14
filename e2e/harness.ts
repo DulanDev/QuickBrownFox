@@ -417,6 +417,14 @@ async function serveFixtures(): Promise<{ url: string; signals: Set<string>; clo
       res.end('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>');
       return;
     }
+    if (path === "/upload-echo" && req.method === "POST") {
+      // A form sent here gets back what it sent, as plain text: an upload's file names and content show.
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(chunk as Buffer);
+      res.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
+      res.end(Buffer.concat(chunks));
+      return;
+    }
     const file = normalize(join(FIXTURES, path.endsWith("/") ? `${path}index.html` : path));
     if (!file.startsWith(FIXTURES)) {
       res.writeHead(403).end();

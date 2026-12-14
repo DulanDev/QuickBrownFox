@@ -8,7 +8,7 @@
  * to (`aim`). Each action that takes an element, such as `fill`, calls
  * `aim` with the checks it needs, then acts on the element and point it gives.
  */
-import type { ScrollDirection, ScrollResult } from "@quickbrownfox/protocol";
+import type { ScrollDirection, ScrollResult, UploadFile } from "@quickbrownfox/protocol";
 import { computeAccessibleName } from "dom-accessibility-api";
 import { characterKey, parseKey } from "@quickbrownfox/protocol";
 import { caretToEnd, editingHost, isFormatted, replaceEditorText, replaceFieldText, textField, type TextField } from "./editing.ts";
@@ -157,7 +157,9 @@ export type ActionSpec =
   /** Type this at the end of a field's text, key by key. Never echoed. */
   | { action: "type"; text: string }
   /** Press this key, such as `Shift+Tab`, on the element. */
-  | { action: "press"; key: string };
+  | { action: "press"; key: string }
+  /** Set a file input's files to these, as choosing them in the file picker does. */
+  | { action: "upload"; files: UploadFile[] };
 
 /** Why an action can't be done on its element, as `perform` says. */
 export type ActionFailure =
@@ -173,6 +175,8 @@ export type ActionFailure =
   | { failed: "rejected" | "type-formatted"; type: string }
   /** The key name is not one `parseKey` knows; or, pressing on the focused element, focus is inside a frame. */
   | { failed: "bad-key" | "focus-in-frame" }
+  /** Not a file input, nor a label for one; or several files for an input without `multiple`. */
+  | { failed: "not-file-input" | "single-file" }
   /** Enter in the field submits nothing; `filled` if `fill` put its text in first. */
   | (NotSubmitted & { filled?: true });
 
@@ -208,7 +212,34 @@ export function perform(element: Element, spec: ActionSpec): ActionFailure | und
       return type(element, spec.text);
     case "press":
       return pressOn(element, spec.key);
+    case "upload":
+      return upload(element, spec.files);
   }
+}
+
+/**
+ * Sets a file input's files, as choosing them in the file picker does, then
+ * fires `input` and `change`. The target may be the input or a label for it.
+ * The input may be hidden, as a styled upload button's often is, but it must
+ * be enabled and not under a modal dialog.
+ */
+function upload(element: Element, files: UploadFile[]): ActionFailure | undefined {
+  const control = element instanceof HTMLLabelElement ? element.control : element;
+  if (!(control instanceof HTMLInputElement) || control.type !== "file") return { failed: "not-file-input" };
+  if (files.length > 1 && !control.multiple) return { failed: "single-file" };
+  if (!control.isConnected) return { failed: "hidden" };
+  if (isDisabled(control)) return { failed: "disabled" };
+  const modal = modalOver(control);
+  if (modal !== undefined) return { failed: "covered", by: describeElement(modal) };
+  const transfer = new DataTransfer();
+  for (const file of files) {
+    const bytes = Uint8Array.from(atob(file.data), (c) => c.charCodeAt(0));
+    transfer.items.add(new File([bytes], file.name, { type: file.type }));
+  }
+  control.files = transfer.files;
+  control.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+  control.dispatchEvent(new Event("change", { bubbles: true }));
+  return undefined;
 }
 
 /**
