@@ -26,6 +26,7 @@ import {
   type FindResult,
   type AmbiguousTargetData,
   type ActionResult,
+  type DialogReport,
   type CountResult,
   type TabInfo,
   type SnapshotResult,
@@ -128,6 +129,12 @@ function quote(word: string): string {
   return `"${word.replace(/[\\"]/g, (c) => `\\${c}`)}"`;
 }
 
+/** What happens to dialogs in agent tabs: in the help of `dialog`, `goto` and every action. */
+const DIALOGS_HELP =
+  "A dialog the page opens in an agent tab (alert, confirm, prompt) never waits for a person: an alert is\n" +
+  "accepted, and a confirm or prompt dismissed, unless `dialog accept` or `dialog dismiss` queued an answer\n" +
+  'first. The step that set it off reports each one, such as `dialog: confirm "Delete it?" — dismissed`.';
+
 const OVERVIEW = [
   "Send one command per line. Steps run in order, and the call stops at the first error.",
   `A call starts no new step after ${MAX_CALL_MS / 60_000} minutes: send long work in several calls.`,
@@ -189,7 +196,8 @@ const goto: CommandSpec = {
   details:
     "The first goto opens a background tab in this Session's agent tab group; later ones reuse it.\n" +
     "A URL without a scheme gets https:// (http:// for localhost). about: pages, extension pages\n" +
-    "and the add-ons store are refused, and so are Sites the user blocked: don't ask the user about those.",
+    "and the add-ons store are refused, and so are Sites the user blocked: don't ask the user about those.\n\n" +
+    DIALOGS_HELP,
   args: [{ name: "url", required: true }],
   async run({ engine }, { args: [url] }) {
     const page = await callTab<TabInfo>(engine, ExtensionMethods.navigate, {
@@ -376,7 +384,8 @@ const AFTER_ACTION_HELP =
   "One opened later shows in `tab list`. A page that moves on only after a delay, such as a sign-in form\n" +
   "that checks the details first, may do so after the step ends, more so as Firefox slows timers in\n" +
   'background tabs: then the step says nothing of it, so use `wait --text "..."` or `wait <target>` for\n' +
-  "the page you expect.";
+  "the page you expect.\n\n" +
+  DIALOGS_HELP;
 
 /** For the actions that don't check what covers their element: a modal dialog still stops them. */
 const UNDER_MODAL =
@@ -444,7 +453,7 @@ const hover = pointerAction(
 );
 
 /** The lines an action's step adds for what it set off: a navigation, and tabs the page opened. */
-function describeSideEffects({ navigation, opened }: ActionResult): string {
+function describeSideEffects({ navigation, opened, dialogs }: ActionResult): string {
   const lines: string[] = [];
   switch (navigation?.state) {
     case "loaded":
@@ -461,8 +470,59 @@ function describeSideEffects({ navigation, opened }: ActionResult): string {
       break;
   }
   for (const tab of opened) lines.push(`opened ${describeTab(tab)}`);
+  lines.push(...describeDialogs(dialogs));
   return lines.join("\n");
 }
+
+/** One line per dialog the page opened, with its message if the agent may read it; never a prompt's answer. */
+function describeDialogs(dialogs: DialogReport[] | undefined): string[] {
+  return (dialogs ?? []).map(({ kind, message, site, answer, queued }) => {
+    const what =
+      message !== undefined
+        ? `${kind} ${JSON.stringify(message)}`
+        : `${kind}${site === undefined ? "" : ` on ${site}`}, whose text QuickBrownFox may not show`;
+    const how =
+      queued ? `${answer}, as queued`
+      : kind !== "alert" && answer === "dismissed" ? `${answer}, by default. Queue \`dialog accept\` before the step to accept it.`
+      : answer;
+    return `dialog: ${what} — ${how}`;
+  });
+}
+
+const DIALOG_ANSWERS = ["accept", "dismiss"] as const;
+
+const dialog: CommandSpec = {
+  name: "dialog",
+  summary: "Queue the answer for the next dialog (alert, confirm, prompt) in the current tab.",
+  details:
+    "dialog accept         the next dialog is accepted: a confirm returns true, a prompt its default text.\n" +
+    'dialog accept "text"  the same, and a prompt returns this text.\n' +
+    "dialog dismiss        the next dialog is dismissed: a confirm returns false, a prompt null.\n" +
+    "Queue the answer before the step that opens the dialog. It is used for one dialog only, the next one in\n" +
+    "the tab, in a page loaded later too; a later `dialog` replaces it. An answer is never given to a frame\n" +
+    "from a Site without the user's Interact consent: its dialogs get the defaults.\n\n" +
+    "The text is never echoed: not in the step's line, which shows `✓ dialog accept`, not in any error, and\n" +
+    "not in the user's audit log, nor in the reports of the dialogs it answers.\n\n" +
+    `${DIALOGS_HELP}\n\n` +
+    "Works only in this Session's own agent tabs, under the user's Interact consent for the page's Site.\n" +
+    "In the user's own tabs, dialogs show as usual, for the user to answer. A dialog that opens as a page\n" +
+    "starts loading may show as usual too: a confirm or prompt then waits for a person.",
+  args: [{ name: "answer", required: true }, { name: "text", secret: true }],
+  check({ args: [answer, text] }) {
+    if (!(DIALOG_ANSWERS as readonly string[]).includes(answer!)) {
+      throw new ParseError(`dialog: unknown answer "${answer}", expected accept or dismiss. Run \`help dialog\` for usage.`);
+    }
+    if (answer === "dismiss" && text !== undefined) throw new ParseError("dialog dismiss: takes no text. Run `help dialog` for usage.");
+    if (text !== undefined) checkTyped("dialog", text);
+  },
+  async run({ engine }, { args: [answer, text] }) {
+    const tabId = engine.session.requireTab();
+    const accept = answer === "accept";
+    await callTab(engine, ExtensionMethods.dialog, { tabId, accept, ...(text !== undefined ? { text } : {}) });
+    const how = !accept ? "dismissed" : text === undefined ? "accepted" : "accepted, a prompt with the given text";
+    return `the next dialog in tab ${tabId} will be ${how}.`;
+  },
+};
 
 const select: CommandSpec = {
   name: "select",
@@ -826,9 +886,9 @@ function describeTab(tab: ListedTab): string {
   return `tab ${tab.tabId}${marks.length ? ` (${marks.join(", ")})` : ""}: ${tab.title || "(no title)"} — ${tab.url}`;
 }
 
-/** The page after a navigation: its title, then its URL. */
+/** The page after a navigation: its title, then its URL, then the dialogs it opened while it loaded. */
 function describePage(page: TabInfo): string {
-  return `${page.title || "(no title)"}\n${page.url}`;
+  return [`${page.title || "(no title)"}`, page.url, ...describeDialogs(page.dialogs)].join("\n");
 }
 
 /** Call a method on the extension that acts on a tab or page, on behalf of the Session. */
@@ -890,5 +950,6 @@ export const COMMANDS: Registry = createRegistry([
   fill,
   type,
   press,
+  dialog,
   tab,
 ]);

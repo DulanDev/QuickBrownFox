@@ -73,7 +73,8 @@ import {
 import type { ActionSpec } from "./snapshot/actions.ts";
 import type { FrameMatches, PageAnswer, PageEngine } from "./snapshot/content.ts";
 import { groupTitle } from "./group-title.ts";
-import { decide, isAgentTab, type Decision, type PolicyRequest, type PolicyState, type SessionFacts, type TabFacts } from "./policy.ts";
+import { decide, isAgentTab, siteOf, type Decision, type PolicyRequest, type PolicyState, type SessionFacts, type TabFacts } from "./policy.ts";
+import type { FrameAccess } from "./page-hooks.ts";
 import { ABORTED, onTabOpened, watchAction, type ActionWatch, type Observed, type OpenedTab } from "./side-effects.ts";
 
 /** The most page text one `page.text` call returns. */
@@ -203,6 +204,38 @@ export class AgentTabs {
     this.agentTabIds.clear();
     this.popupTabIds.clear();
     void this.consent.endAllSessions();
+  }
+
+  /** Whether any live Session has agent tabs. */
+  hasSessions(): boolean {
+    return this.groups.size > 0;
+  }
+
+  /** Fails unless the Session may act on the tab: one of its agent tabs, under Interact consent for its Site. */
+  async requireInteract({ session, tabId }: TabParams): Promise<void> {
+    enforce(await this.check(session, { action: "interact", tab: await requireTab(tabId) }));
+  }
+
+  /**
+   * What the policy lets the Session that owns the tab do in one of its
+   * frames, asking the user for nothing; undefined if the tab is no live
+   * Session's agent tab. For the page hooks, which see a frame by its URL.
+   */
+  async frameAccess(tabId: number, frameId: number, url: string): Promise<FrameAccess | undefined> {
+    const tab = await getTab(tabId);
+    const sessionId = this.openerSession(tab);
+    if (tab === undefined || sessionId === undefined) return undefined;
+    const state = await this.consent.state();
+    const session = await this.sessionFacts({ id: sessionId, app: "" });
+    const facts = tabFacts(tab);
+    const allowed = (request: PolicyRequest) => decide(state, request).allow;
+    const top = frameId === 0;
+    return {
+      session: sessionId,
+      read: allowed(top ? { action: "read", session, tab: { ...facts, url } } : { action: "read-frame", session, tab: facts, frame: { url } }),
+      interact: allowed(top ? { action: "interact", session, tab: { ...facts, url } } : { action: "interact-frame", session, tab: facts, frame: { url } }),
+      ...(siteOf(url) !== undefined ? { site: siteOf(url)! } : {}),
+    };
   }
 
   async navigate({ session, tabId, url }: NavigateParams): Promise<TabInfo> {
