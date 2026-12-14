@@ -65,7 +65,7 @@ describe("requests", () => {
     expect(detail.text).toMatch(/^ {2}X-Test: visible$/m);
     expect(detail.text).toMatch(/^ {2}Authorization: \[redacted\]$/im);
     expect(detail.text).toMatch(/^ {2}Cookie: \[redacted\]$/im);
-    expect(detail.text).toMatch(/response headers:\n(?: {2}.*\n)* {2}content-type: application\/octet-stream/i);
+    expect(detail.text).toMatch(/response headers:\n(?: {2}.*\n)* {2}content-type: application\/json/i);
     expect(detail.text).not.toMatch(/s3cret/);
 
     const failed = await app.browser("requests --failed");
@@ -74,6 +74,44 @@ describe("requests", () => {
     expect(fetches.text.split("\n").slice(1)).toHaveLength(2);
     expect((await app.browser("requests --type script")).text).toBe("✓ requests --type script\nno matching requests");
     expect((await app.browser("requests 99999")).text).toMatch(/this page has no request 99999/);
+  });
+
+  it("shows a response body with --body, and the page still gets the same response", async () => {
+    const { app, firefox, harness } = await onPage();
+    await app.browser("requests");
+    await allowRead(firefox);
+
+    // The first ask starts capture: nothing made before it has a body.
+    const before = await app.browser("requests 1 --body");
+    expect(before.isError).toBe(true);
+    expect(before.text).toMatch(/started just now, so it has no request 1 yet\. Bodies are kept only for requests made after capture started/);
+
+    harness.signal("requests-body");
+    await expect.poll(async () => (await app.browser("get text #state")).text, { timeout: 15_000, interval: 250 }).toMatch(/got /);
+    // The page got every response whole, the long one past the cap too.
+    expect((await app.browser("get text #state")).text).toBe('✓ get text #state\ngot {"items": [1, 2, 3]} and 100000 characters and 16 bytes');
+
+    const listed = await requestsUntil(app, "", /blob\.bin/);
+    // Reading a body keeps its size right: Firefox reports 0 for a response a filter reads.
+    expect(listed).toMatch(/^\d+ GET 200 fetch 21 B http:\/\/qbf\.test:\d+\/requests\/data\.json\?body$/m);
+    const idOf = (pattern: RegExp) => listed.match(new RegExp(`^(\\d+) \\w+ 200 fetch .*${pattern.source}$`, "m"))![1];
+
+    const json = await app.browser(`requests ${idOf(/data\.json\?body/)} --body`);
+    expect(json.isError).toBe(false);
+    expect(json.text).toMatch(/\nbody \(application\/json, 21 B\):\n\{"items": \[1, 2, 3\]\}\n?$/);
+
+    const long = await app.browser(`requests ${idOf(/upload-echo/)} --body`);
+    expect(long.text).toMatch(/\nbody \(text\/plain, cut: only the first 20\.0 kB of 97\.7 kB were kept\):\n(?:0123456789)+/);
+    expect(long.text).toMatch(/\n\[body cut at 20\.0 kB: QuickBrownFox keeps at most 20\.0 kB of a response body\]$/);
+    expect(long.text.length).toBeLessThan(25_000);
+
+    const binary = await app.browser(`requests ${idOf(/blob\.bin/)} --body`);
+    expect(binary.text).toMatch(/\nbody: application\/octet-stream, 16 B, not text, so not shown$/);
+
+    // Headers stay redacted with --body.
+    const signal = await app.browser(`requests ${idOf(/data\.json\?body/)} --body`);
+    expect(signal.text).toMatch(/^ {2}Cookie: \[redacted\]$/im);
+    expect(signal.text).not.toMatch(/c00kie-s3cret/);
   });
 
   it("works on the user's own tab under Read consent, and writes each call to the Audit log", async () => {

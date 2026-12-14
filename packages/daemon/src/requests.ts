@@ -1,19 +1,23 @@
 /**
  * `requests`: the requests the current tab made since capture of it started,
- * or one of them in full. The extension captures, redacts and filters; this
+ * or one of them in full, with its response body if asked. The extension
+ * captures, redacts and filters, and keeps bodies; this
  * checks the command line and writes the output.
  */
 import {
   ExtensionMethods,
+  MAX_BODY_BYTES,
   MAX_REQUEST_FILTER_CHARS,
   MAX_REQUESTS_LISTED,
   MAX_REQUESTS_PER_TAB,
+  MAX_TAB_BODY_BYTES,
   REQUEST_TYPES,
   type RequestDetail,
   type RequestFilter,
   type RequestsResult,
   type RequestSummary,
   type RequestType,
+  type ResponseBody,
 } from "@quickbrownfox/protocol";
 import { callTab, type CommandSpec } from "./commands.ts";
 import { ParseError } from "./parse.ts";
@@ -32,7 +36,8 @@ export const requests: CommandSpec = {
     "requests        the page's requests, oldest first, one per line: id, method, status, type, size, URL.\n" +
     "                The status is a number, pending, failed (with Firefox's reason) or a redirect (→ where).\n" +
     `                At most the newest ${MAX_REQUESTS_LISTED} that match are shown.\n` +
-    "requests <id>   one request in full: its status line, size, and request and response headers.\n\n" +
+    "requests <id>   one request in full: its status line, size, and request and response headers.\n" +
+    "requests <id> --body   the same, and its response body after them.\n\n" +
     "Capture of a tab starts the first time a Session asks for its requests: requests made before that\n" +
     "are not known, and the first call says capture has just started. Run the step that makes the\n" +
     "requests, then `requests` again. The list holds the current page's requests only: loading another\n" +
@@ -40,6 +45,10 @@ export const requests: CommandSpec = {
     "Firefox reports fetch() and XMLHttpRequest alike: both are type fetch, and --type xhr means fetch.\n" +
     "Capture is the tab's: every Session that may read the page sees the same requests.\n" +
     "Cookie, Authorization and Set-Cookie header values are always redacted.\n" +
+    "Response bodies are read as they arrive, and the page gets them unchanged. Only text-like bodies are\n" +
+    `kept (JSON, HTML, text, JavaScript, XML), at most the first ${formatSize(MAX_BODY_BYTES)} of each, and the newest\n` +
+    `${formatSize(MAX_TAB_BODY_BYTES)} of a tab's: any other body is described by its type and size. Requests made\n` +
+    "before capture started have no body.\n" +
     "Needs the user's Read consent for the page's Site, and works on the user's own tabs too. Requests\n" +
     "made in a frame from another Site show only under that Site's own Read consent; the rest are counted.",
   args: [{ name: "id" }],
@@ -48,8 +57,12 @@ export const requests: CommandSpec = {
     { name: "type", value: "<type>", summary: `only one type: ${TYPE_WORDS.join(", ")}` },
     { name: "method", value: "<method>", summary: "only one method, such as POST" },
     { name: "url", value: "<text>", summary: "only URLs that contain the text, any case" },
+    { name: "body", summary: "with an id: show the response body too" },
   ],
   check({ args: [id], flags }) {
+    if (id === undefined && flags.body !== undefined) {
+      throw new ParseError("requests --body: give a request id, as in `requests 3 --body`. Run `requests` for the ids.");
+    }
     if (id !== undefined) {
       if (!/^[1-9]\d{0,14}$/.test(id)) throw new ParseError(`requests: "${id}" is not a request id. Run \`requests\` for the ids.`);
       if (FILTER_FLAGS.some((f) => flags[f] !== undefined)) throw new ParseError("requests <id>: takes no filters. Run `help requests` for usage.");
@@ -67,15 +80,20 @@ export const requests: CommandSpec = {
   async run({ engine }, { args: [id], flags }) {
     const tabId = engine.session.requireTab();
     if (id !== undefined) {
-      const result = await callTab<RequestsResult>(engine, ExtensionMethods.requests, { tabId, id: Number(id) });
+      const body = flags.body !== undefined;
+      const result = await callTab<RequestsResult>(engine, ExtensionMethods.requests, { tabId, id: Number(id), ...(body ? { body: true } : {}) });
       if (result.kind !== "request" || !result.request) {
         throw new Error(
           result.started
-            ? `capture of this tab's requests started just now, so it has no request ${id} yet. Run \`requests\` after the page makes some.`
+            ? `capture of this tab's requests started just now, so it has no request ${id} yet.` +
+                (body ? " Bodies are kept only for requests made after capture started: run the step that makes the request again." : "") +
+                " Run `requests` after the page makes some."
             : `this page has no request ${id}. Run \`requests\` for the ids: loading another page starts the list afresh.`,
         );
       }
-      return describeRequest(result.request);
+      const lines = [describeRequest(result.request)];
+      if (result.request.body) lines.push(...describeBody(result.request.body, result.request));
+      return lines.join("\n");
     }
     const filter = filterOf(flags);
     const result = await callTab<RequestsResult>(engine, ExtensionMethods.requests, {
@@ -165,6 +183,39 @@ function describeRequest(r: RequestDetail): string {
     lines.push(`${label}:`, ...headers.map((h) => `  ${h.name}: ${h.value}`));
   }
   return lines.join("\n");
+}
+
+function describeBody(body: ResponseBody, r: RequestDetail): string[] {
+  switch (body.kind) {
+    case "text": {
+      if (!body.truncated) return [`body (${body.mimeType}, ${formatSize(body.bytes)}):`, body.text];
+      const of = r.size !== undefined && r.size > body.bytes ? ` of ${formatSize(r.size)}` : "";
+      return [
+        `body (${body.mimeType}, cut: only the first ${formatSize(body.bytes)}${of} were kept):`,
+        body.text,
+        `[body cut at ${formatSize(body.bytes)}: QuickBrownFox keeps at most ${formatSize(MAX_BODY_BYTES)} of a response body]`,
+      ];
+    }
+    case "binary": {
+      const size = r.size !== undefined ? `, ${formatSize(r.size)}` : "";
+      return [body.mimeType !== undefined ? `body: ${body.mimeType}${size}, not text, so not shown` : `body: no Content-Type${size}, so not shown`];
+    }
+    case "empty":
+      return ["body: empty"];
+    case "none":
+      switch (body.reason) {
+        case "pending":
+          return [`body: still arriving. Run \`requests ${r.id} --body\` again once the request is done.`];
+        case "redirected":
+          return ["body: none, the response was a redirect. The next hop is a request of its own."];
+        case "failed":
+          return ["body: none, the request failed."];
+        case "let-go":
+          return [`body: let go, this tab keeps at most ${formatSize(MAX_TAB_BODY_BYTES)} of response bodies, the newest.`];
+        case "unreadable":
+          return ["body: not readable, Firefox did not let QuickBrownFox read it as it arrived."];
+      }
+  }
 }
 
 function formatSize(bytes: number): string {

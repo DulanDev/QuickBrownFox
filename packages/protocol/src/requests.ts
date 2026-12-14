@@ -55,6 +55,8 @@ export interface RequestsParams extends TabParams {
   /** One request, by the id the list shows; the list if left out. */
   id?: number;
   filter?: RequestFilter;
+  /** With an id: include the response body, as far as it was kept. */
+  body?: boolean;
 }
 
 /** An HTTP header. Cookie, Authorization and Set-Cookie values always read `[redacted]`. */
@@ -93,7 +95,46 @@ export interface RequestDetail extends RequestSummary {
   requestHeaders?: RequestHeader[];
   /** Once they arrived. */
   responseHeaders?: RequestHeader[];
+  /** The response body, only when asked for. */
+  body?: ResponseBody;
 }
+
+/**
+ * A response body, as the extension kept it while it streamed. Only text-like
+ * bodies (JSON, HTML, text, JavaScript, XML) are kept, at most
+ * MAX_BODY_BYTES of each; others are described.
+ */
+export type ResponseBody =
+  | {
+      kind: "text";
+      /** The body's media type, such as `application/json`. */
+      mimeType: string;
+      text: string;
+      /** The bytes kept: at most MAX_BODY_BYTES. */
+      bytes: number;
+      /** The body was longer than MAX_BODY_BYTES: only its start was kept. */
+      truncated: boolean;
+    }
+  /** Not text: only its media type is told, if it had one. The request's `size` is its size. */
+  | { kind: "binary"; mimeType?: string }
+  /** The response had no body at all, such as a 204 or a HEAD. */
+  | { kind: "empty" }
+  | { kind: "none"; reason: BodyAbsence };
+
+/**
+ * Why a request has no body to show.
+ * - pending: it is still arriving.
+ * - redirected: the response was a redirect; its next hop is a request of its own.
+ * - failed: no response came.
+ * - let-go: the tab kept more than MAX_TAB_BODY_BYTES of bodies, so the oldest were let go.
+ * - unreadable: Firefox did not let the extension read it, such as a response a service worker made.
+ */
+export type BodyAbsence = "pending" | "redirected" | "failed" | "let-go" | "unreadable";
+
+/** The most bytes of one response body the extension keeps. */
+export const MAX_BODY_BYTES = 20 * 1024;
+/** The most bytes of response bodies the extension keeps for one tab: the oldest go first past it. */
+export const MAX_TAB_BODY_BYTES = 2 * 1024 * 1024;
 
 export type RequestsResult =
   | {
