@@ -19,11 +19,15 @@ export type PopupRequest =
   | { type: "audit" }
   | { type: "stop-state" }
   | { type: "stop" }
-  | { type: "resume" };
+  | { type: "resume" }
+  | { type: "eval-state" }
+  /** The user turned `eval` on, past its warning, or off. */
+  | { type: "set-eval"; on: boolean };
 
 /** What the background page tells an open popup. */
 export type PopupNotice =
   | { type: "status-changed"; status: LinkStatus }
   | { type: "consent-changed"; consent: ConsentView }
   | { type: "audit-changed" }
-  | { type: "stop-changed"; stopped: boolean };
+  | { type: "stop-changed"; stopped: boolean }
+  | { type: "eval-changed"; on: boolean };

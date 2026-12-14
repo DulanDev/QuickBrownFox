@@ -37,6 +37,8 @@ export interface PolicyState {
   readAnySite?: boolean;
   /** The user pressed Stop and has not pressed Resume: every request is refused. Off if unset. */
   stopped?: boolean;
+  /** The user turned on `eval` in the popup, past its warning. Off if unset. */
+  evalOn?: boolean;
 }
 
 /** A tab as the policy sees it. */
@@ -91,7 +93,9 @@ export type PolicyRequest =
   /** Act on the content of a frame in the page, which needs its own Site's Interact consent (ADR 0006). */
   | { action: "interact-frame"; session: SessionFacts; tab: TabFacts; frame: { url: string } }
   /** Download `url` from an agent tab: under Interact consent for the URL's own Site, whatever page the tab shows. */
-  | { action: "download"; session: SessionFacts; tab: TabFacts; url: string };
+  | { action: "download"; session: SessionFacts; tab: TabFacts; url: string }
+  /** Run a script in the page (`eval`): only while the user has it on, then as `interact`. */
+  | { action: "eval"; session: SessionFacts; tab: TabFacts };
 
 export type ErrorCode = (typeof ErrorCodes)[keyof typeof ErrorCodes];
 
@@ -211,8 +215,17 @@ export function decide(state: PolicyState, request: PolicyRequest): Decision {
       if (!notAgent.allow) return notAgent;
       return requireConsent(state, "interact", request.session, request.url);
     }
+    case "eval":
+      // Before consent: a call that can't run must not ask the user for any.
+      if (state.evalOn !== true) return refuse(ErrorCodes.evalOff, EVAL_OFF_MESSAGE);
+      return decide(state, { action: "interact", session: request.session, tab: request.tab });
   }
 }
+
+/** How `eval` fails while it is off: the agent can't turn it on, only the user can. */
+export const EVAL_OFF_MESSAGE =
+  "eval is off. Ask the user to turn on eval in the QuickBrownFox popup (they click the QuickBrownFox button " +
+  "in the Firefox toolbar), if they want this agent to run scripts in pages. Until then, use the other commands.";
 
 /**
  * Reading needs the user's Read consent for the page's (or the frame's) Site,

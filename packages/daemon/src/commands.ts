@@ -43,6 +43,10 @@ import {
   isDownloadMs,
   MAX_DOWNLOAD_MS,
   type DownloadResult,
+  MAX_EVAL_SCRIPT_CHARS,
+  MAX_EVAL_WAIT_MS,
+  MAX_EVAL_RESULT_CHARS,
+  type EvalResult,
 } from "@quickbrownfox/protocol";
 import { ParseError, unknownCommand, type CommandShape, type FlagSpec, type ParsedCommand } from "./parse.ts";
 import type { Session } from "./session.ts";
@@ -581,6 +585,44 @@ const dialog: CommandSpec = {
     await callTab(engine, ExtensionMethods.dialog, { tabId, accept, ...(text !== undefined ? { text } : {}) });
     const how = !accept ? "dismissed" : text === undefined ? "accepted" : "accepted, a prompt with the given text";
     return `the next dialog in tab ${tabId} will be ${how}.`;
+  },
+};
+
+const evaluate: CommandSpec = {
+  name: "eval",
+  summary: "Run a script in the current tab's page and show its result as JSON. Off until the user turns it on.",
+  details:
+    'eval "document.title"                      the value of an expression.\n' +
+    'eval "const n = items.length; n * 2"       statements: the value of the last one.\n' +
+    "eval \"fetch('/api/me').then(r => r.json())\"  a promise: its value once it settles.\n" +
+    "The script runs in the page's own context, in its top frame: it sees the page's own variables and can\n" +
+    "do anything the page's own scripts can. Write it on one line, quoted; to use await, wrap it in\n" +
+    "`(async () => { ... })()`. The result shows as JSON. A value JSON can't hold, such as undefined, a\n" +
+    "function, an element or an object that refers to itself, is described instead. A promise is waited for,\n" +
+    `up to ${MAX_EVAL_WAIT_MS / 1000} s. An error the script throws, or a promise that rejects, fails the step with that error.\n` +
+    `A result longer than ${MAX_EVAL_RESULT_CHARS.toLocaleString("en-US")} characters is cut. ` +
+    `A script is at most ${MAX_EVAL_SCRIPT_CHARS.toLocaleString("en-US")} characters.\n` +
+    "A page whose Content Security Policy forbids eval refuses it: use the other commands there.\n\n" +
+    "eval is off until the user turns it on in the QuickBrownFox popup, and fails with EVAL_OFF until then:\n" +
+    "ask the user, and use the other commands meanwhile. Prefer them anyway: they wait for elements and\n" +
+    "check what they act on. Even when eval is on, it works only in this Session's own agent tabs, under\n" +
+    "the user's Interact consent for the page's Site. Stop fails the step at once, but a script already\n" +
+    "running in the page goes on. The user's audit log records a short hash of the script, never the\n" +
+    "script itself, nor the text of an error it threw.",
+  args: [{ name: "script", required: true }],
+  check({ args: [script] }) {
+    if (script!.trim() === "") throw new ParseError("eval: the script is empty. Run `help eval` for usage.");
+    if (script!.length > MAX_EVAL_SCRIPT_CHARS) {
+      throw new ParseError(`eval: the script is longer than ${MAX_EVAL_SCRIPT_CHARS.toLocaleString("en-US")} characters. Run \`help eval\` for usage.`);
+    }
+  },
+  async run({ engine }, { args: [script] }) {
+    const tabId = engine.session.requireTab();
+    const result = await callTab<EvalResult>(engine, ExtensionMethods.evaluate, { tabId, script });
+    const shown = "json" in result ? result.json : result.described;
+    const text = "json" in result ? shown : `[not JSON: ${shown}]`;
+    if (result.cutFrom === undefined) return text;
+    return `${text}\n[result cut at ${shown.length.toLocaleString("en-US")} of ${result.cutFrom.toLocaleString("en-US")} characters]`;
   },
 };
 
@@ -1162,5 +1204,6 @@ export const COMMANDS: Registry = createRegistry([
   screenshot,
   tab,
   requests,
+  evaluate,
   consoleCommand,
 ]);

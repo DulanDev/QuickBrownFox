@@ -203,3 +203,41 @@ describe("describeResult", () => {
     expect(describeResult(result)).toBe(words);
   });
 });
+
+describe("describeCall: eval", () => {
+  const secret = "fetch('/api', { headers: { Authorization: 'Bearer sk-live-1234' } })";
+
+  it("names a script by a short hash, never by the script", () => {
+    const command = describeCall("page.eval", { tabId: 1, script: secret });
+    expect(command).toMatch(/^eval \(script [0-9a-f]{8}\)$/);
+    expect(command).not.toContain("sk-live");
+    expect(command).not.toContain("fetch");
+  });
+
+  it("gives the same script the same hash, and another script another", () => {
+    const hash = (script: string) => describeCall("page.eval", { script });
+    expect(hash(secret)).toBe(hash(secret));
+    expect(hash("document.title")).not.toBe(hash(secret));
+    expect(hash("document.title")).not.toBe(hash("document.titlf"));
+  });
+
+  it("shows ? for a script that is not text", () => {
+    expect(describeCall("page.eval", { script: 42 })).toBe("eval ?");
+  });
+});
+
+describe("entryFor: eval", () => {
+  const script = "sk_live_abc + leak()";
+  const call = { time: NOW, session, method: "page.eval", params: { session, tabId: 3, script }, site: "qbf.test" };
+
+  it("keeps no text of the error a script threw, which may repeat the script", () => {
+    const thrown = new RpcError(ErrorCodes.scriptError, "the script threw ReferenceError: sk_live_abc is not defined");
+    const { result } = entryFor(call, thrown);
+    expect(result).toEqual({ ok: false, code: "SCRIPT_ERROR", reason: "the script threw an error, whose text the log does not keep." });
+  });
+
+  it("never keeps the script in another reason", () => {
+    const { result } = entryFor(call, new Error(`odd: ${script}`));
+    expect(JSON.stringify(result)).not.toContain("sk_live_abc");
+  });
+});

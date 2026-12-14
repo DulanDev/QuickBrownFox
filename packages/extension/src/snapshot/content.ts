@@ -13,6 +13,7 @@ import type { FrameSlot, FrameSnapshot } from "../frames.ts";
 import type { Region } from "../screenshot.ts";
 import { isVisible, perform, pressFocused, scrollIntoView, scrollPage, scrollWithin, type ActionFailure, type ActionSpec, type ScrollFailure } from "./actions.ts";
 import { drag } from "./drag.ts";
+import { evaluateInPage, type EvalAnswer } from "./evaluate.ts";
 import { findMatches, formatElementMatch, formatMatch, narrowTo, nodeElements, normalizeQuery } from "./find.ts";
 import { locate, textOf } from "./locate.ts";
 import { compactOutline, formatOutline, keepInteractive, limitDepth, type OutlineChild } from "./outline.ts";
@@ -128,6 +129,8 @@ export interface PageEngine {
   frameNumbers(frameIds: number[]): string[];
   /** In the top frame: the id of the frame with that number, or null if no frame has it. */
   frameId(number: string): number | null;
+  /** Run a script in the page's own context, waiting up to `waitMs` for a promise it gives, and describe its result. */
+  evaluate(arg: { script: string; waitMs: number; max: number }): Promise<EvalAnswer>;
 }
 
 declare global {
@@ -193,6 +196,7 @@ if (globalThis.qbfPage === undefined) {
   };
 
   globalThis.qbfPage = {
+    evaluate: evaluateInPage,
     snapshot({ interactive, depth, prefix = "" }) {
       let outline = compactOutline(walkDocument(document));
       if (interactive) outline = keepInteractive(outline);
