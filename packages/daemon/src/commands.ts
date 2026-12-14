@@ -471,6 +471,37 @@ const hover = pointerAction(
     "            element need not be enabled.",
 );
 
+const drag: CommandSpec = {
+  name: "drag",
+  summary: "Drag one element onto another, for drag-and-drop UIs such as boards and sortable lists.",
+  details:
+    "drag e3 e9   presses the mouse on e3, moves it onto e9 and lets go there, as a user's drag would.\n" +
+    "             If e3 or an element around it is draggable (HTML drag and drop), the page gets\n" +
+    "             dragstart, drag, dragenter and dragover on e9, drop if it accepts the drop, then dragend,\n" +
+    "             all sharing one DataTransfer. Otherwise the pointer and mouse move in steps from e3 to\n" +
+    "             e9 and are released there, for lists sorted with pointer events. Both ends must be in\n" +
+    "             the same frame.\n\n" +
+    "Both ends get the checks a click makes, and the drop target is scrolled into view while the button\n" +
+    "is held. While either is hidden, disabled or covered, it tries again for up to 3 s, then fails with\n" +
+    "NOT_VISIBLE, DISABLED or COVERED, naming the end at fault.\n\n" +
+    "The events are synthetic: UIs that need trusted input, or that read the pointer's position some\n" +
+    "other way, won't respond. Check the page afterwards with `snapshot`.\n\n" +
+    `${ACTION_RULES}\n\n${AFTER_ACTION_HELP}\n\n${SEE_TARGETS}`,
+  args: [
+    { name: "source", required: true },
+    { name: "target", required: true },
+  ],
+  check({ args: [source, target] }) {
+    checkTarget("drag", source!);
+    checkTarget("drag", target!);
+  },
+  async run({ engine }, { args: [source, target] }) {
+    const tabId = engine.session.requireTab();
+    const params = { tabId, target: toTarget(engine.session, tabId, source!), to: toTarget(engine.session, tabId, target!) };
+    return describeSideEffects(await callTab<ActionResult>(engine, ExtensionMethods.drag, params));
+  },
+};
+
 /** The lines an action's step adds for what it set off: a navigation, and tabs the page opened. */
 function describeSideEffects({ navigation, opened, dialogs }: ActionResult): string {
   const lines: string[] = [];
@@ -1012,6 +1043,7 @@ export const COMMANDS: Registry = createRegistry([
   click,
   dblclick,
   hover,
+  drag,
   select,
   setChecked(true),
   setChecked(false),

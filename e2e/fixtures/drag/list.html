@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Sortable list</title>
+    <style>
+      li { border: 1px solid; margin: 0.25em 0; padding: 0.5em; width: 12em; user-select: none; list-style: none; }
+      li.dragging { opacity: 0.5; }
+    </style>
+  </head>
+  <body>
+    <h1>Sortable list</h1>
+    <p id="status">Not sorted</p>
+    <!-- Sorted with pointer events only: no HTML drag and drop. -->
+    <ul id="list" aria-label="Tasks">
+      <li>Alpha</li>
+      <li>Bravo</li>
+      <li>Charlie</li>
+      <li>Delta</li>
+    </ul>
+    <script>
+      const list = document.getElementById("list");
+      const status = document.getElementById("status");
+      let dragging = null;
+      let moves = 0;
+      list.addEventListener("pointerdown", (event) => {
+        const item = event.target.closest("li");
+        if (item === null || event.button !== 0) return;
+        dragging = item;
+        moves = 0;
+        item.classList.add("dragging");
+        event.preventDefault();
+      });
+      document.addEventListener("pointermove", (event) => {
+        if (dragging !== null && event.buttons === 1) moves++;
+      });
+      document.addEventListener("pointerup", (event) => {
+        if (dragging === null) return;
+        const item = dragging;
+        dragging = null;
+        item.classList.remove("dragging");
+        const over = event.target.closest?.("li");
+        if (over === null || over === undefined || over === item || moves === 0) return;
+        const items = [...list.children];
+        // Moving down puts the item after the one it was dropped on; moving up, before it.
+        if (items.indexOf(item) < items.indexOf(over)) over.after(item);
+        else over.before(item);
+        status.textContent = `Order: ${[...list.children].map((li) => li.textContent).join(", ")}`;
+      });
+      document.addEventListener("dragstart", () => {
+        status.textContent = "HTML drag and drop started";
+      });
+    </script>
+  </body>
+</html>
