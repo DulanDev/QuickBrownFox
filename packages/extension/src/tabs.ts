@@ -14,6 +14,7 @@ import {
   type ActionResult,
   type CheckParams,
   type ClickParams,
+  type DragParams,
   isSelectOptions,
   isTypedText,
   MAX_TYPED_CHARS,
@@ -434,6 +435,43 @@ export class AgentTabs {
         watch();
         return runInFrame(tabId, frame.frameId, frame.url, "act", { ...spec, target: t });
       });
+    });
+  }
+
+  /**
+   * Drags what `target` names onto what `to` names, as `act` does a click:
+   * in one of the Session's agent tabs, under Interact consent for both ends,
+   * waiting while either is hidden, disabled or covered. Both must be in one frame.
+   */
+  async drag({ session, tabId, target, to }: DragParams): Promise<ActionResult> {
+    checkTarget(target);
+    checkTarget(to);
+    return this.withSideEffects(session, tabId, async (watch) => {
+      const started = Date.now();
+      const { answer, waitedMs } = await this.untilActionable(async (): Promise<PageAnswer<true>> => {
+        const dragged = await this.readTarget(session, tabId, target, "interact", async (frame, source): Promise<PageAnswer<true> | undefined> => {
+          const found = await this.readTarget(session, tabId, to, "interact", async (dropFrame, t) => ({ ok: { frameId: dropFrame.frameId, target: t } }));
+          if ("failed" in found) return { ...found, end: "target" } as PageAnswer<true>;
+          if (found.ok.frameId !== frame.frameId) {
+            throw new RpcError(
+              ErrorCodes.badTarget,
+              `${describeTarget(target)} and ${describeTarget(to)} are in different frames: drag works only within one frame.`,
+            );
+          }
+          // Ask again right before acting, as `onTarget` does.
+          enforce(await this.check(session, { action: "interact", tab: await requireTab(tabId) }));
+          watch();
+          const acted = await runInFrame(tabId, frame.frameId, frame.url, "drag", { target: source, to: found.ok.target });
+          if (acted === undefined && frame.frameId !== 0) throw frameSilent(describeTarget(target));
+          return acted;
+        });
+        // `readTarget` names the source in a failure: one about the drop target names that.
+        const named = "end" in dragged && dragged.end === "target" ? { ...dragged, target: describeTarget(to) } : dragged;
+        // A drag that failed once begun is not tried again: the page saw it start.
+        if ("late" in named && named.late === true) answered(named, Date.now() - started);
+        return named;
+      });
+      answered(answer, waitedMs);
     });
   }
 

@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Board</title>
+    <style>
+      .board { display: flex; gap: 1em; }
+      .column { width: 12em; min-height: 8em; border: 1px solid; padding: 0.5em; }
+      .card { border: 1px solid; margin: 0.25em 0; padding: 0.25em; background: #fff; }
+      .cover { position: relative; }
+      #overlay { position: absolute; inset: 0; background: #eee; }
+      /* Far below, so dragging to it scrolls it into view. */
+      #later { margin-top: 2000px; }
+    </style>
+  </head>
+  <body>
+    <h1>Board</h1>
+    <p id="status">Nothing moved</p>
+    <p id="effect">No drag ended</p>
+    <button id="hide" onclick="document.getElementById('ghost').hidden = true">Hide the vanishing card</button>
+    <!-- Cards move only by HTML drag and drop: the page ignores pointer and mouse events. -->
+    <div class="board">
+      <section class="column" id="todo" aria-label="To do">
+        <h2>To do</h2>
+        <div class="card" id="write" draggable="true">Write the spec</div>
+        <div class="card" id="test" draggable="true">Test the drag</div>
+        <div class="card" id="locked" draggable="true" aria-disabled="true">Locked card</div>
+        <div class="card" id="ghost" draggable="true">Vanishing card</div>
+      </section>
+      <section class="column" id="doing" aria-label="Doing">
+        <h2>Doing</h2>
+      </section>
+      <section class="column" id="done" aria-label="Done">
+        <h2>Done</h2>
+      </section>
+      <div class="cover">
+        <section class="column" id="archive" aria-label="Archive">
+          <h2>Archive</h2>
+        </section>
+        <div id="overlay" aria-label="Archive closed"></div>
+      </div>
+    </div>
+    <section class="column" id="later" aria-label="Later">
+      <h2>Later</h2>
+    </section>
+    <script>
+      const status = document.getElementById("status");
+      for (const card of document.querySelectorAll(".card")) {
+        card.addEventListener("dragstart", (event) => {
+          event.dataTransfer.setData("text/plain", card.id);
+          event.dataTransfer.effectAllowed = "move";
+        });
+        card.addEventListener("dragend", (event) => {
+          document.getElementById("effect").textContent = `Drag ended: ${event.dataTransfer.dropEffect}`;
+        });
+      }
+      for (const column of document.querySelectorAll(".column")) {
+        column.addEventListener("dragover", (event) => event.preventDefault());
+        column.addEventListener("drop", (event) => {
+          event.preventDefault();
+          // The card comes from the DataTransfer that dragstart filled: only a shared one carries it.
+          const card = document.getElementById(event.dataTransfer.getData("text/plain"));
+          if (card === null) {
+            status.textContent = "Dropped nothing";
+            return;
+          }
+          column.append(card);
+          status.textContent = `Moved ${card.textContent} to ${column.getAttribute("aria-label")}`;
+        });
+      }
+    </script>
+  </body>
+</html>

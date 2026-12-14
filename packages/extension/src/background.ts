@@ -47,6 +47,7 @@ const agentCalls: RpcHandlers = {
   [ExtensionMethods.click]: (params) => tabs.act(params, { action: "click" }),
   [ExtensionMethods.dblclick]: (params) => tabs.act(params, { action: "dblclick" }),
   [ExtensionMethods.hover]: (params) => tabs.act(params, { action: "hover" }),
+  [ExtensionMethods.drag]: (params) => tabs.drag(params),
   [ExtensionMethods.select]: (params) => tabs.select(params),
   [ExtensionMethods.check]: (params) => tabs.setChecked(params),
   [ExtensionMethods.scroll]: (params) => tabs.scroll(params),

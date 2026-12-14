@@ -76,6 +76,8 @@ export function describeCall(method: string, params: unknown): string {
       return `dblclick ${describeTarget(p.target)}`;
     case ExtensionMethods.hover:
       return `hover ${describeTarget(p.target)}`;
+    case ExtensionMethods.drag:
+      return `drag ${describeTarget(p.target)} ${describeTarget(p.to)}`;
     case ExtensionMethods.select: {
       // The options are the agent's choice among the page's own, not typed text: only how many is kept.
       const count = Array.isArray(p.options) ? p.options.length : 0;

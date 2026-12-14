@@ -29,6 +29,8 @@ export const ExtensionMethods = {
   dblclick: "page.dblclick",
   /** As `click`, but only moves the pointer onto the element; it need not be enabled. */
   hover: "page.hover",
+  /** Drag one element onto another, in one frame, with pointer, mouse and HTML drag-and-drop events; both ends are checked and consented as for `click`. */
+  drag: "page.drag",
   /** Choose options in a `<select>` by value or label, as `click` checks and consents it. */
   select: "page.select",
   /** Bring a checkbox, radio or switch to a state by clicking it, unless it is there already, as `click` checks and consents it. */
@@ -300,6 +302,11 @@ export type ActionNavigation =
   /** The policy will not let the agent know where the tab went, such as to a Blocked site: only its Site, if it has one. */
   | { state: "hidden"; site?: string };
 
+/** `drag`: `target` is the element dragged, `to` the one it is dropped on. */
+export interface DragParams extends ClickParams {
+  to: Target;
+}
+
 export interface SelectParams extends ClickParams {
   /** The options to choose, each by its value or label: one for a single select. */
   options: string[];
@@ -509,6 +516,7 @@ export const METHOD_TIMEOUTS: Record<string, number> = {
   [ExtensionMethods.click]: DEFAULT_TIMEOUT_MS + ACTION_LOAD_WAIT_MS,
   [ExtensionMethods.dblclick]: DEFAULT_TIMEOUT_MS + ACTION_LOAD_WAIT_MS,
   [ExtensionMethods.hover]: DEFAULT_TIMEOUT_MS + ACTION_LOAD_WAIT_MS,
+  [ExtensionMethods.drag]: DEFAULT_TIMEOUT_MS + ACTION_LOAD_WAIT_MS,
   [ExtensionMethods.select]: DEFAULT_TIMEOUT_MS + ACTION_LOAD_WAIT_MS,
   [ExtensionMethods.check]: DEFAULT_TIMEOUT_MS + ACTION_LOAD_WAIT_MS,
   // Finding the target, which may wait for it to show.

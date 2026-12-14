@@ -44,6 +44,8 @@ describe("describeCall", () => {
     ["page.click", { session, tabId: 3, target: { kind: "nonsense" } }, "click ?"],
     ["page.dblclick", { session, tabId: 3, target: { kind: "ref", ref: "e7", document: "d1" } }, "dblclick e7"],
     ["page.hover", { session, tabId: 3, target: { kind: "css", selector: "#menu" } }, "hover #menu"],
+    ["page.drag", { session, tabId: 3, target: { kind: "ref", ref: "e3", document: "d1" }, to: { kind: "css", selector: "#done" } }, "drag e3 #done"],
+    ["page.drag", { session, tabId: 3, target: { kind: "ref", ref: "e3", document: "d1" }, to: "x" }, "drag e3 ?"],
     ["page.select", { session, tabId: 3, target: { kind: "ref", ref: "e2", document: "d1" }, options: ["Red", "Blue"] }, "select e2 (2 options)"],
     ["page.check", { session, tabId: 3, target: { kind: "ref", ref: "e4", document: "d1" }, checked: true }, "check e4"],
     ["page.check", { session, tabId: 3, target: { kind: "ref", ref: "e4", document: "d1" }, checked: false }, "uncheck e4"],
