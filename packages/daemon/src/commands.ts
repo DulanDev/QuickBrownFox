@@ -18,6 +18,9 @@ import {
   parseKey,
   RpcError,
   type ScrollResult,
+  type ScreenshotResult,
+  MAX_SCREENSHOT_SIDE,
+  MIN_SCREENSHOT_SCALE,
   type WaitResult,
   type HistoryAction,
   type ListedTab,
@@ -26,6 +29,7 @@ import {
   type FindResult,
   type AmbiguousTargetData,
   type ActionResult,
+  type DialogReport,
   type CountResult,
   type TabInfo,
   type SnapshotResult,
@@ -36,6 +40,7 @@ import {
 import { ParseError, unknownCommand, type CommandShape, type FlagSpec, type ParsedCommand } from "./parse.ts";
 import type { Session } from "./session.ts";
 import { checkTarget, SEE_TARGETS, TARGETS_HELP, toTarget } from "./target.ts";
+import { requests } from "./requests.ts";
 
 export interface EngineContext {
   /**
@@ -58,8 +63,23 @@ export interface CommandSpec extends CommandShape {
   summary: string;
   /** More detail for `help <command>`, if the usage line and flags aren't enough. */
   details?: string;
-  /** Does the step. Returns its output, if any. Throws to fail the step. */
-  run(context: RunContext, command: ParsedCommand): Promise<string | void>;
+  /** Does the step. Returns its output, if any, maybe with an image. Throws to fail the step. */
+  run(context: RunContext, command: ParsedCommand): Promise<string | void | StepOutput>;
+}
+
+/** The most images one `browser` call sends: a step's image past these is left out, and its output says so. */
+export const MAX_CALL_IMAGES = 5;
+
+/** An image a step gives, base64-encoded, sent to the App after the text. */
+export interface StepImage {
+  data: string;
+  mimeType: string;
+}
+
+/** A step's output with an image: its text lines, and the image. */
+export interface StepOutput {
+  text?: string;
+  image: StepImage;
 }
 
 export type Registry = ReadonlyMap<string, CommandSpec>;
@@ -128,6 +148,12 @@ function quote(word: string): string {
   return `"${word.replace(/[\\"]/g, (c) => `\\${c}`)}"`;
 }
 
+/** What happens to dialogs in agent tabs: in the help of `dialog`, `goto` and every action. */
+const DIALOGS_HELP =
+  "A dialog the page opens in an agent tab (alert, confirm, prompt) never waits for a person: an alert is\n" +
+  "accepted, and a confirm or prompt dismissed, unless `dialog accept` or `dialog dismiss` queued an answer\n" +
+  'first. The step that set it off reports each one, such as `dialog: confirm "Delete it?" — dismissed`.';
+
 const OVERVIEW = [
   "Send one command per line. Steps run in order, and the call stops at the first error.",
   `A call starts no new step after ${MAX_CALL_MS / 60_000} minutes: send long work in several calls.`,
@@ -189,7 +215,8 @@ const goto: CommandSpec = {
   details:
     "The first goto opens a background tab in this Session's agent tab group; later ones reuse it.\n" +
     "A URL without a scheme gets https:// (http:// for localhost). about: pages, extension pages\n" +
-    "and the add-ons store are refused, and so are Sites the user blocked: don't ask the user about those.",
+    "and the add-ons store are refused, and so are Sites the user blocked: don't ask the user about those.\n\n" +
+    DIALOGS_HELP,
   args: [{ name: "url", required: true }],
   async run({ engine }, { args: [url] }) {
     const page = await callTab<TabInfo>(engine, ExtensionMethods.navigate, {
@@ -376,7 +403,8 @@ const AFTER_ACTION_HELP =
   "One opened later shows in `tab list`. A page that moves on only after a delay, such as a sign-in form\n" +
   "that checks the details first, may do so after the step ends, more so as Firefox slows timers in\n" +
   'background tabs: then the step says nothing of it, so use `wait --text "..."` or `wait <target>` for\n' +
-  "the page you expect.";
+  "the page you expect.\n\n" +
+  DIALOGS_HELP;
 
 /** For the actions that don't check what covers their element: a modal dialog still stops them. */
 const UNDER_MODAL =
@@ -475,7 +503,7 @@ const drag: CommandSpec = {
 };
 
 /** The lines an action's step adds for what it set off: a navigation, and tabs the page opened. */
-function describeSideEffects({ navigation, opened }: ActionResult): string {
+function describeSideEffects({ navigation, opened, dialogs }: ActionResult): string {
   const lines: string[] = [];
   switch (navigation?.state) {
     case "loaded":
@@ -492,8 +520,59 @@ function describeSideEffects({ navigation, opened }: ActionResult): string {
       break;
   }
   for (const tab of opened) lines.push(`opened ${describeTab(tab)}`);
+  lines.push(...describeDialogs(dialogs));
   return lines.join("\n");
 }
+
+/** One line per dialog the page opened, with its message if the agent may read it; never a prompt's answer. */
+function describeDialogs(dialogs: DialogReport[] | undefined): string[] {
+  return (dialogs ?? []).map(({ kind, message, site, answer, queued }) => {
+    const what =
+      message !== undefined
+        ? `${kind} ${JSON.stringify(message)}`
+        : `${kind}${site === undefined ? "" : ` on ${site}`}, whose text QuickBrownFox may not show`;
+    const how =
+      queued ? `${answer}, as queued`
+      : kind !== "alert" && answer === "dismissed" ? `${answer}, by default. Queue \`dialog accept\` before the step to accept it.`
+      : answer;
+    return `dialog: ${what} — ${how}`;
+  });
+}
+
+const DIALOG_ANSWERS = ["accept", "dismiss"] as const;
+
+const dialog: CommandSpec = {
+  name: "dialog",
+  summary: "Queue the answer for the next dialog (alert, confirm, prompt) in the current tab.",
+  details:
+    "dialog accept         the next dialog is accepted: a confirm returns true, a prompt its default text.\n" +
+    'dialog accept "text"  the same, and a prompt returns this text.\n' +
+    "dialog dismiss        the next dialog is dismissed: a confirm returns false, a prompt null.\n" +
+    "Queue the answer before the step that opens the dialog. It is used for one dialog only, the next one in\n" +
+    "the tab, in a page loaded later too; a later `dialog` replaces it. An answer is never given to a frame\n" +
+    "from a Site without the user's Interact consent: its dialogs get the defaults.\n\n" +
+    "The text is never echoed: not in the step's line, which shows `✓ dialog accept`, not in any error, and\n" +
+    "not in the user's audit log, nor in the reports of the dialogs it answers.\n\n" +
+    `${DIALOGS_HELP}\n\n` +
+    "Works only in this Session's own agent tabs, under the user's Interact consent for the page's Site.\n" +
+    "In the user's own tabs, dialogs show as usual, for the user to answer. A dialog that opens as a page\n" +
+    "starts loading may show as usual too: a confirm or prompt then waits for a person.",
+  args: [{ name: "answer", required: true }, { name: "text", secret: true }],
+  check({ args: [answer, text] }) {
+    if (!(DIALOG_ANSWERS as readonly string[]).includes(answer!)) {
+      throw new ParseError(`dialog: unknown answer "${answer}", expected accept or dismiss. Run \`help dialog\` for usage.`);
+    }
+    if (answer === "dismiss" && text !== undefined) throw new ParseError("dialog dismiss: takes no text. Run `help dialog` for usage.");
+    if (text !== undefined) checkTyped("dialog", text);
+  },
+  async run({ engine }, { args: [answer, text] }) {
+    const tabId = engine.session.requireTab();
+    const accept = answer === "accept";
+    await callTab(engine, ExtensionMethods.dialog, { tabId, accept, ...(text !== undefined ? { text } : {}) });
+    const how = !accept ? "dismissed" : text === undefined ? "accepted" : "accepted, a prompt with the given text";
+    return `the next dialog in tab ${tabId} will be ${how}.`;
+  },
+};
 
 const select: CommandSpec = {
   name: "select",
@@ -683,6 +762,57 @@ const wait: CommandSpec = {
   },
 };
 
+const screenshot: CommandSpec = {
+  name: "screenshot",
+  summary: "Take an image of what the tab shows, of one element, or of the whole page, sent with the reply.",
+  details:
+    "screenshot             the visible part of the current tab.\n" +
+    "screenshot e12         just that element, wherever it is on the page.\n" +
+    "screenshot --full      the whole page, as far as it scrolls.\n" +
+    "The image follows the reply's text, after a line such as `image of the whole page: 1,280×3,000 px, PNG`.\n" +
+    "The tab stays where it is, in the background or not, and nothing scrolls: a part of the page out of\n" +
+    "view is drawn as it is laid out, so content a page loads only as you scroll to it may be missing.\n" +
+    `An image is at most ${MAX_SCREENSHOT_SIDE.toLocaleString("en-US")} px on its longest side: a larger one is scaled down, to no less than ` +
+    `${MIN_SCREENSHOT_SCALE * 100}%,\n` +
+    "and a page too tall even then is cut at the bottom. An image too large to send is sent as JPEG,\n" +
+    "then scaled down further. The output says when it scaled or cut. One call sends at most " +
+    `${MAX_CALL_IMAGES} images.\n` +
+    "An element must be in the top frame: for one in a frame, take a screenshot of its iframe element.\n\n" +
+    "A screenshot only reads: it needs the user's Read consent for the page's Site, and works in any tab,\n" +
+    "not only agent tabs. The audit log records it, but never the image.\n\n" +
+    SEE_TARGETS,
+  args: [{ name: "target" }],
+  flags: [{ name: "full", summary: "the whole page, not only the visible part" }],
+  check({ args: [target], flags: { full } }) {
+    if (target !== undefined && full !== undefined) {
+      throw new ParseError("screenshot: --full takes no target: it draws the whole page. Run `help screenshot` for usage.");
+    }
+    if (target !== undefined) checkTarget("screenshot", target);
+  },
+  async run({ engine }, { args: [target], flags }) {
+    const tabId = engine.session.requireTab();
+    const shot = await callTab<ScreenshotResult>(engine, ExtensionMethods.screenshot, {
+      tabId,
+      ...(target !== undefined ? { target: toTarget(engine.session, tabId, target) } : {}),
+      ...(flags.full === true ? { full: true } : {}),
+    });
+    const what = target !== undefined ? target : flags.full === true ? "the whole page" : "the visible part of the tab";
+    const px = (n: number) => n.toLocaleString("en-US");
+    const lines = [`image of ${what}: ${px(shot.width)}×${px(shot.height)} px, ${shot.mimeType === "image/png" ? "PNG" : "JPEG"}`];
+    if (shot.cutAt !== undefined) {
+      lines.push(
+        `[cut to fit the size cap: shows the top ${px(shot.cutAt)} of ${px(shot.asked.height)} px. ` +
+          "Scroll down and take a screenshot, or take one of an element, to see the rest]",
+      );
+    }
+    if (shot.scale < 1) {
+      const whole = target !== undefined ? "the element" : flags.full === true ? "the page" : "the view";
+      lines.push(`[scaled to ${Math.round(shot.scale * 100)}% to fit the size cap: ${whole} is ${px(shot.asked.width)}×${px(shot.asked.height)} px]`);
+    }
+    return { text: lines.join("\n"), image: { data: shot.data, mimeType: shot.mimeType } };
+  },
+};
+
 /** What every command that types text says about it in its help. */
 const typedTextHelp = (name: string) =>
   `The text is never echoed: not in the step's line, which shows \`✓ ${name} e5\`, not in any error, and not\n` +
@@ -857,13 +987,13 @@ function describeTab(tab: ListedTab): string {
   return `tab ${tab.tabId}${marks.length ? ` (${marks.join(", ")})` : ""}: ${tab.title || "(no title)"} — ${tab.url}`;
 }
 
-/** The page after a navigation: its title, then its URL. */
+/** The page after a navigation: its title, then its URL, then the dialogs it opened while it loaded. */
 function describePage(page: TabInfo): string {
-  return `${page.title || "(no title)"}\n${page.url}`;
+  return [`${page.title || "(no title)"}`, page.url, ...describeDialogs(page.dialogs)].join("\n");
 }
 
 /** Call a method on the extension that acts on a tab or page, on behalf of the Session. */
-async function callTab<T>(engine: EngineContext, method: string, params: Record<string, unknown>): Promise<T> {
+export async function callTab<T>(engine: EngineContext, method: string, params: Record<string, unknown>): Promise<T> {
   const extension = engine.extension();
   if (!extension) throw notConnected(engine);
   try {
@@ -922,5 +1052,8 @@ export const COMMANDS: Registry = createRegistry([
   fill,
   type,
   press,
+  dialog,
+  screenshot,
   tab,
+  requests,
 ]);

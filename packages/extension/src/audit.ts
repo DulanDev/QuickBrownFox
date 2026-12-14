@@ -12,6 +12,7 @@ import {
   RpcError,
   describeTarget as writeTarget,
   isSnapshotDepth,
+  isRequestFilter,
   isTarget,
   parseKey,
   redact,
@@ -107,13 +108,37 @@ export function describeCall(method: string, params: unknown): string {
       const key = typeof p.key === "string" && parseKey(p.key) !== undefined ? p.key : "?";
       return p.target === undefined ? `press ${key}` : `press ${describeTarget(p.target)} ${key}`;
     }
+    case ExtensionMethods.screenshot:
+      // Never the image: only what was drawn.
+      return p.target !== undefined ? `screenshot ${describeTarget(p.target)}` : p.full === true ? "screenshot --full" : "screenshot";
     case ExtensionMethods.tabList:
       return typeof p.tabId === "number" ? `tab select ${p.tabId}` : "tab list";
     case ExtensionMethods.tabClose:
       return `tab close ${typeof p.tabId === "number" ? p.tabId : "?"}`;
+    case ExtensionMethods.requests:
+      return describeRequests(p);
+    case ExtensionMethods.dialog:
+      // Never a prompt's text: only that there was one.
+      if (p.accept !== true) return "dialog dismiss";
+      return p.text === undefined ? "dialog accept" : "dialog accept (with text)";
     default:
       return method;
   }
+}
+
+/**
+ * A `requests` call: the id, or the filters. The filters are the agent's own
+ * words, not text typed into a page, so they are kept as find's text is.
+ */
+function describeRequests(p: Record<string, unknown>): string {
+  if (typeof p.id === "number") return `requests ${p.id}`;
+  const words = ["requests"];
+  const filter = isRequestFilter(p.filter) ? p.filter : {};
+  if (filter.failed) words.push("--failed");
+  if (filter.type !== undefined) words.push(`--type ${filter.type}`);
+  if (filter.method !== undefined) words.push(`--method ${describeQuery(filter.method)}`);
+  if (filter.url !== undefined) words.push(`--url ${describeQuery(filter.url)}`);
+  return words.join(" ");
 }
 
 /** The longest find text an entry keeps. */

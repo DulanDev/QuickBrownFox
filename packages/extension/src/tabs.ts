@@ -32,6 +32,8 @@ import {
   MAX_WAIT_MS,
   type ScrollParams,
   type ScrollResult,
+  type ScreenshotParams,
+  type ScreenshotResult,
   type WaitParams,
   type WaitResult,
   type CountParams,
@@ -74,7 +76,9 @@ import {
 import type { ActionSpec } from "./snapshot/actions.ts";
 import type { FrameMatches, PageAnswer, PageEngine } from "./snapshot/content.ts";
 import { groupTitle } from "./group-title.ts";
-import { decide, isAgentTab, type Decision, type PolicyRequest, type PolicyState, type SessionFacts, type TabFacts } from "./policy.ts";
+import { captureWithinCap, planCapture, type Region } from "./screenshot.ts";
+import { decide, isAgentTab, siteOf, type Decision, type PolicyRequest, type PolicyState, type SessionFacts, type TabFacts } from "./policy.ts";
+import type { FrameAccess } from "./page-hooks.ts";
 import { ABORTED, onTabOpened, watchAction, type ActionWatch, type Observed, type OpenedTab } from "./side-effects.ts";
 
 /** The most page text one `page.text` call returns. */
@@ -206,6 +210,38 @@ export class AgentTabs {
     void this.consent.endAllSessions();
   }
 
+  /** Whether any live Session has agent tabs. */
+  hasSessions(): boolean {
+    return this.groups.size > 0;
+  }
+
+  /** Fails unless the Session may act on the tab: one of its agent tabs, under Interact consent for its Site. */
+  async requireInteract({ session, tabId }: TabParams): Promise<void> {
+    enforce(await this.check(session, { action: "interact", tab: await requireTab(tabId) }));
+  }
+
+  /**
+   * What the policy lets the Session that owns the tab do in one of its
+   * frames, asking the user for nothing; undefined if the tab is no live
+   * Session's agent tab. For the page hooks, which see a frame by its URL.
+   */
+  async frameAccess(tabId: number, frameId: number, url: string): Promise<FrameAccess | undefined> {
+    const tab = await getTab(tabId);
+    const sessionId = this.openerSession(tab);
+    if (tab === undefined || sessionId === undefined) return undefined;
+    const state = await this.consent.state();
+    const session = await this.sessionFacts({ id: sessionId, app: "" });
+    const facts = tabFacts(tab);
+    const allowed = (request: PolicyRequest) => decide(state, request).allow;
+    const top = frameId === 0;
+    return {
+      session: sessionId,
+      read: allowed(top ? { action: "read", session, tab: { ...facts, url } } : { action: "read-frame", session, tab: facts, frame: { url } }),
+      interact: allowed(top ? { action: "interact", session, tab: { ...facts, url } } : { action: "interact-frame", session, tab: facts, frame: { url } }),
+      ...(siteOf(url) !== undefined ? { site: siteOf(url)! } : {}),
+    };
+  }
+
   async navigate({ session, tabId, url }: NavigateParams): Promise<TabInfo> {
     enforce(await this.check(session, { action: "navigate", url }));
     // Reuse the current tab only while it is still one of this Session's agent tabs: once the
@@ -274,6 +310,23 @@ export class AgentTabs {
     return { tabs };
   }
 
+  /** The tab, once the policy lets the Session read its page: under Read consent for its Site, user tabs included. */
+  async requireRead(session: SessionRef, tabId: number): Promise<browser.tabs.Tab> {
+    const tab = await requireTab(tabId);
+    enforce(await this.check(session, { action: "read", tab }));
+    return tab;
+  }
+
+  /**
+   * Whether the Session may read a frame at `url` in the tab, under its own
+   * Site's Read consent (ADR 0006). Asks the user for nothing: a frame's
+   * requests are left out rather than turned into a consent request.
+   */
+  async mayReadFrame(session: SessionRef, tab: browser.tabs.Tab, url: string): Promise<boolean> {
+    const request: PolicyRequest = { action: "read-frame", session: await this.sessionFacts(session), tab: tabFacts(tab), frame: { url } };
+    return decide(await this.consent.state(), request).allow;
+  }
+
   /** Close one of the Session's agent tabs. Firefox removes the group with its last tab. */
   async close({ session, tabId }: TabParams): Promise<void> {
     const tab = await requireTab(tabId);
@@ -288,6 +341,43 @@ export class AgentTabs {
       target === undefined ? await this.readPage(session, tabId, "text", target) : await this.readTarget(session, tabId, target, "read", askFrame(tabId, "text")),
     );
     return capText(text, MAX_TEXT_CHARS);
+  }
+
+  /**
+   * An image of the tab's view, its whole page, or one element, under Read
+   * consent for its Site, within the size caps. `tabs.captureTab` draws a
+   * background tab without bringing it to the front, and draws parts of the
+   * page out of view, so nothing scrolls. An element must be in the top frame.
+   */
+  async screenshot({ session, tabId, target, full }: ScreenshotParams): Promise<ScreenshotResult> {
+    if (target !== undefined) checkTarget(target);
+    const inFrame = () =>
+      new RpcError(
+        ErrorCodes.wrongElement,
+        `${describeTarget(target!)} is inside a frame, and screenshot draws elements of the top frame only. Take a screenshot of the frame's iframe element instead.`,
+      );
+    // A frame's Ref is refused before its frame's consent is asked for: it could not be used.
+    if (target?.kind === "ref" && splitRef(target.ref).frame !== undefined) throw inFrame();
+    const { url } = await requireTab(tabId);
+    const answer =
+      target === undefined
+        ? await this.readPage(session, tabId, "region", { full: full === true })
+        : await this.readTarget(session, tabId, target, "read", (frame, t) => {
+            if (frame.frameId !== 0) throw inFrame();
+            return runInFrame(tabId, 0, frame.url, "region", { target: t });
+          });
+    if ("failed" in answer && answer.failed === "hidden") {
+      throw new RpcError(ErrorCodes.notVisible, `${answer.target} is not visible, so there is nothing to draw. Run \`snapshot\` to see what the page shows now.`);
+    }
+    const region: Region = answered(answer);
+    const plan = planCapture(region);
+    const image = await captureWithinCap((options) => browser.tabs.captureTab(tabId, options), plan);
+    // Never send an image of a page other than the one measured, or one the agent may not read now.
+    const after = await requireTab(tabId);
+    if (after.url !== url) throw pageChanged();
+    enforce(await this.check(session, { action: "read", tab: after }));
+    const askedHeight = Math.ceil(region.y + region.height) - plan.rect.y;
+    return { ...image, asked: { width: plan.rect.width, height: askedHeight }, ...(plan.cutAt !== undefined ? { cutAt: plan.cutAt } : {}) };
   }
 
   /** How many elements a target matches, under Read consent for its Site. */
