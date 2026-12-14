@@ -1,0 +1,18 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Payment frame</title>
+  </head>
+  <body>
+    <p>Payment</p>
+    <script>
+      // The test raises a signal; the frame then fetches.
+      async function poll() {
+        if ((await (await fetch("/signal/requests-frame")).text()) === "yes") await fetch("/requests/data.json?frame-data");
+        else setTimeout(poll, 100);
+      }
+      poll();
+    </script>
+  </body>
+</html>

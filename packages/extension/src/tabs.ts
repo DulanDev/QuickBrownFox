@@ -273,6 +273,23 @@ export class AgentTabs {
     return { tabs };
   }
 
+  /** The tab, once the policy lets the Session read its page: under Read consent for its Site, user tabs included. */
+  async requireRead(session: SessionRef, tabId: number): Promise<browser.tabs.Tab> {
+    const tab = await requireTab(tabId);
+    enforce(await this.check(session, { action: "read", tab }));
+    return tab;
+  }
+
+  /**
+   * Whether the Session may read a frame at `url` in the tab, under its own
+   * Site's Read consent (ADR 0006). Asks the user for nothing: a frame's
+   * requests are left out rather than turned into a consent request.
+   */
+  async mayReadFrame(session: SessionRef, tab: browser.tabs.Tab, url: string): Promise<boolean> {
+    const request: PolicyRequest = { action: "read-frame", session: await this.sessionFacts(session), tab: tabFacts(tab), frame: { url } };
+    return decide(await this.consent.state(), request).allow;
+  }
+
   /** Close one of the Session's agent tabs. Firefox removes the group with its last tab. */
   async close({ session, tabId }: TabParams): Promise<void> {
     const tab = await requireTab(tabId);

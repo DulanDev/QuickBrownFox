@@ -54,6 +54,8 @@ export const ExtensionMethods = {
   tabList: "tab.list",
   /** Close one of the Session's agent tabs. */
   tabClose: "tab.close",
+  /** The requests a tab made since capture of it started, or one in full. Needs Read consent; works on user tabs. */
+  requests: "tab.requests",
   /** The Daemon's notice that a Session has ended, so its agent tab group may be adopted. */
   sessionEnded: "session.ended",
 } as const;

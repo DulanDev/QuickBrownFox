@@ -36,6 +36,7 @@ import {
 import { ParseError, unknownCommand, type CommandShape, type FlagSpec, type ParsedCommand } from "./parse.ts";
 import type { Session } from "./session.ts";
 import { checkTarget, SEE_TARGETS, TARGETS_HELP, toTarget } from "./target.ts";
+import { requests } from "./requests.ts";
 
 export interface EngineContext {
   /**
@@ -832,7 +833,7 @@ function describePage(page: TabInfo): string {
 }
 
 /** Call a method on the extension that acts on a tab or page, on behalf of the Session. */
-async function callTab<T>(engine: EngineContext, method: string, params: Record<string, unknown>): Promise<T> {
+export async function callTab<T>(engine: EngineContext, method: string, params: Record<string, unknown>): Promise<T> {
   const extension = engine.extension();
   if (!extension) throw notConnected(engine);
   try {
@@ -891,4 +892,5 @@ export const COMMANDS: Registry = createRegistry([
   type,
   press,
   tab,
+  requests,
 ]);
