@@ -54,6 +54,8 @@ export const extensionScripts = {
     { in: `${extensionSrc}/popup/main.tsx`, out: "popup" },
     // The Snapshot engine, injected into pages by the background page.
     { in: `${extensionSrc}/snapshot/content.ts`, out: "snapshot" },
+    // The page hooks (dialogs), registered by the background page to run before a page's own scripts.
+    { in: `${extensionSrc}/page-hooks/content.ts`, out: "page-hooks" },
   ],
   outdir: extensionOut,
   bundle: true,

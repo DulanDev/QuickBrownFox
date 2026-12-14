@@ -59,6 +59,8 @@ export const ExtensionMethods = {
   tabList: "tab.list",
   /** Close one of the Session's agent tabs. */
   tabClose: "tab.close",
+  /** Queue the answer for the next dialog in one of the Session's agent tabs, under Interact consent. A prompt's text is typed text, never echoed. */
+  dialog: "page.dialog",
   /** The Daemon's notice that a Session has ended, so its agent tab group may be adopted. */
   sessionEnded: "session.ended",
 } as const;
@@ -110,6 +112,8 @@ export interface TabInfo {
   tabId: number;
   url: string;
   title: string;
+  /** After a navigation: the dialogs the page opened while it loaded, if any. */
+  dialogs?: DialogReport[];
 }
 
 export interface TabListParams {
@@ -296,6 +300,36 @@ export interface ActionResult {
   navigation?: ActionNavigation;
   /** The tabs the page opened, as `tab.list` would show them. */
   opened: ListedTab[];
+  /** The dialogs the page opened, in order, if any. */
+  dialogs?: DialogReport[];
+}
+
+/** A page dialog: what `alert`, `confirm` and `prompt` open. */
+export type DialogKind = "alert" | "confirm" | "prompt";
+
+/**
+ * A dialog a page opened in an agent tab, and how QuickBrownFox answered it.
+ * A prompt's answer is typed text: it is never reported.
+ */
+export interface DialogReport {
+  kind: DialogKind;
+  /** Its message, cut at MAX_DIALOG_MESSAGE_CHARS. Left out where the agent may not read the frame that opened it. */
+  message?: string;
+  /** With no message: the Site of the frame that opened it, if it has one. */
+  site?: string;
+  answer: "accepted" | "dismissed";
+  /** The answer was the one `page.dialog` queued, not the default. */
+  queued: boolean;
+}
+
+/** The longest dialog message a report keeps. */
+export const MAX_DIALOG_MESSAGE_CHARS = 1_000;
+
+/** `page.dialog`: how to answer the next dialog in the tab. */
+export interface DialogParams extends TabParams {
+  accept: boolean;
+  /** A prompt's answer when accepting; the prompt's own default if left out. Typed text: never echoed. */
+  text?: string;
 }
 
 /** A navigation an action started, as far as it got within ACTION_LOAD_WAIT_MS. */

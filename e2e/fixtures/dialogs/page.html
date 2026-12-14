@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head><meta charset="utf-8"><title>Dialogs</title></head>
+  <body>
+    <h1>Dialogs</h1>
+    <p id="out">Nothing asked</p>
+    <button id="alert">Alert</button>
+    <button id="confirm">Confirm</button>
+    <button id="prompt">Prompt</button>
+    <p><a href="#" id="ask">Ask in this tab</a></p>
+    <script>
+      const out = (text) => (document.getElementById("out").textContent = text);
+      document.getElementById("alert").addEventListener("click", () => {
+        alert("Saved!");
+        out("alert closed");
+      });
+      document.getElementById("confirm").addEventListener("click", () => out(`confirm: ${confirm("Delete it?")}`));
+      document.getElementById("prompt").addEventListener("click", () => out(`prompt: ${prompt("Your name?", "Bob")}`));
+      // As a user clicks it: the confirm opens after the click, and its answer shows in the title.
+      document.getElementById("ask").addEventListener("click", (event) => {
+        event.preventDefault();
+        setTimeout(() => (document.title = `confirm: ${confirm("Sure?")}`));
+      });
+    </script>
+  </body>
+</html>

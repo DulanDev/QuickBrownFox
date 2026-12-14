@@ -112,6 +112,10 @@ export function describeCall(method: string, params: unknown): string {
       return typeof p.tabId === "number" ? `tab select ${p.tabId}` : "tab list";
     case ExtensionMethods.tabClose:
       return `tab close ${typeof p.tabId === "number" ? p.tabId : "?"}`;
+    case ExtensionMethods.dialog:
+      // Never a prompt's text: only that there was one.
+      if (p.accept !== true) return "dialog dismiss";
+      return p.text === undefined ? "dialog accept" : "dialog accept (with text)";
     default:
       return method;
   }
