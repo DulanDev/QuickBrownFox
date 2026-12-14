@@ -10,7 +10,9 @@
  */
 import { describeTarget, type LocatorTarget, type ScrollDirection, type ScrollResult, type Target } from "@quickbrownfox/protocol";
 import type { FrameSlot, FrameSnapshot } from "../frames.ts";
+import type { Region } from "../screenshot.ts";
 import { isVisible, perform, pressFocused, scrollIntoView, scrollPage, scrollWithin, type ActionFailure, type ActionSpec, type ScrollFailure } from "./actions.ts";
+import { drag } from "./drag.ts";
 import { findMatches, formatElementMatch, formatMatch, narrowTo, nodeElements, normalizeQuery } from "./find.ts";
 import { locate, textOf } from "./locate.ts";
 import { compactOutline, formatOutline, keepInteractive, limitDepth, type OutlineChild } from "./outline.ts";
@@ -61,7 +63,7 @@ export type PageAnswer<T> =
   | { ok: T }
   | TargetFailure
   /** The element can't take the action: hidden, disabled, covered by what `by` describes, or the wrong kind. */
-  | ((ActionFailure | ScrollFailure) & { target: string })
+  | ((ActionFailure | ScrollFailure) & { target: string; end?: "source" | "target"; late?: true })
   | { failed: "no-value"; target: string }
   /** `what` says what the secret field is, such as "a card number field". */
   | { failed: "secret"; target: string; what: string };
@@ -94,6 +96,11 @@ export interface PageEngine {
    * action's checks: scrolled into view, visible, enabled and not covered.
    */
   act(action: PageAction): Promise<PageAnswer<true>>;
+  /**
+   * Drag the one element `target` names onto the one `to` names, once both
+   * pass a click's checks. A failure about `to` says `end: "target"`.
+   */
+  drag(arg: { target: Target; to: Target }): PageAnswer<true>;
   /** Press the key, such as `Enter`, on the element that has focus in this frame, or on the page. */
   pressFocused(key: string): PageAnswer<true>;
   /**
@@ -111,6 +118,12 @@ export interface PageEngine {
    * outline lines with Refs (each with `prefix`), and this frame's document.
    */
   matchAll(arg: { target: LocatorTarget; prefix: string }): { ok: FrameMatches } | { failed: "bad-selector"; target: string };
+  /**
+   * Where a screenshot draws, in CSS pixels from the document's top left: the
+   * view, the whole page with `full`, or the one element a target names,
+   * wherever it is. Nothing scrolls.
+   */
+  region(arg: { target?: Target; full?: boolean }): PageAnswer<Region>;
   /** In the top frame: the frames' numbers (`f1`), given now if they have none yet. */
   frameNumbers(frameIds: number[]): string[];
   /** In the top frame: the id of the frame with that number, or null if no frame has it. */
@@ -245,6 +258,15 @@ if (globalThis.qbfPage === undefined) {
       const failed = await perform(found.element, spec as ActionSpec);
       return failed === undefined ? { ok: true } : { ...failed, target: describeTarget(target) };
     },
+    drag({ target, to }) {
+      const source = resolve(target);
+      if ("failed" in source) return source;
+      const dropOn = resolve(to);
+      if ("failed" in dropOn) return { ...dropOn, end: "target" };
+      const failed = drag(source.element, dropOn.element);
+      if (failed === undefined) return { ok: true };
+      return { ...failed, target: describeTarget(failed.end === "source" ? target : to) };
+    },
     scroll({ target, direction, pixels }) {
       if (target === undefined) return { ok: scrollPage(document, direction ?? "down", pixels) };
       const found = resolve(target);
@@ -264,12 +286,46 @@ if (globalThis.qbfPage === undefined) {
       const failed = pressFocused(document, key);
       return failed === undefined ? { ok: true } : { ...failed, target: "the focused element" };
     },
+    region({ target, full }) {
+      if (target === undefined) return { ok: full === true ? pageRegion(document) : viewRegion(document) };
+      const found = resolve(target);
+      if ("failed" in found) return found;
+      const box = found.element.getBoundingClientRect();
+      const view = document.defaultView!;
+      // Only the part of the element on the page: a part beyond its edges has nothing to draw.
+      const page = pageRegion(document);
+      const left = Math.max(0, box.left + view.scrollX);
+      const top = Math.max(0, box.top + view.scrollY);
+      const width = Math.min(page.width, box.right + view.scrollX) - left;
+      const height = Math.min(page.height, box.bottom + view.scrollY) - top;
+      if (!isVisible(found.element) || width < 1 || height < 1) return { failed: "hidden", target: describeTarget(target) };
+      return { ok: { x: left, y: top, width, height } };
+    },
     matchAll({ target, prefix }) {
       const found = locate(document, target);
       if (found === "bad-selector") return { failed: found, target: describeTarget(target) };
       const listed = found.slice(0, MAX_MATCHES_LISTED).map((e) => describeMatch(e, refs, prefix));
       return { ok: { count: found.length, matches: listed, document: refs.document } };
     },
+  };
+}
+
+/** The part of the page in view, less any scroll bars. */
+function viewRegion(doc: Document): Region {
+  const view = doc.defaultView!;
+  const root = doc.documentElement;
+  return { x: view.scrollX, y: view.scrollY, width: root.clientWidth || view.innerWidth, height: root.clientHeight || view.innerHeight };
+}
+
+/** The whole page, as far as it scrolls. */
+function pageRegion(doc: Document): Region {
+  const root = doc.documentElement;
+  const body = doc.body;
+  return {
+    x: 0,
+    y: 0,
+    width: Math.max(root.scrollWidth, root.clientWidth, body?.scrollWidth ?? 0),
+    height: Math.max(root.scrollHeight, root.clientHeight, body?.scrollHeight ?? 0),
   };
 }
 

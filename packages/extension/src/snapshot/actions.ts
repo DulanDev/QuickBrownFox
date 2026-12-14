@@ -117,28 +117,29 @@ export function dblclick(element: Element, point: Point): void {
 /**
  * The pointer moves onto the element: out of and leaving the element it was
  * last on in this document, then over and entering the element and each
- * element around it that it was not already in, then moving.
+ * element around it that it was not already in, then moving. `buttons` are
+ * the mouse buttons held down, as in a drag.
  */
-export function hover(element: Element, point: Point): void {
+export function hover(element: Element, point: Point, buttons = 0): void {
   const previous = lastHovered?.deref();
   lastHovered = new WeakRef(element);
   const before = previous?.isConnected && previous !== element ? composedAncestry(previous) : [];
   const after = composedAncestry(element);
   if (previous !== undefined && before.length > 0) {
     const left = before.filter((e) => !after.includes(e));
-    firePointer(previous, "pointerout", point, 0);
-    for (const e of left) firePointer(e, "pointerleave", point, 0);
-    fireMouse(previous, "mouseout", point, 0);
-    for (const e of left) fireMouse(e, "mouseleave", point, 0);
+    firePointer(previous, "pointerout", point, buttons);
+    for (const e of left) firePointer(e, "pointerleave", point, buttons);
+    fireMouse(previous, "mouseout", point, buttons);
+    for (const e of left) fireMouse(e, "mouseleave", point, buttons);
   }
   // Enter events go from the outermost element entered to the innermost.
   const entered = (previous === element ? [] : after.filter((e) => !before.includes(e))).reverse();
-  firePointer(element, "pointerover", point, 0);
-  for (const e of entered) firePointer(e, "pointerenter", point, 0);
-  fireMouse(element, "mouseover", point, 0);
-  for (const e of entered) fireMouse(e, "mouseenter", point, 0);
-  firePointer(element, "pointermove", point, 0);
-  fireMouse(element, "mousemove", point, 0);
+  firePointer(element, "pointerover", point, buttons);
+  for (const e of entered) firePointer(e, "pointerenter", point, buttons);
+  fireMouse(element, "mouseover", point, buttons);
+  for (const e of entered) fireMouse(e, "mouseenter", point, buttons);
+  firePointer(element, "pointermove", point, buttons);
+  fireMouse(element, "mousemove", point, buttons);
 }
 
 /** The element the pointer was last moved onto in this document, so the next move can leave it. */
@@ -555,7 +556,7 @@ function centreOf(element: Element): Point | undefined {
 }
 
 /** The innermost element at the point, inside shadow roots too, open or closed. */
-function hitAt(doc: Document, point: Point): Element | null {
+export function hitAt(doc: Document, point: Point): Element | null {
   let hit = doc.elementFromPoint(point.x, point.y);
   for (let root = hit && shadowRootOf(hit); hit !== null && root !== null; root = shadowRootOf(hit)) {
     const inner = root.elementFromPoint(point.x, point.y);
@@ -619,7 +620,7 @@ export function describeElement(element: Element): string {
 }
 
 /** The element's parent, or a shadow root child's host. */
-function composedParent(element: Element): Element | null {
+export function composedParent(element: Element): Element | null {
   const parent = element.parentNode;
   if (parent !== null && parent.nodeType === Node.DOCUMENT_FRAGMENT_NODE) return (parent as ShadowRoot).host ?? null;
   return element.parentElement;
@@ -652,7 +653,7 @@ const isEnterOrLeave = (type: string) => type.endsWith("enter") || type.endsWith
 /** Events whose `detail` counts the clicks in a run. */
 const COUNTED = new Set(["mousedown", "mouseup", "click", "dblclick"]);
 
-function mouseInit(type: string, point: Point, buttons: number, detail: number): MouseEventInit {
+export function mouseInit(type: string, point: Point, buttons: number, detail: number): MouseEventInit {
   const quiet = isEnterOrLeave(type);
   return {
     bubbles: !quiet,
@@ -670,12 +671,12 @@ function mouseInit(type: string, point: Point, buttons: number, detail: number):
 }
 
 /** Fires a mouse event; false if the page cancelled it. */
-function fireMouse(element: Element, type: string, point: Point, buttons: number, detail = 1): boolean {
+export function fireMouse(element: Element, type: string, point: Point, buttons: number, detail = 1): boolean {
   return element.dispatchEvent(new MouseEvent(type, mouseInit(type, point, buttons, detail)));
 }
 
 /** Fires a pointer event for the primary mouse pointer; false if the page cancelled it. */
-function firePointer(element: Element, type: string, point: Point, buttons: number): boolean {
+export function firePointer(element: Element, type: string, point: Point, buttons: number): boolean {
   const init: PointerEventInit = {
     ...mouseInit(type, point, buttons, 0),
     pointerId: 1,

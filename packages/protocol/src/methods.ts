@@ -29,6 +29,8 @@ export const ExtensionMethods = {
   dblclick: "page.dblclick",
   /** As `click`, but only moves the pointer onto the element; it need not be enabled. */
   hover: "page.hover",
+  /** Drag one element onto another, in one frame, with pointer, mouse and HTML drag-and-drop events; both ends are checked and consented as for `click`. */
+  drag: "page.drag",
   /** Choose options in a `<select>` by value or label, as `click` checks and consents it. */
   select: "page.select",
   /** Bring a checkbox, radio or switch to a state by clicking it, unless it is there already, as `click` checks and consents it. */
@@ -52,10 +54,19 @@ export const ExtensionMethods = {
   press: "page.press",
   /** Attach files the Daemon read to a file input, firing input and change, as `click` consents it. Its params are `UploadParams`. */
   upload: "page.upload",
+  /**
+   * An image of the visible part of a tab, of one element, or of the whole
+   * page, taken without bringing the tab to the front. Needs Read consent for its Site.
+   */
+  screenshot: "page.screenshot",
   /** Every tab an agent may know of, user tabs without Read consent cut to their Site. With `tabId`, that tab only. */
   tabList: "tab.list",
   /** Close one of the Session's agent tabs. */
   tabClose: "tab.close",
+  /** The requests a tab made since capture of it started, or one in full. Needs Read consent; works on user tabs. */
+  requests: "tab.requests",
+  /** Queue the answer for the next dialog in one of the Session's agent tabs, under Interact consent. A prompt's text is typed text, never echoed. */
+  dialog: "page.dialog",
   /** The Daemon's notice that a Session has ended, so its agent tab group may be adopted. */
   sessionEnded: "session.ended",
 } as const;
@@ -107,6 +118,8 @@ export interface TabInfo {
   tabId: number;
   url: string;
   title: string;
+  /** After a navigation: the dialogs the page opened while it loaded, if any. */
+  dialogs?: DialogReport[];
 }
 
 export interface TabListParams {
@@ -293,6 +306,36 @@ export interface ActionResult {
   navigation?: ActionNavigation;
   /** The tabs the page opened, as `tab.list` would show them. */
   opened: ListedTab[];
+  /** The dialogs the page opened, in order, if any. */
+  dialogs?: DialogReport[];
+}
+
+/** A page dialog: what `alert`, `confirm` and `prompt` open. */
+export type DialogKind = "alert" | "confirm" | "prompt";
+
+/**
+ * A dialog a page opened in an agent tab, and how QuickBrownFox answered it.
+ * A prompt's answer is typed text: it is never reported.
+ */
+export interface DialogReport {
+  kind: DialogKind;
+  /** Its message, cut at MAX_DIALOG_MESSAGE_CHARS. Left out where the agent may not read the frame that opened it. */
+  message?: string;
+  /** With no message: the Site of the frame that opened it, if it has one. */
+  site?: string;
+  answer: "accepted" | "dismissed";
+  /** The answer was the one `page.dialog` queued, not the default. */
+  queued: boolean;
+}
+
+/** The longest dialog message a report keeps. */
+export const MAX_DIALOG_MESSAGE_CHARS = 1_000;
+
+/** `page.dialog`: how to answer the next dialog in the tab. */
+export interface DialogParams extends TabParams {
+  accept: boolean;
+  /** A prompt's answer when accepting; the prompt's own default if left out. Typed text: never echoed. */
+  text?: string;
 }
 
 /** A navigation an action started, as far as it got within ACTION_LOAD_WAIT_MS. */
@@ -301,6 +344,11 @@ export type ActionNavigation =
   | { state: "failed"; url: string; error: string }
   /** The policy will not let the agent know where the tab went, such as to a Blocked site: only its Site, if it has one. */
   | { state: "hidden"; site?: string };
+
+/** `drag`: `target` is the element dragged, `to` the one it is dropped on. */
+export interface DragParams extends ClickParams {
+  to: Target;
+}
 
 export interface SelectParams extends ClickParams {
   /** The options to choose, each by its value or label: one for a single select. */
@@ -440,6 +488,36 @@ export type ValueResult =
   | { kind: "checked"; checked: boolean }
   | { kind: "options"; selected: string[]; /** How many chosen options were left out, 0 if none. */ cut: number };
 
+export interface ScreenshotParams extends TabParams {
+  /** Just this element; the visible part of the tab if left out. */
+  target?: Target;
+  /** The whole page, not only the visible part. Not with a target. */
+  full?: boolean;
+}
+
+/** An image the extension took, within the size caps, and how it was reduced to fit them. */
+export interface ScreenshotResult {
+  /** The image, base64-encoded. */
+  data: string;
+  mimeType: "image/png" | "image/jpeg";
+  /** The image's size, in pixels. */
+  width: number;
+  height: number;
+  /** The size of what was asked for, in CSS pixels: the view, the element or the page. */
+  asked: { width: number; height: number };
+  /** The share of each CSS pixel the image keeps: 1 at full size, less if scaled down to fit. */
+  scale: number;
+  /** How many CSS pixels from the top the image shows, if it was cut: less than `asked.height`. */
+  cutAt?: number;
+}
+
+/** The longest side of a screenshot, in pixels: a larger one is scaled down. */
+export const MAX_SCREENSHOT_SIDE = 4_000;
+/** The least a screenshot is scaled to fit MAX_SCREENSHOT_SIDE: anything taller is cut instead. */
+export const MIN_SCREENSHOT_SCALE = 0.5;
+/** The most base64 characters a screenshot takes: larger ones are sent as JPEG, then scaled down. */
+export const MAX_SCREENSHOT_CHARS = 5_000_000;
+
 /** Error codes the extension's policy and primitives use. */
 export const ErrorCodes = {
   /** The extension never does this, whatever the Daemon asks. */
@@ -511,6 +589,7 @@ export const METHOD_TIMEOUTS: Record<string, number> = {
   [ExtensionMethods.click]: DEFAULT_TIMEOUT_MS + ACTION_LOAD_WAIT_MS,
   [ExtensionMethods.dblclick]: DEFAULT_TIMEOUT_MS + ACTION_LOAD_WAIT_MS,
   [ExtensionMethods.hover]: DEFAULT_TIMEOUT_MS + ACTION_LOAD_WAIT_MS,
+  [ExtensionMethods.drag]: DEFAULT_TIMEOUT_MS + ACTION_LOAD_WAIT_MS,
   [ExtensionMethods.select]: DEFAULT_TIMEOUT_MS + ACTION_LOAD_WAIT_MS,
   [ExtensionMethods.check]: DEFAULT_TIMEOUT_MS + ACTION_LOAD_WAIT_MS,
   // Finding the target, which may wait for it to show.
@@ -521,6 +600,8 @@ export const METHOD_TIMEOUTS: Record<string, number> = {
   [ExtensionMethods.type]: DEFAULT_TIMEOUT_MS + ACTION_LOAD_WAIT_MS,
   [ExtensionMethods.press]: DEFAULT_TIMEOUT_MS + ACTION_LOAD_WAIT_MS,
   [ExtensionMethods.upload]: DEFAULT_TIMEOUT_MS + ACTION_LOAD_WAIT_MS,
+  // Finding the target, then drawing and encoding a page up to the size cap, maybe more than once.
+  [ExtensionMethods.screenshot]: DEFAULT_TIMEOUT_MS * 2,
 };
 
 /**
