@@ -1,8 +1,8 @@
 /**
  * `requests`: the requests the current tab made since capture of it started,
  * or one of them in full, with its response body if asked. The extension
- * captures, redacts and filters, and keeps bodies; this
- * checks the command line and writes the output.
+ * captures, redacts, filters and keeps bodies; this checks the command line
+ * and writes the output.
  */
 import {
   ExtensionMethods,
@@ -88,7 +88,8 @@ export const requests: CommandSpec = {
             ? `capture of this tab's requests started just now, so it has no request ${id} yet.` +
                 (body ? " Bodies are kept only for requests made after capture started: run the step that makes the request again." : "") +
                 " Run `requests` after the page makes some."
-            : `this page has no request ${id}. Run \`requests\` for the ids: loading another page starts the list afresh.`,
+            : `this page has no request ${id}. Run \`requests\` for the ids: loading another page starts the list afresh.` +
+                (body ? " Requests made before capture started are not listed, and have no body." : ""),
         );
       }
       const lines = [describeRequest(result.request)];

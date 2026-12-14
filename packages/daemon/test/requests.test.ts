@@ -237,6 +237,13 @@ describe("requests", () => {
       expect(reply.text).toMatch(/capture of this tab's requests started just now, so it has no request 3 yet\. Bodies are kept only for requests made after capture started/);
     });
 
+    it("says a request it does not know may have been made before capture started", async () => {
+      const reply = await fixture({ kind: "request", started: false }).browser("requests 99 --body");
+
+      expect(reply.isError).toBe(true);
+      expect(reply.text).toMatch(/this page has no request 99\..* Requests made before capture started are not listed, and have no body\./);
+    });
+
     it("needs a request id", async () => {
       const reply = await fixture(list([])).browser("requests --body");
 
