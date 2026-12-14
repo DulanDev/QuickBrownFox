@@ -50,6 +50,12 @@ export const ExtensionMethods = {
   type: "page.type",
   /** Press a key, with modifiers, on an element or on the focused one, as `click` consents it; the engine does the key's default action. */
   press: "page.press",
+  /**
+   * Click what a target names and catch the download it starts, or download a
+   * URL, and wait for it to finish. Only from the Session's agent tabs, under
+   * Interact consent for the page's Site, or for a URL its own Site.
+   */
+  download: "tab.download",
   /** Every tab an agent may know of, user tabs without Read consent cut to their Site. With `tabId`, that tab only. */
   tabList: "tab.list",
   /** Close one of the Session's agent tabs. */
@@ -438,6 +444,37 @@ export type ValueResult =
   | { kind: "checked"; checked: boolean }
   | { kind: "options"; selected: string[]; /** How many chosen options were left out, 0 if none. */ cut: number };
 
+/**
+ * `download`: click the target and catch the download the click starts, or
+ * download `url`, from the agent tab `tabId`. Waits for it to finish, and
+ * fails with TIMEOUT after `timeoutMs`.
+ */
+export type DownloadParams = TabParams & ({ target: Target } | { url: string }) & { timeoutMs?: number };
+
+/** How long a download may take unless the agent says otherwise… */
+export const DEFAULT_DOWNLOAD_MS = 30_000;
+/** …and at most: under MAX_CALL_MS, so that one download fits in a call. */
+export const MAX_DOWNLOAD_MS = 100_000;
+/** How long a click has to start a download, within the download's limit. */
+export const DOWNLOAD_START_MS = 10_000;
+
+/** A valid download limit: a whole number of milliseconds, 1 to MAX_DOWNLOAD_MS. */
+export function isDownloadMs(value: unknown): value is number {
+  return Number.isInteger(value) && (value as number) >= 1 && (value as number) <= MAX_DOWNLOAD_MS;
+}
+
+/** A finished download. */
+export interface DownloadResult {
+  /** The URL the file came from. */
+  url: string;
+  /** Where Firefox saved it: in its downloads folder unless the user chose another place. */
+  path: string;
+  /** Its size in bytes. */
+  bytes: number;
+  /** Its MIME type, if the server gave one. */
+  mime?: string;
+}
+
 /** Error codes the extension's policy and primitives use. */
 export const ErrorCodes = {
   /** The extension never does this, whatever the Daemon asks. */
@@ -478,6 +515,8 @@ export const ErrorCodes = {
   covered: "COVERED",
   /** The element is the wrong kind for the action, such as `select` on a button, or lacks what it names, such as an option. */
   wrongElement: "WRONG_ELEMENT",
+  /** A download failed, or the user cancelled it. */
+  downloadFailed: "DOWNLOAD_FAILED",
   /** The user pressed Stop: every call fails until they press Resume. */
   stopped: "STOPPED",
 } as const;
@@ -518,6 +557,8 @@ export const METHOD_TIMEOUTS: Record<string, number> = {
   [ExtensionMethods.fill]: DEFAULT_TIMEOUT_MS + ACTION_LOAD_WAIT_MS,
   [ExtensionMethods.type]: DEFAULT_TIMEOUT_MS + ACTION_LOAD_WAIT_MS,
   [ExtensionMethods.press]: DEFAULT_TIMEOUT_MS + ACTION_LOAD_WAIT_MS,
+  // Finding the target, then the longest download, so the extension's clearer TIMEOUT arrives first.
+  [ExtensionMethods.download]: DEFAULT_TIMEOUT_MS + MAX_DOWNLOAD_MS + 5_000,
 };
 
 /**

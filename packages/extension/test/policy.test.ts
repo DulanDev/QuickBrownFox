@@ -518,6 +518,39 @@ describe("Interact consent", () => {
   });
 });
 
+describe("download a URL", () => {
+  const SESSION = { groupId: 7, id: "s-1" };
+  const interactOn = (...sites: string[]): PolicyState => ({ grants: sites.map((site) => ({ site, level: "interact" as const })), blocked: [] });
+  const download = (s: PolicyState, url: string, tab = agentTab("https://page.example/")) =>
+    decide(s, { action: "download", session: SESSION, tab, url });
+
+  it("needs Interact consent for the URL's Site, not the page's", () => {
+    expect(download(interactOn("files.example"), "https://cdn.files.example/report.pdf")).toEqual({ allow: true });
+    expect(download(interactOn("page.example"), "https://files.example/report.pdf")).toMatchObject({
+      allow: false,
+      code: "NO_CONSENT",
+      site: "files.example",
+      level: "interact",
+    });
+  });
+
+  it("never takes Read consent, or Read any site, for it", () => {
+    expect(download(readGrant("files.example"), "https://files.example/a")).toMatchObject({ code: "NO_CONSENT", level: "interact" });
+    expect(download({ grants: [], blocked: [], readAnySite: true }, "https://files.example/a")).toMatchObject({ code: "NO_CONSENT" });
+  });
+
+  it("works from a blank agent tab, but only from an agent tab", () => {
+    expect(download(interactOn("files.example"), "https://files.example/a", agentTab("about:blank"))).toEqual({ allow: true });
+    expect(download(interactOn("files.example"), "https://files.example/a", userTab())).toMatchObject({ code: "NOT_AGENT_TAB" });
+  });
+
+  it("refuses a Blocked site, and URLs QuickBrownFox never opens", () => {
+    expect(download({ ...interactOn("files.example"), blocked: ["files.example"] }, "https://files.example/a")).toMatchObject({ code: "BLOCKED" });
+    expect(download(interactOn("files.example"), "file:///etc/passwd")).toMatchObject({ code: "REFUSED" });
+    expect(download(interactOn("mozilla.org"), "https://addons.mozilla.org/x.xpi")).toMatchObject({ code: "REFUSED" });
+  });
+});
+
 describe("Stop", () => {
   const stopped: PolicyState = { grants: [{ site: "example.com", level: "read" }, { site: "example.com", level: "interact" }], blocked: ["blocked.com"], readAnySite: true, stopped: true };
   const page = "https://example.com/";
@@ -535,6 +568,7 @@ describe("Stop", () => {
     ["read a Blocked site", { action: "read", tab: { url: "https://blocked.com/" } }],
     ["interact in an agent tab with Interact consent", { action: "interact", session: agentSession, tab: agentTab() }],
     ["interact in a frame with Interact consent", { action: "interact-frame", session: agentSession, tab: agentTab(), frame: { url: page } }],
+    ["download a URL with Interact consent", { action: "download", session: agentSession, tab: agentTab(), url: page }],
   ] as const)("refuses to %s while stopped, with STOPPED", (_, request) => {
     const decision = decide(stopped, request);
     expect(decision).toMatchObject({ allow: false, code: "STOPPED" });

@@ -67,6 +67,19 @@ describe("describeCall", () => {
     expect(describeCall(method, params)).toBe(command);
   });
 
+  it("names a download by its URL or target, and once it finished, where the file went", () => {
+    const url = "https://qbf.test/files/report.csv";
+    expect(describeCall("tab.download", { session, tabId: 3, url })).toBe(`download ${url}`);
+    expect(describeCall("tab.download", { session, tabId: 3, url }, { url, path: "/d/report.csv", bytes: 9 })).toBe(
+      `download ${url} → /d/report.csv`,
+    );
+    const target = { kind: "ref", ref: "e4", document: "d1" };
+    expect(describeCall("tab.download", { session, tabId: 3, target })).toBe("download e4");
+    expect(describeCall("tab.download", { session, tabId: 3, target }, { url, path: "/d/report(1).csv", bytes: 9 })).toBe(
+      `download e4 (${url}) → /d/report(1).csv`,
+    );
+  });
+
   it("never carries typed or filled text, whatever the call holds", () => {
     const typed = "hunter2-secret";
     for (const method of ["page.fill", "page.type", "tab.history", "tab.info", "page.text", "page.value", "tab.list", "page.snapshot"]) {
@@ -97,6 +110,13 @@ describe("entryFor", () => {
       code: "NO_CONSENT",
       reason: "no Read consent for qbf.test.",
     });
+  });
+
+  it("records where a finished download went, but not for a failed one", () => {
+    const download = { ...call, method: "tab.download", params: { session, tabId: 3, url: "https://qbf.test/r.csv" } };
+    const result = { url: "https://qbf.test/r.csv", path: "/d/r.csv", bytes: 3 };
+    expect(entryFor(download, undefined, result).command).toBe("download https://qbf.test/r.csv → /d/r.csv");
+    expect(entryFor(download, new Error("x"), result).command).toBe("download https://qbf.test/r.csv");
   });
 
   it("leaves out the Site of a call about none", () => {

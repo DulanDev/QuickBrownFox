@@ -32,6 +32,11 @@ import {
   type TabListResult,
   type TextResult,
   type ValueResult,
+  DEFAULT_DOWNLOAD_MS,
+  DOWNLOAD_START_MS,
+  isDownloadMs,
+  MAX_DOWNLOAD_MS,
+  type DownloadResult,
 } from "@quickbrownfox/protocol";
 import { ParseError, unknownCommand, type CommandShape, type FlagSpec, type ParsedCommand } from "./parse.ts";
 import type { Session } from "./session.ts";
@@ -762,6 +767,61 @@ const press: CommandSpec = {
   },
 };
 
+/** A word `download` reads as a URL rather than a target: anything that starts with a scheme and `//`. */
+const isUrlWord = (word: string) => /^[a-z][a-z\d+.-]*:\/\//i.test(word);
+
+const download: CommandSpec = {
+  name: "download",
+  summary: "Download a file, by clicking a link or button that starts one or from its URL, and say where it went.",
+  details:
+    "download e12              clicks the element, as click does, and catches the download the click starts.\n" +
+    "download https://x/a.pdf downloads the URL, with the cookies the agent tab's own requests would send.\n" +
+    "                         A URL needs http:// or https://; any other word is a target.\n" +
+    "Either waits for the download to finish and prints where Firefox saved it, its size and type:\n" +
+    "`saved /Users/me/Downloads/a.pdf: 52,113 bytes, application/pdf, from https://x/a.pdf`.\n" +
+    `A click has ${DOWNLOAD_START_MS / 1000} s to start a download, or fails with TIMEOUT: a link to a page opens the page instead.\n` +
+    `A download that has not finished after ${DEFAULT_DOWNLOAD_MS / 1000} s, or --timeout <ms> (at most ${MAX_DOWNLOAD_MS / 1000} s), is cancelled and\n` +
+    "fails with TIMEOUT. One that fails, or that the user cancels, fails with DOWNLOAD_FAILED and says why.\n\n" +
+    "Files go to Firefox's downloads folder. Firefox never replaces a file there: if one of that name\n" +
+    "exists, it saves the new one under a new name, such as a(1).pdf, so read the path it prints. If the\n" +
+    "user has Firefox always ask where to save files, Firefox's save dialog asks them, and the step\n" +
+    "waits for their answer within the limit.\n\n" +
+    "Downloading acts for the user: it works only from this Session's own agent tabs (the current tab\n" +
+    "must be one: run goto first), and needs the user's Interact consent, for the page's Site when it\n" +
+    "clicks, for the URL's Site when it downloads a URL. Read consent and Read any site do not give it.\n" +
+    "The user's audit log records each download with its URL and the path of the file.\n\n" +
+    SEE_TARGETS,
+  args: [{ name: "url|target", required: true }],
+  flags: [
+    {
+      name: "timeout",
+      value: "<ms>",
+      summary: `the longest to wait for the download to finish: ${DEFAULT_DOWNLOAD_MS.toLocaleString("en-US")} ms unless given`,
+    },
+  ],
+  check({ args: [what], flags: { timeout } }) {
+    if (isUrlWord(what!)) {
+      if (!/^https?:\/\//i.test(what!)) throw new ParseError("download: QuickBrownFox downloads only http:// and https:// URLs. Run `help download` for usage.");
+    } else {
+      checkTarget("download", what!);
+    }
+    if (timeout !== undefined && !(typeof timeout === "string" && /^\d+$/.test(timeout) && isDownloadMs(Number(timeout)))) {
+      throw new ParseError(`download: --timeout takes 1 to ${MAX_DOWNLOAD_MS.toLocaleString("en-US")} ms. Run \`help download\` for usage.`);
+    }
+  },
+  async run({ engine }, { args: [what], flags: { timeout } }) {
+    const tabId = engine.session.requireTab();
+    const params = {
+      tabId,
+      ...(isUrlWord(what!) ? { url: what! } : { target: toTarget(engine.session, tabId, what!) }),
+      ...(typeof timeout === "string" ? { timeoutMs: Number(timeout) } : {}),
+    };
+    const saved = await callTab<DownloadResult>(engine, ExtensionMethods.download, params);
+    const size = `${saved.bytes.toLocaleString("en-US")} byte${saved.bytes === 1 ? "" : "s"}`;
+    return `saved ${saved.path}: ${size}${saved.mime ? `, ${saved.mime}` : ""}, from ${saved.url}`;
+  },
+};
+
 /** Rejects typed text that is too long, without repeating it. */
 function checkTyped(command: string, text: string): void {
   if (text.length > MAX_TYPED_CHARS) {
@@ -890,5 +950,6 @@ export const COMMANDS: Registry = createRegistry([
   fill,
   type,
   press,
+  download,
   tab,
 ]);

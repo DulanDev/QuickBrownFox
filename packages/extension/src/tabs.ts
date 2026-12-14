@@ -56,7 +56,14 @@ import {
   type TextResult,
   type ValueParams,
   type ValueResult,
+  DEFAULT_DOWNLOAD_MS,
+  DOWNLOAD_START_MS,
+  isDownloadMs,
+  MAX_DOWNLOAD_MS,
+  type DownloadParams,
+  type DownloadResult,
 } from "@quickbrownfox/protocol";
+import { fromPage, startDownload, untilFinished, watchNewDownloads } from "./downloads.ts";
 import type { Consent } from "./consent.ts";
 import {
   effectiveUrl,
@@ -107,7 +114,8 @@ const HISTORY_START_MS = 2_000;
 /** A policy request, with the tab as the WebExtension API gives it; `check` fills in the facts. */
 type PolicyCheck =
   | Extract<PolicyRequest, { action: "navigate" }>
-  | { action: Exclude<PolicyRequest["action"], "navigate" | "read-frame" | "interact-frame">; tab: browser.tabs.Tab }
+  | { action: Exclude<PolicyRequest["action"], "navigate" | "read-frame" | "interact-frame" | "download">; tab: browser.tabs.Tab }
+  | { action: "download"; tab: browser.tabs.Tab; url: string }
   | { action: "read-frame" | "interact-frame"; tab: browser.tabs.Tab; frame: { url: string } };
 
 /** What a target is used for: reading it needs Read consent, acting on it Interact consent and an agent tab. */
@@ -611,6 +619,55 @@ export class AgentTabs {
       if (answer === undefined) throw pageChanged();
       answered(answer);
     });
+  }
+
+  /**
+   * Downloads a URL, or clicks what a target names and catches the download
+   * the click starts, from one of the Session's agent tabs, and waits for it
+   * to finish. A URL needs Interact consent for its own Site; a click needs
+   * it for the page's, as `act`. The click has DOWNLOAD_START_MS to start
+   * one; then the download has until its limit to finish.
+   */
+  async download(params: DownloadParams): Promise<DownloadResult> {
+    const { session, tabId } = params;
+    const timeoutMs = params.timeoutMs ?? DEFAULT_DOWNLOAD_MS;
+    if (!isDownloadMs(timeoutMs)) throw new RpcError(ErrorCodes.refused, `download takes a limit of 1 to ${MAX_DOWNLOAD_MS.toLocaleString("en-US")} ms.`);
+    const stopped = async () => (await this.consent.state()).stopped === true;
+    if ("url" in params) {
+      const { url } = params;
+      if (typeof url !== "string" || "target" in params) throw new RpcError(ErrorCodes.refused, "download takes a URL or a target, not both.");
+      const tab = await requireTab(tabId);
+      enforce(await this.check(session, { action: "download", tab, url }));
+      const deadline = Date.now() + timeoutMs;
+      return untilFinished(await startDownload(url, tab, deadline), deadline, stopped);
+    }
+    checkTarget(params.target);
+    const page = await requireTab(tabId);
+    // The page the click is in: the top page's, or a frame's, which a download's referrer may name instead.
+    const clickedIn = [page.url ?? ""];
+    // Firefox does not say which tab a download came from: watching starts right before the click, so a
+    // download the user starts meanwhile is unlikely to be taken for the click's.
+    let watch: ReturnType<typeof watchNewDownloads> | undefined;
+    try {
+      await this.onTarget(session, tabId, params.target, (frame, t) => {
+        clickedIn.push(frame.url);
+        watch ??= watchNewDownloads((item) => clickedIn.some((url) => fromPage(item, { url, incognito: page.incognito })));
+        return runInFrame(tabId, frame.frameId, frame.url, "act", { action: "click", target: t });
+      });
+      const deadline = Date.now() + timeoutMs;
+      const startMs = Math.min(DOWNLOAD_START_MS, timeoutMs);
+      const item = await watch?.next(startMs);
+      if (item === undefined) {
+        throw new RpcError(
+          ErrorCodes.timeout,
+          `clicked ${describeTarget(params.target)}, but it started no download within ${(startMs / 1000).toLocaleString("en-US", { maximumFractionDigits: 1 })} s. ` +
+            "Run `snapshot` to see what the click did: a link to a page opens the page instead.",
+        );
+      }
+      return await untilFinished(item.id, deadline, stopped);
+    } finally {
+      watch?.stop();
+    }
   }
 
   /** Checks or unchecks a checkbox, radio or switch: `act` with the state wanted. */
