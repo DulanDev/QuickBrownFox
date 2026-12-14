@@ -50,6 +50,7 @@ import { checkTarget, SEE_TARGETS, TARGETS_HELP, toTarget } from "./target.ts";
 import { describeSize, readUploadFiles } from "./upload-files.ts";
 import { ALLOW_FOLDER_HELP } from "./upload-policy.ts";
 import { requests } from "./requests.ts";
+import { consoleCommand } from "./console-messages.ts";
 
 export interface EngineContext {
   /**
@@ -1161,4 +1162,5 @@ export const COMMANDS: Registry = createRegistry([
   screenshot,
   tab,
   requests,
+  consoleCommand,
 ]);

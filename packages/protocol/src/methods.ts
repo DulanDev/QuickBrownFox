@@ -73,6 +73,8 @@ export const ExtensionMethods = {
   requests: "tab.requests",
   /** Queue the answer for the next dialog in one of the Session's agent tabs, under Interact consent. A prompt's text is typed text, never echoed. */
   dialog: "page.dialog",
+  /** The console messages and uncaught errors of an agent tab's page, or empty its buffer. Needs Read consent; agent tabs only. */
+  console: "page.console",
   /** The Daemon's notice that a Session has ended, so its agent tab group may be adopted. */
   sessionEnded: "session.ended",
 } as const;
