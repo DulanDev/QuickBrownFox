@@ -105,6 +105,9 @@ export function describeCall(method: string, params: unknown): string {
       const key = typeof p.key === "string" && parseKey(p.key) !== undefined ? p.key : "?";
       return p.target === undefined ? `press ${key}` : `press ${describeTarget(p.target)} ${key}`;
     }
+    case ExtensionMethods.screenshot:
+      // Never the image: only what was drawn.
+      return p.target !== undefined ? `screenshot ${describeTarget(p.target)}` : p.full === true ? "screenshot --full" : "screenshot";
     case ExtensionMethods.tabList:
       return typeof p.tabId === "number" ? `tab select ${p.tabId}` : "tab list";
     case ExtensionMethods.tabClose:

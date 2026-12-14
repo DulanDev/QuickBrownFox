@@ -31,6 +31,8 @@ import {
   MAX_WAIT_MS,
   type ScrollParams,
   type ScrollResult,
+  type ScreenshotParams,
+  type ScreenshotResult,
   type WaitParams,
   type WaitResult,
   type CountParams,
@@ -73,6 +75,7 @@ import {
 import type { ActionSpec } from "./snapshot/actions.ts";
 import type { FrameMatches, PageAnswer, PageEngine } from "./snapshot/content.ts";
 import { groupTitle } from "./group-title.ts";
+import { captureWithinCap, planCapture, type Region } from "./screenshot.ts";
 import { decide, isAgentTab, type Decision, type PolicyRequest, type PolicyState, type SessionFacts, type TabFacts } from "./policy.ts";
 import { ABORTED, onTabOpened, watchAction, type ActionWatch, type Observed, type OpenedTab } from "./side-effects.ts";
 
@@ -287,6 +290,43 @@ export class AgentTabs {
       target === undefined ? await this.readPage(session, tabId, "text", target) : await this.readTarget(session, tabId, target, "read", askFrame(tabId, "text")),
     );
     return capText(text, MAX_TEXT_CHARS);
+  }
+
+  /**
+   * An image of the tab's view, its whole page, or one element, under Read
+   * consent for its Site, within the size caps. `tabs.captureTab` draws a
+   * background tab without bringing it to the front, and draws parts of the
+   * page out of view, so nothing scrolls. An element must be in the top frame.
+   */
+  async screenshot({ session, tabId, target, full }: ScreenshotParams): Promise<ScreenshotResult> {
+    if (target !== undefined) checkTarget(target);
+    const inFrame = () =>
+      new RpcError(
+        ErrorCodes.wrongElement,
+        `${describeTarget(target!)} is inside a frame, and screenshot draws elements of the top frame only. Take a screenshot of the frame's iframe element instead.`,
+      );
+    // A frame's Ref is refused before its frame's consent is asked for: it could not be used.
+    if (target?.kind === "ref" && splitRef(target.ref).frame !== undefined) throw inFrame();
+    const { url } = await requireTab(tabId);
+    const answer =
+      target === undefined
+        ? await this.readPage(session, tabId, "region", { full: full === true })
+        : await this.readTarget(session, tabId, target, "read", (frame, t) => {
+            if (frame.frameId !== 0) throw inFrame();
+            return runInFrame(tabId, 0, frame.url, "region", { target: t });
+          });
+    if ("failed" in answer && answer.failed === "hidden") {
+      throw new RpcError(ErrorCodes.notVisible, `${answer.target} is not visible, so there is nothing to draw. Run \`snapshot\` to see what the page shows now.`);
+    }
+    const region: Region = answered(answer);
+    const plan = planCapture(region);
+    const image = await captureWithinCap((options) => browser.tabs.captureTab(tabId, options), plan);
+    // Never send an image of a page other than the one measured, or one the agent may not read now.
+    const after = await requireTab(tabId);
+    if (after.url !== url) throw pageChanged();
+    enforce(await this.check(session, { action: "read", tab: after }));
+    const askedHeight = Math.ceil(region.y + region.height) - plan.rect.y;
+    return { ...image, asked: { width: plan.rect.width, height: askedHeight }, ...(plan.cutAt !== undefined ? { cutAt: plan.cutAt } : {}) };
   }
 
   /** How many elements a target matches, under Read consent for its Site. */
