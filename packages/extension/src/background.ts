@@ -14,6 +14,8 @@ import { AuditLog } from "./audit.ts";
 import { Consent, READ_ANY_SITE_MODES, type ConsentView, type ReadAnySite } from "./consent.ts";
 import { DaemonLink, type LinkStatus } from "./daemon-link.ts";
 import { NetworkCapture } from "./network.ts";
+import { Dialogs } from "./dialogs.ts";
+import { PageHooks } from "./page-hooks.ts";
 import type { ConsentLevel } from "./policy.ts";
 import { Stop } from "./stop.ts";
 import { AgentTabs } from "./tabs.ts";
@@ -37,6 +39,11 @@ const consent = new Consent(
 const tabs = new AgentTabs(consent);
 const network = new NetworkCapture();
 const audit = new AuditLog(() => notifyPopup({ type: "audit-changed" }));
+const hooks = new PageHooks((tabId, frameId, url) => tabs.frameAccess(tabId, frameId, url));
+const dialogs = new Dialogs(hooks, (params) => tabs.requireInteract(params));
+
+/** With no Session left, the page hooks leave the user's pages alone. */
+const afterSessionsEnd = () => (tabs.hasSessions() ? hooks.refresh() : hooks.deactivate()).catch(() => {});
 
 /** The agent calls: each recorded in the audit log, and refused or cut short by Stop. */
 const agentCalls: RpcHandlers = {
@@ -58,18 +65,23 @@ const agentCalls: RpcHandlers = {
   [ExtensionMethods.fill]: (params) => tabs.fill(params),
   [ExtensionMethods.type]: (params) => tabs.type(params),
   [ExtensionMethods.press]: (params) => tabs.press(params),
+  [ExtensionMethods.screenshot]: (params) => tabs.screenshot(params),
   [ExtensionMethods.tabList]: (params) => tabs.list(params),
   [ExtensionMethods.tabClose]: (params) => tabs.close(params),
   [ExtensionMethods.requests]: async (params) => {
     const tab = await tabs.requireRead(params.session, params.tabId);
     return network.requests(params, tab, (url) => tabs.mayReadFrame(params.session, tab, url));
   },
+  [ExtensionMethods.dialog]: (params) => dialogs.queue(params),
 };
 
 const handlers: RpcHandlers = {
-  ...Object.fromEntries(Object.entries(agentCalls).map(([method, handler]) => [method, audit.audited(method, stop.guarded(handler))])),
+  ...Object.fromEntries(Object.entries(agentCalls).map(([method, handler]) => [method, audit.audited(method, stop.guarded(dialogs.reporting(method, handler)))])),
   // The Daemon's own bookkeeping: no agent makes these calls, so they are not logged.
-  [ExtensionMethods.sessionEnded]: async ({ session }: SessionEndedParams) => tabs.endSession(session),
+  [ExtensionMethods.sessionEnded]: async ({ session }: SessionEndedParams) => {
+    await tabs.endSession(session);
+    await afterSessionsEnd();
+  },
   [ExtensionMethods.ping]: async (): Promise<PingResult> => ({
     extensionVersion: browser.runtime.getManifest().version,
     browserVersion: (await browser.runtime.getBrowserInfo()).version,
@@ -95,6 +107,7 @@ const link = new DaemonLink(handlers, daemonPort, (status: LinkStatus) => {
     tabs.endAllSessions();
     // No agent is left to ask for requests: capture of every tab ends.
     network.stopAll();
+    void afterSessionsEnd();
   }
   notifyPopup({ type: "status-changed", status });
 });

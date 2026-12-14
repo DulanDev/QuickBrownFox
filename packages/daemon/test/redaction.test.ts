@@ -30,9 +30,12 @@ function echoingExtension() {
 /** The commands that take typed text: those with an argument or flag marked secret. */
 const typing = [...COMMANDS.values()].filter((c) => [...(c.args ?? []), ...(c.flags ?? [])].some((part) => part.secret));
 
+/** A valid plain value for each argument, by its name: a key for any other. */
+const PLAIN_ARGS: Record<string, string> = { target: "e1", answer: "accept" };
+
 /** A line for the command with TYPED in every secret part, and a plain value elsewhere. */
 function lineFor(command: CommandSpec): string {
-  const args = (command.args ?? []).filter((a) => a.required || a.secret).map((a) => (a.secret ? `"${TYPED}"` : a.name === "target" ? "e1" : "Enter"));
+  const args = (command.args ?? []).filter((a) => a.required || a.secret).map((a) => (a.secret ? `"${TYPED}"` : (PLAIN_ARGS[a.name] ?? "Enter")));
   const flags = (command.flags ?? []).map((f) => (f.value === undefined ? `--${f.name}` : `--${f.name} ${f.secret ? `"${TYPED}"` : "1"}`));
   return [command.name, ...args, ...flags].join(" ");
 }
