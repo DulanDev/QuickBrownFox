@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+  <head><meta charset="utf-8"><title>Orders</title></head>
+  <body>
+    <nav><a href="orders.html" data-route>All orders</a></nav>
+    <main id="view"></main>
+    <script>
+      // A single-page app: links change the URL with history.pushState, and every view loads its data
+      // slowly, showing "Loading…" first.
+      const ORDERS = [
+        { id: 1038, customer: "Ada Lovelace", placed: "2027-01-04", total: "£12.00", status: "Delivered" },
+        { id: 1039, customer: "Grace Hopper", placed: "2027-01-09", total: "£48.50", status: "Delivered" },
+        { id: 1040, customer: "Alan Turing", placed: "2027-01-15", total: "£7.25", status: "Refunded" },
+        { id: 1041, customer: "Ada Lovelace", placed: "2027-01-21", total: "£30.00", status: "Shipped" },
+        { id: 1042, customer: "Grace Hopper", placed: "2027-02-02", total: "£19.99", status: "Awaiting payment" },
+        { id: 1043, customer: "Katherine Johnson", placed: "2027-02-03", total: "£64.00", status: "Packing" },
+      ];
+      const view = document.getElementById("view");
+      const slowly = (data) => new Promise((resolve) => setTimeout(() => resolve(data), 700));
+      const el = (tag, props = {}, ...children) => {
+        const e = Object.assign(document.createElement(tag), props);
+        e.append(...children);
+        return e;
+      };
+      const link = (href, text) => { const a = el("a", { href }, text); a.dataset.route = ""; return a; };
+
+      async function route() {
+        const params = new URLSearchParams(location.search);
+        const ticket = Symbol();
+        route.current = ticket;
+        view.replaceChildren(el("p", {}, "Loading…"));
+        if (params.has("order")) {
+          const order = await slowly(ORDERS.find((o) => o.id === Number(params.get("order"))));
+          if (route.current !== ticket) return;
+          document.title = order ? `Order ${order.id}` : "No such order";
+          view.replaceChildren(
+            el("h1", {}, order ? `Order ${order.id}` : "No such order"),
+            ...(order ? [el("dl", { id: "order" }, ...["customer", "placed", "total", "status"].flatMap((k) => [el("dt", {}, k), el("dd", {}, order[k])]))] : []),
+          );
+          return;
+        }
+        const q = (params.get("q") ?? "").toLowerCase();
+        const found = await slowly(ORDERS.filter((o) => o.customer.toLowerCase().includes(q)).reverse());
+        if (route.current !== ticket) return;
+        document.title = "Orders";
+        const search = el("form", { role: "search" }, el("label", {}, "Search orders ", el("input", { name: "q", value: params.get("q") ?? "" })), el("button", {}, "Search"));
+        search.addEventListener("submit", (event) => {
+          event.preventDefault();
+          go(`orders.html?q=${encodeURIComponent(search.elements.q.value)}`);
+        });
+        view.replaceChildren(
+          el("h1", {}, "Orders"),
+          search,
+          el("p", {}, `${found.length} orders`),
+          el("ul", { id: "orders" }, ...found.map((o) => el("li", {}, link(`orders.html?order=${o.id}`, `Order ${o.id}`), ` · ${o.customer} · ${o.placed}`))),
+        );
+      }
+
+      function go(url) {
+        history.pushState(null, "", url);
+        route();
+      }
+      document.addEventListener("click", (event) => {
+        const a = event.target.closest("a[data-route]");
+        if (!a) return;
+        event.preventDefault();
+        go(a.getAttribute("href"));
+      });
+      addEventListener("popstate", route);
+      route();
+    </script>
+  </body>
+</html>

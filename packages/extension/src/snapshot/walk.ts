@@ -133,11 +133,17 @@ function roleOf(element: Element): string | undefined {
   let role = getRole(element) ?? fallbackRole(element);
   // A form or a section is a landmark only when it has a name.
   if ((role === "form" || role === "region") && computeAccessibleName(element) === "") role = null;
-  if (role === null || TRANSPARENT_ROLES.has(role)) {
-    // Something the page made focusable is something an agent can act on.
-    return element.hasAttribute("tabindex") && (element as HTMLElement).tabIndex >= 0 ? "generic" : undefined;
-  }
+  if (role === null || TRANSPARENT_ROLES.has(role)) return agentCanActOn(element) ? "generic" : undefined;
   return role;
+}
+
+/**
+ * Something the page made focusable, or draggable (a board's card), is
+ * something an agent can act on, whatever its role.
+ */
+function agentCanActOn(element: Element): boolean {
+  if (element.hasAttribute("tabindex") && (element as HTMLElement).tabIndex >= 0) return true;
+  return element.getAttribute("draggable") === "true";
 }
 
 /** Roles `dom-accessibility-api` leaves out but an agent needs. */
@@ -152,7 +158,8 @@ function fallbackRole(element: Element): string | null {
 
 /** The node for an element with a role: its name, states, value and children. */
 function nodeFor(element: Element, role: string): OutlineNode {
-  const interactive = INTERACTIVE_ROLES.has(role) || role === "generic";
+  // A role of no interaction, such as a board's listitem, still gets a Ref when the page made it draggable.
+  const interactive = INTERACTIVE_ROLES.has(role) || role === "generic" || agentCanActOn(element);
   const node: OutlineNode = {
     role,
     name: nameOf(element, role),

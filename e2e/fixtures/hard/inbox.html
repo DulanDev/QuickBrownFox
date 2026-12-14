@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+  <head><meta charset="utf-8"><title>Invoices</title></head>
+  <body>
+    <h1>Invoices to approve</h1>
+    <ul aria-label="Invoices">
+      <li><a href="invoice.html?id=INV-7" target="_blank">Invoice INV-7</a> · Acme Ltd · <span id="INV-7">waiting</span></li>
+      <li><a href="invoice.html?id=INV-8" target="_blank">Invoice INV-8</a> · Globex · <span id="INV-8">waiting</span></li>
+    </ul>
+    <script>
+      // The invoice opens in a tab of its own; what is done there shows here too.
+      new BroadcastChannel("invoices").addEventListener("message", ({ data }) => {
+        document.getElementById(data.id).textContent = data.state;
+      });
+    </script>
+  </body>
+</html>

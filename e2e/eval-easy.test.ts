@@ -4,54 +4,11 @@
  * checking the result: fill a framework form, keep a to-do list, sign in,
  * search and page through results, and work a modal.
  */
-import { afterEach, describe, expect, it } from "vitest";
-import { pairThroughPopup, startHarness, type App, type BrowserReply, type Firefox, type Harness } from "./harness.ts";
+import { describe, expect, it } from "vitest";
+import { type BrowserReply } from "./harness.ts";
+import { output, refIn, run, useTasks } from "./eval-tasks.ts";
 
-let harness: Harness | undefined;
-afterEach(async () => {
-  await harness?.close();
-  harness = undefined;
-});
-
-/**
- * A paired App whose agent tab shows a task page on qbf.test. The user allows
- * Interact there when the agent's first action asks for it.
- */
-async function startTask(page: string): Promise<{ app: App; firefox: Firefox; url: (path: string) => string }> {
-  harness = await startHarness();
-  const firefox = await harness.launchFirefox();
-  const app = await harness.connectApp("Test App");
-  await pairThroughPopup(app, firefox);
-  const url = (path: string) => harness!.siteUrl("qbf.test", `/tasks/${path}`);
-  expect(await app.browser(`goto ${url(page)}`)).toMatchObject({ isError: false });
-  // Interact covers Read too.
-  expect((await app.browser("click h1")).text).toMatch(/no Interact consent for qbf\.test/);
-  const popup = await firefox.openPopup();
-  await popup.waitForText(/Test App asks to interact with qbf\.test\. Allow Interact:/);
-  await popup.click("Allow Interact always for qbf.test");
-  await popup.waitForText(/Sites agents may act on\n+qbf\.test · always/i);
-  return { app, firefox, url };
-}
-
-/** Runs command lines that should all succeed, and returns the reply. */
-async function run(app: App, commands: string): Promise<BrowserReply> {
-  const reply = await app.browser(commands);
-  expect(reply.isError, reply.text).toBe(false);
-  return reply;
-}
-
-/** The output of one step that should succeed, without its `✓` line. */
-async function output(app: App, line: string): Promise<string> {
-  return (await run(app, line)).text.split("\n").slice(1).join("\n");
-}
-
-/** The Ref a Snapshot gives the element on the line that matches `line`, such as `checkbox "Buy milk"`. */
-function refIn(snapshot: string, line: string): string {
-  const found = snapshot.split("\n").find((l) => l.includes(line) && /\[ref=e\d+\]/.test(l));
-  const ref = found?.match(/\[ref=(e\d+)\]/)?.[1];
-  if (!ref) throw new Error(`no Ref for ${line} in:\n${snapshot}`);
-  return ref;
-}
+const startTask = useTasks("tasks");
 
 describe("the easy eval tasks", () => {
   it("form: fills every kind of field in a framework form, submits it, and the result page shows what was sent", async () => {

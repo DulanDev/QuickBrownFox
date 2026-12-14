@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head><meta charset="utf-8"><title>Invoice</title></head>
+  <body>
+    <h1 id="title"></h1>
+    <p>Amount due: <span id="amount"></span></p>
+    <label>Approval note <input id="note"></label>
+    <button id="approve">Approve</button>
+    <p id="state" role="status">Waiting for approval</p>
+    <script>
+      const id = new URLSearchParams(location.search).get("id");
+      document.title = `Invoice ${id}`;
+      document.getElementById("title").textContent = `Invoice ${id}`;
+      document.getElementById("amount").textContent = id === "INV-7" ? "£1,250.00" : "£80.00";
+      document.getElementById("approve").addEventListener("click", () => {
+        const note = document.getElementById("note").value.trim();
+        const state = note ? `approved: ${note}` : "approved";
+        document.getElementById("state").textContent = `Invoice ${id} ${state}`;
+        new BroadcastChannel("invoices").postMessage({ id, state });
+      });
+    </script>
+  </body>
+</html>
