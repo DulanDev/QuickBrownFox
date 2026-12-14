@@ -33,6 +33,7 @@
     "tabs",
     "tabGroups",
     "webNavigation",
+    "downloads",
     "webRequest",
     "<all_urls>"
   ]

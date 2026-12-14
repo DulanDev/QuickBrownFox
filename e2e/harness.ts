@@ -73,6 +73,8 @@ export interface Firefox {
   openTab(url: string): Promise<void>;
   /** Click the link with this text in the tab in front, with a real mouse click, as a user does. */
   clickLink(text: string): Promise<void>;
+  /** Firefox's downloads folder: a temporary folder of the harness's own, so tests never touch the user's. */
+  downloadDir: string;
   /** Wait for a tab to show Firefox's own dialog (alert, confirm, prompt), answer it as a user does, and return its message. */
   answerDialog(accept: boolean): Promise<string>;
   /** The text on the QuickBrownFox toolbar button's badge, "" when it shows none. */
@@ -155,6 +157,7 @@ export async function startHarness(): Promise<Harness> {
       // The built extension, with its default Daemon port pointed at this harness.
       const sourceDir = await harness.tempDir("qbf-ext-");
       const profileDir = options.profileDir ?? (await harness.tempDir("qbf-profile-"));
+      const downloadDir = await harness.tempDir("qbf-downloads-");
       await cp(EXTENSION_DIST, sourceDir, { recursive: true });
       await writeFile(join(sourceDir, "config.json"), JSON.stringify({ daemonPort: extensionPort }));
       const marionettePort = await freePort();
@@ -179,6 +182,10 @@ export async function startHarness(): Promise<Harness> {
             // storage, as an installed add-on keeps it, so a restarted Firefox stays paired.
             "extensions.webextensions.keepStorageOnUninstall": true,
             "extensions.webextensions.keepUuidOnUninstall": true,
+            // Downloads go to the harness's own folder, never the user's Downloads.
+            "browser.download.dir": downloadDir,
+            "browser.download.folderList": 2,
+            "browser.download.useDownloadDir": true,
           },
           noReload: true,
           noInput: true,
@@ -190,6 +197,7 @@ export async function startHarness(): Promise<Harness> {
       await marionette.send("Marionette:SetContext", { value: "chrome" });
       let exited = false;
       const firefox: Firefox = {
+        downloadDir,
         openPopup: () => openPopup(marionette),
         ungroupTab: (url) =>
           marionette.script<void>(

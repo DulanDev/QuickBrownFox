@@ -89,7 +89,9 @@ export type PolicyRequest =
   /** Act on the page's content (click, type, fill): only in the Session's agent tabs, under Interact consent. */
   | { action: "interact"; session: SessionFacts; tab: TabFacts }
   /** Act on the content of a frame in the page, which needs its own Site's Interact consent (ADR 0006). */
-  | { action: "interact-frame"; session: SessionFacts; tab: TabFacts; frame: { url: string } };
+  | { action: "interact-frame"; session: SessionFacts; tab: TabFacts; frame: { url: string } }
+  /** Download `url` from an agent tab: under Interact consent for the URL's own Site, whatever page the tab shows. */
+  | { action: "download"; session: SessionFacts; tab: TabFacts; url: string };
 
 export type ErrorCode = (typeof ErrorCodes)[keyof typeof ErrorCodes];
 
@@ -203,6 +205,11 @@ export function decide(state: PolicyState, request: PolicyRequest): Decision {
       const top = requireConsent(state, "interact", request.session, request.tab.url);
       if (!top.allow || request.action === "interact") return top;
       return requireConsent(state, "interact", request.session, request.frame.url, "frame");
+    }
+    case "download": {
+      const notAgent = requireAgentTab(request.session, request.tab);
+      if (!notAgent.allow) return notAgent;
+      return requireConsent(state, "interact", request.session, request.url);
     }
   }
 }

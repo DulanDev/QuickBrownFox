@@ -49,9 +49,16 @@ export interface AuditedCall {
  * A goto keeps its whole URL: where an agent went is what the user checks the
  * log for, and a URL is not text typed into a page.
  */
-export function describeCall(method: string, params: unknown): string {
+export function describeCall(method: string, params: unknown, result?: unknown): string {
   const p = (typeof params === "object" && params !== null ? params : {}) as Record<string, unknown>;
   switch (method) {
+    case ExtensionMethods.download: {
+      // What was downloaded, and where it went: the user checks the log for both.
+      const what = typeof p.url === "string" ? p.url : describeTarget(p.target);
+      const r = (typeof result === "object" && result !== null ? result : {}) as Record<string, unknown>;
+      const from = typeof p.url !== "string" && typeof r.url === "string" ? ` (${r.url})` : "";
+      return `download ${what}${from}${typeof r.path === "string" ? ` → ${r.path}` : ""}`;
+    }
     case ExtensionMethods.navigate:
       return `goto ${typeof p.url === "string" ? p.url : "?"}`;
     case ExtensionMethods.history:
@@ -178,13 +185,13 @@ function describeTarget(target: unknown): string {
   return isTarget(target) ? writeTarget(target) : "?";
 }
 
-/** The entry for a call that ended with `error`, or with none if it succeeded. */
-export function entryFor(call: AuditedCall, error?: unknown): AuditEntry {
+/** The entry for a call that ended with `error`, or with none if it succeeded and gave `result`. */
+export function entryFor(call: AuditedCall, error?: unknown, result?: unknown): AuditEntry {
   return {
     time: call.time,
     app: call.session.app,
     session: call.session.id,
-    command: describeCall(call.method, call.params),
+    command: describeCall(call.method, call.params, error === undefined ? result : undefined),
     ...(call.site !== undefined ? { site: call.site } : {}),
     result:
       error === undefined
@@ -251,7 +258,7 @@ export class AuditLog {
       };
       try {
         const result = await handler(params);
-        this.add(entryFor(call));
+        this.add(entryFor(call, undefined, result));
         return result;
       } catch (error) {
         this.add(entryFor(call, error));
