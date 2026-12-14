@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8"><title>Console</title>
+    <script src="logs.js"></script>
+  </head>
+  <body>
+    <h1>Console</h1>
+    <script>
+      Promise.reject(new Error("nobody caught me"));
+      setTimeout(() => {
+        throw new TypeError("thrown later");
+      }, 0);
+    </script>
+  </body>
+</html>

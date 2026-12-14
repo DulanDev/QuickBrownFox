@@ -330,6 +330,21 @@ export class AgentTabs {
   }
 
   /**
+   * For `console`: the tab, once it is some live Session's agent tab, where the page hooks
+   * capture, and the policy lets this Session read its page. A user tab fails
+   * before any consent is asked for.
+   */
+  async requireHookedRead(session: SessionRef, tabId: number): Promise<browser.tabs.Tab> {
+    if (this.openerSession(await requireTab(tabId)) === undefined) {
+      throw new RpcError(
+        ErrorCodes.notAgentTab,
+        `console works only in agent tabs: QuickBrownFox never hooks the user's own pages. Run \`goto <url>\` to open the page in an agent tab.`,
+      );
+    }
+    return this.requireRead(session, tabId);
+  }
+
+  /**
    * Whether the Session may read a frame at `url` in the tab, under its own
    * Site's Read consent (ADR 0006). Asks the user for nothing: a frame's
    * requests are left out rather than turned into a consent request.

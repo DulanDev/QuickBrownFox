@@ -138,6 +138,8 @@ export function describeCall(method: string, params: unknown, result?: unknown):
       // Never a prompt's text: only that there was one.
       if (p.accept !== true) return "dialog dismiss";
       return p.text === undefined ? "dialog accept" : "dialog accept (with text)";
+    case ExtensionMethods.console:
+      return p.clear === true ? "console --clear" : p.errors === true ? "console --errors" : "console";
     default:
       return method;
   }
