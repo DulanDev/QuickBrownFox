@@ -18,6 +18,9 @@ import {
   parseKey,
   RpcError,
   type ScrollResult,
+  type ScreenshotResult,
+  MAX_SCREENSHOT_SIDE,
+  MIN_SCREENSHOT_SCALE,
   type WaitResult,
   type HistoryAction,
   type ListedTab,
@@ -59,8 +62,23 @@ export interface CommandSpec extends CommandShape {
   summary: string;
   /** More detail for `help <command>`, if the usage line and flags aren't enough. */
   details?: string;
-  /** Does the step. Returns its output, if any. Throws to fail the step. */
-  run(context: RunContext, command: ParsedCommand): Promise<string | void>;
+  /** Does the step. Returns its output, if any, maybe with an image. Throws to fail the step. */
+  run(context: RunContext, command: ParsedCommand): Promise<string | void | StepOutput>;
+}
+
+/** The most images one `browser` call sends: a step's image past these is left out, and its output says so. */
+export const MAX_CALL_IMAGES = 5;
+
+/** An image a step gives, base64-encoded, sent to the App after the text. */
+export interface StepImage {
+  data: string;
+  mimeType: string;
+}
+
+/** A step's output with an image: its text lines, and the image. */
+export interface StepOutput {
+  text?: string;
+  image: StepImage;
 }
 
 export type Registry = ReadonlyMap<string, CommandSpec>;
@@ -712,6 +730,57 @@ const wait: CommandSpec = {
   },
 };
 
+const screenshot: CommandSpec = {
+  name: "screenshot",
+  summary: "Take an image of what the tab shows, of one element, or of the whole page, sent with the reply.",
+  details:
+    "screenshot             the visible part of the current tab.\n" +
+    "screenshot e12         just that element, wherever it is on the page.\n" +
+    "screenshot --full      the whole page, as far as it scrolls.\n" +
+    "The image follows the reply's text, after a line such as `image of the whole page: 1,280×3,000 px, PNG`.\n" +
+    "The tab stays where it is, in the background or not, and nothing scrolls: a part of the page out of\n" +
+    "view is drawn as it is laid out, so content a page loads only as you scroll to it may be missing.\n" +
+    `An image is at most ${MAX_SCREENSHOT_SIDE.toLocaleString("en-US")} px on its longest side: a larger one is scaled down, to no less than ` +
+    `${MIN_SCREENSHOT_SCALE * 100}%,\n` +
+    "and a page too tall even then is cut at the bottom. An image too large to send is sent as JPEG,\n" +
+    "then scaled down further. The output says when it scaled or cut. One call sends at most " +
+    `${MAX_CALL_IMAGES} images.\n` +
+    "An element must be in the top frame: for one in a frame, take a screenshot of its iframe element.\n\n" +
+    "A screenshot only reads: it needs the user's Read consent for the page's Site, and works in any tab,\n" +
+    "not only agent tabs. The audit log records it, but never the image.\n\n" +
+    SEE_TARGETS,
+  args: [{ name: "target" }],
+  flags: [{ name: "full", summary: "the whole page, not only the visible part" }],
+  check({ args: [target], flags: { full } }) {
+    if (target !== undefined && full !== undefined) {
+      throw new ParseError("screenshot: --full takes no target: it draws the whole page. Run `help screenshot` for usage.");
+    }
+    if (target !== undefined) checkTarget("screenshot", target);
+  },
+  async run({ engine }, { args: [target], flags }) {
+    const tabId = engine.session.requireTab();
+    const shot = await callTab<ScreenshotResult>(engine, ExtensionMethods.screenshot, {
+      tabId,
+      ...(target !== undefined ? { target: toTarget(engine.session, tabId, target) } : {}),
+      ...(flags.full === true ? { full: true } : {}),
+    });
+    const what = target !== undefined ? target : flags.full === true ? "the whole page" : "the visible part of the tab";
+    const px = (n: number) => n.toLocaleString("en-US");
+    const lines = [`image of ${what}: ${px(shot.width)}×${px(shot.height)} px, ${shot.mimeType === "image/png" ? "PNG" : "JPEG"}`];
+    if (shot.cutAt !== undefined) {
+      lines.push(
+        `[cut to fit the size cap: shows the top ${px(shot.cutAt)} of ${px(shot.asked.height)} px. ` +
+          "Scroll down and take a screenshot, or take one of an element, to see the rest]",
+      );
+    }
+    if (shot.scale < 1) {
+      const whole = target !== undefined ? "the element" : flags.full === true ? "the page" : "the view";
+      lines.push(`[scaled to ${Math.round(shot.scale * 100)}% to fit the size cap: ${whole} is ${px(shot.asked.width)}×${px(shot.asked.height)} px]`);
+    }
+    return { text: lines.join("\n"), image: { data: shot.data, mimeType: shot.mimeType } };
+  },
+};
+
 /** What every command that types text says about it in its help. */
 const typedTextHelp = (name: string) =>
   `The text is never echoed: not in the step's line, which shows \`✓ ${name} e5\`, not in any error, and not\n` +
@@ -951,5 +1020,6 @@ export const COMMANDS: Registry = createRegistry([
   type,
   press,
   dialog,
+  screenshot,
   tab,
 ]);
