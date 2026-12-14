@@ -27,8 +27,8 @@ const FIXTURES = join(root, "e2e/fixtures");
 export interface BrowserReply {
   text: string;
   isError: boolean;
-  /** The images the reply carries after its text, such as screenshots. */
-  images: { data: string; mimeType: string }[];
+  /** The images the reply carries after its text, such as screenshots. Left out when it carries none. */
+  images?: { data: string; mimeType: string }[];
 }
 
 export interface App {
@@ -309,11 +309,13 @@ function mcpApp(client: Client): App {
   const browser = async (commands: string): Promise<BrowserReply> => {
     const result = await client.callTool({ name: "browser", arguments: { commands } });
     const content = result.content as { type: string; text?: string; data?: string; mimeType?: string }[];
-    return {
+    const reply: BrowserReply = {
       text: content.filter((c) => c.type === "text").map((c) => c.text ?? "").join("\n"),
       isError: result.isError === true,
-      images: content.filter((c) => c.type === "image").map((c) => ({ data: c.data ?? "", mimeType: c.mimeType ?? "" })),
     };
+    const images = content.filter((c) => c.type === "image").map((c) => ({ data: c.data ?? "", mimeType: c.mimeType ?? "" }));
+    if (images.length > 0) reply.images = images;
+    return reply;
   };
   return {
     browser,

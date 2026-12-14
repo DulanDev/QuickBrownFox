@@ -28,8 +28,9 @@ async function withRead(path = "/screenshot/page.html"): Promise<{ app: App; fir
 function imageOf(reply: BrowserReply): Png {
   expect(reply.isError, reply.text).toBe(false);
   expect(reply.images).toHaveLength(1);
-  expect(reply.images[0]!.mimeType).toBe("image/png");
-  return decodePng(Buffer.from(reply.images[0]!.data, "base64"));
+  const image = reply.images![0]!;
+  expect(image.mimeType).toBe("image/png");
+  return decodePng(Buffer.from(image.data, "base64"));
 }
 
 interface Png {
@@ -147,7 +148,7 @@ describe("screenshot", () => {
     const popup = await firefox.openPopup();
     const text = await popup.waitForText(/screenshot #red · qbf\.test · ok/);
     expect(text).toMatch(/screenshot · qbf\.test · refused: no Read consent for qbf\.test\./);
-    expect(text).not.toContain(reply.images[0]!.data.slice(0, 40));
+    expect(text).not.toContain(reply.images![0]!.data.slice(0, 40));
   });
 
   it("fails on a hidden element, on an element in a frame, and with a target and --full", async () => {
@@ -156,7 +157,7 @@ describe("screenshot", () => {
     const hidden = await app.browser("screenshot #empty");
     expect(hidden.isError).toBe(true);
     expect(hidden.text).toMatch(/#empty is not visible, so there is nothing to draw/);
-    expect(hidden.images).toEqual([]);
+    expect(hidden.images).toBeUndefined();
 
     // An element in a frame is refused; the frame's iframe element is drawn instead.
     await app.browser(`goto ${harness!.siteUrl("qbf.test", "/frames/checkout.html")}`);
