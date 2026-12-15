@@ -34,7 +34,7 @@ const stop = new Stop(
     // Stop halts every Session: no capture goes on while it lasts.
     if (stopped) network.stopAll();
   },
-  // The popup says "Stopped" only once that would outlast Firefox closing.
+  // After the save, so that an open popup doesn't say "Stopped" while closing Firefox could still undo it.
   (stopped) => notifyPopup({ type: "stop-changed", stopped }),
 );
 const consent = new Consent(

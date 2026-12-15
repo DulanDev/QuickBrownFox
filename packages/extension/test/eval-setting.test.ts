@@ -17,6 +17,6 @@ it("turns eval off at once, but announces it only when storage keeps it", async 
 
   release();
   await turnedOff;
-  expect(storage.stored).toEqual({});
+  expect(storage.stored).toEqual({ evalOn: false });
   expect(onSaved.mock.calls).toEqual([[false]]);
 });

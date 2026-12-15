@@ -255,10 +255,13 @@ export class Consent {
 
   private async save(): Promise<void> {
     const lasting = this.grants.filter((g) => g.level === "read" || g.session === undefined);
-    await browser.storage.local.set({ [GRANTS_KEY]: lasting, [BLOCKED_KEY]: this.blocked });
-    // "Until Firefox closes" must not outlive this background page, so only "always" is stored.
-    if (this.readAnySite === "always") await browser.storage.local.set({ [READ_ANY_SITE_KEY]: "always" });
-    else await browser.storage.local.remove(READ_ANY_SITE_KEY);
+    await browser.storage.local.set({
+      [GRANTS_KEY]: lasting,
+      [BLOCKED_KEY]: this.blocked,
+      // "Until Firefox closes" must not outlive this background page, so it is stored as "off".
+      // "off" is stored, not removed: Firefox's `remove` can resolve before the change is on disk.
+      [READ_ANY_SITE_KEY]: this.readAnySite === "always" ? "always" : "off",
+    });
   }
 
   private async changed(): Promise<void> {

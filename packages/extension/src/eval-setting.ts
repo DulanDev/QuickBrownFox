@@ -13,7 +13,10 @@ export class EvalSetting {
   private saving: Promise<void> = Promise.resolve();
 
   constructor(
-    /** Called once storage keeps a change, so a restart of Firefox can't undo what this announces. */
+    /**
+     * Called once the save of a change has ended, so a restart of Firefox doesn't undo
+     * what this announces. A failed save is only logged: the change then holds until Firefox closes.
+     */
     private readonly onSaved: (on: boolean) => void,
   ) {
     this.loaded = browser.storage.local.get(STORAGE_KEY).then(
@@ -37,8 +40,9 @@ export class EvalSetting {
     this.saving = this.saving.then(async () => {
       const saved = this.on;
       try {
-        if (saved) await browser.storage.local.set({ [STORAGE_KEY]: true });
-        else await browser.storage.local.remove(STORAGE_KEY);
+        // Off is stored too, not removed: Firefox's `remove` can resolve before the change is
+        // on disk, and `set` can't.
+        await browser.storage.local.set({ [STORAGE_KEY]: saved });
       } catch (error) {
         console.warn(`QuickBrownFox could not save whether eval is on: ${String(error)}`);
       }

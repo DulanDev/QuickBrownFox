@@ -24,8 +24,8 @@ export class Stop {
     /** Called at once when Stop or Resume takes effect. */
     private readonly onChange: (stopped: boolean) => void,
     /**
-     * Called once storage keeps the change, so a restart of Firefox can't undo what
-     * this announces. Also called after a failed save, as the change holds until then.
+     * Called once the save of the change has ended, so a restart of Firefox doesn't undo
+     * what this announces. A failed save is only logged: the change then holds until Firefox closes.
      */
     private readonly onSaved: (stopped: boolean) => void,
   ) {
@@ -42,7 +42,10 @@ export class Stop {
     );
   }
 
-  /** Whether the user has pressed Stop and not Resume, once a Stop saved before a restart is known. */
+  /**
+   * Whether the user has pressed Stop and not Resume, once a Stop saved before a restart is known.
+   * If that can't be read, they may have: true until Resume.
+   */
   async isStopped(): Promise<boolean> {
     await this.loaded;
     return this.active;
