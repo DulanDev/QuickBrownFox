@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Join</title>
+    <style>
+      .row { display: flex; gap: 1em; margin: 0.5em 0; }
+      .row > span { width: 10em; }
+      .row[hidden] { display: none; }
+    </style>
+  </head>
+  <body>
+    <h1>Join the club</h1>
+    <!-- No field has a label: each is named only by the text beside it. The next one shows a moment after
+         the last is answered well, as on sign-up pages that ask one thing at a time. -->
+    <form id="join" novalidate>
+      <div class="row"><span>Your email</span><input name="email" type="email" autocomplete="off"></div>
+      <div class="row" hidden><span>Pick a user name</span><input name="user" autocomplete="off"></div>
+      <div class="row" hidden><span>Choose a password</span><input name="password" type="password"></div>
+      <div class="row" hidden>
+        <span>Which plan?</span>
+        <select name="plan"><option value="">Choose…</option><option value="free">Free</option><option value="team">Team</option></select>
+      </div>
+      <!-- Only for the Team plan. -->
+      <div class="row" hidden><span>Team size</span><input name="size" type="number" min="2"></div>
+      <div class="row" hidden><button>Join</button></div>
+    </form>
+    <p id="hint" aria-live="polite"></p>
+    <dl id="received" hidden></dl>
+    <script>
+      const form = document.getElementById("join");
+      const rows = [...form.querySelectorAll(".row")];
+      const field = (name) => form.elements[name];
+      // Whether each row is answered well enough to show the next one.
+      const done = {
+        email: () => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(field("email").value),
+        user: () => /^[a-z0-9_]{3,}$/.test(field("user").value),
+        password: () => field("password").value.length >= 8,
+        plan: () => field("plan").value !== "",
+        size: () => Number(field("size").value) >= 2,
+      };
+      function update() {
+        let show = true;
+        for (const row of rows) {
+          const input = row.querySelector("input, select");
+          const name = input?.name;
+          if (name === "size" && field("plan").value !== "team") {
+            row.hidden = true;
+            continue;
+          }
+          if (show && row.hidden) {
+            // Reveal one row at a time, a moment later.
+            setTimeout(() => { row.hidden = false; }, 200);
+            return;
+          }
+          row.hidden = !show;
+          if (name) show = show && done[name]();
+        }
+      }
+      form.addEventListener("input", update);
+      form.addEventListener("change", update);
+      form.addEventListener("submit", (event) => {
+        event.preventDefault();
+        const hint = document.getElementById("hint");
+        if (!Object.entries(done).every(([name, ok]) => (name === "size" && field("plan").value !== "team") || ok())) {
+          hint.textContent = "Please answer every question.";
+          return;
+        }
+        // What the server would get: never the password itself.
+        const received = {
+          email: field("email").value,
+          user: field("user").value,
+          password: `${field("password").value.length} characters`,
+          plan: field("plan").value,
+          size: field("plan").value === "team" ? field("size").value : "-",
+        };
+        const list = document.getElementById("received");
+        for (const [name, value] of Object.entries(received)) {
+          list.append(Object.assign(document.createElement("dt"), { textContent: name }), Object.assign(document.createElement("dd"), { textContent: value }));
+        }
+        form.hidden = true;
+        list.hidden = false;
+        hint.textContent = `Welcome, ${received.user}!`;
+      });
+    </script>
+  </body>
+</html>

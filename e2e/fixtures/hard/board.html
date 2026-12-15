@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Sprint board</title>
+    <style>
+      .board { display: flex; gap: 1em; align-items: flex-start; }
+      .column { width: 12em; min-height: 10em; border: 1px solid; padding: 0.5em; }
+      .column ul { list-style: none; padding: 0; min-height: 6em; }
+      .card { border: 1px solid; margin: 0.25em 0; padding: 0.5em; background: #fff; }
+    </style>
+  </head>
+  <body>
+    <h1>Sprint board</h1>
+    <!-- Cards move by HTML drag and drop. A card dropped on another card goes before it; dropped on a
+         column's empty space, at its end. Each move is "saved" and shown in the status. -->
+    <div class="board">
+      <section class="column" aria-labelledby="h-todo"><h2 id="h-todo">To do</h2>
+        <ul aria-labelledby="h-todo"><li class="card" draggable="true">Write release notes</li><li class="card" draggable="true">Update the logo</li></ul>
+      </section>
+      <section class="column" aria-labelledby="h-doing"><h2 id="h-doing">In progress</h2>
+        <ul aria-labelledby="h-doing"><li class="card" draggable="true">Fix the login bug</li><li class="card" draggable="true">Speed up search</li></ul>
+      </section>
+      <section class="column" aria-labelledby="h-review"><h2 id="h-review">Review</h2>
+        <ul aria-labelledby="h-review"><li class="card" draggable="true">Add dark mode</li><li class="card" draggable="true">Translate the help</li></ul>
+      </section>
+      <section class="column" aria-labelledby="h-done"><h2 id="h-done">Done</h2>
+        <ul aria-labelledby="h-done"></ul>
+      </section>
+    </div>
+    <p id="saved" role="status">No moves yet</p>
+    <script>
+      let dragged;
+      for (const card of document.querySelectorAll(".card")) {
+        card.addEventListener("dragstart", (event) => {
+          dragged = card;
+          event.dataTransfer.setData("text/plain", card.textContent);
+          event.dataTransfer.effectAllowed = "move";
+        });
+      }
+      for (const list of document.querySelectorAll(".column ul")) {
+        const column = list.closest(".column");
+        column.addEventListener("dragover", (event) => {
+          if (event.dataTransfer.types.includes("text/plain")) event.preventDefault();
+        });
+        column.addEventListener("drop", (event) => {
+          event.preventDefault();
+          const name = event.dataTransfer.getData("text/plain");
+          if (!dragged || dragged.textContent !== name) return;
+          const before = event.target.closest(".card");
+          if (before === dragged) return;
+          list.insertBefore(dragged, before && list.contains(before) ? before : null);
+          const where = before && list.contains(before) ? `before "${before.textContent}"` : "at the end";
+          document.getElementById("saved").textContent = `Moved "${name}" to ${column.querySelector("h2").textContent}, ${where}`;
+          dragged = undefined;
+        });
+      }
+    </script>
+  </body>
+</html>

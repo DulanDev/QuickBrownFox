@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Delivery address</title>
+    <style>
+      [role=option][aria-selected=true] { background: #48f; color: #fff; }
+    </style>
+  </head>
+  <body>
+    <h1>Delivery address</h1>
+    <form id="address">
+      <!-- Suggestions follow key presses: the widget listens to keyup alone, as some do, so text set
+           without keys brings none. Arrow keys move through them and Enter picks one. -->
+      <label for="street">Address</label>
+      <input id="street" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="suggestions" autocomplete="off">
+      <ul id="suggestions" role="listbox" aria-label="Suggestions" hidden></ul>
+      <label>City <input id="city" readonly></label>
+      <label>Postcode <input id="postcode" readonly></label>
+      <button>Deliver here</button>
+    </form>
+    <p id="result" role="status">No address yet</p>
+    <script>
+      const ADDRESSES = [
+        { street: "12 Baker Street", city: "London", postcode: "NW1 6XE" },
+        { street: "12 Bakery Lane", city: "Leeds", postcode: "LS1 4AP" },
+        { street: "12 Balmoral Road", city: "Bristol", postcode: "BS7 9AA" },
+        { street: "120 Bath Road", city: "Slough", postcode: "SL1 3UF" },
+        { street: "7 Cherry Close", city: "York", postcode: "YO1 7HH" },
+      ];
+      const input = document.getElementById("street");
+      const list = document.getElementById("suggestions");
+      let options = [];
+      let active = -1;
+      let timer;
+
+      function show(matches) {
+        options = matches;
+        active = -1;
+        list.replaceChildren(...matches.map((a, i) => {
+          const li = document.createElement("li");
+          li.id = `option-${i}`;
+          li.setAttribute("role", "option");
+          li.setAttribute("aria-selected", "false");
+          li.textContent = `${a.street}, ${a.city}`;
+          li.addEventListener("mousedown", (event) => event.preventDefault());
+          li.addEventListener("click", () => pick(i));
+          return li;
+        }));
+        list.hidden = matches.length === 0;
+        input.setAttribute("aria-expanded", String(!list.hidden));
+        input.removeAttribute("aria-activedescendant");
+      }
+      function highlight(i) {
+        active = i;
+        for (const [n, li] of [...list.children].entries()) li.setAttribute("aria-selected", String(n === i));
+        input.setAttribute("aria-activedescendant", `option-${i}`);
+      }
+      function pick(i) {
+        const a = options[i];
+        input.value = a.street;
+        document.getElementById("city").value = a.city;
+        document.getElementById("postcode").value = a.postcode;
+        show([]);
+      }
+
+      input.addEventListener("keydown", (event) => {
+        if (list.hidden) return;
+        if (event.key === "ArrowDown") highlight(Math.min(active + 1, options.length - 1));
+        else if (event.key === "ArrowUp") highlight(Math.max(active - 1, 0));
+        else if (event.key === "Enter" && active >= 0) pick(active);
+        else if (event.key === "Escape") show([]);
+        else return;
+        event.preventDefault();
+      });
+      input.addEventListener("keyup", (event) => {
+        if (["ArrowDown", "ArrowUp", "Enter", "Escape"].includes(event.key)) return;
+        // Asks the "server" a moment after the last key.
+        clearTimeout(timer);
+        const q = input.value.trim().toLowerCase();
+        timer = setTimeout(() => show(q.length < 3 ? [] : ADDRESSES.filter((a) => a.street.toLowerCase().startsWith(q))), 150);
+      });
+
+      document.getElementById("address").addEventListener("submit", (event) => {
+        event.preventDefault();
+        const city = document.getElementById("city").value;
+        document.getElementById("result").textContent = city
+          ? `Delivering to ${input.value}, ${city} ${document.getElementById("postcode").value}`
+          : "Choose an address from the suggestions.";
+      });
+    </script>
+  </body>
+</html>

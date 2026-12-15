@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+  <head><meta charset="utf-8"><title>Settings</title></head>
+  <body>
+    <h1>Settings</h1>
+    <!-- Every control lives in shadow DOM: switches in shadow roots inside the panel's own shadow root, one of
+         them closed, and a menu built from ARIA roles rather than a select. -->
+    <settings-panel></settings-panel>
+    <p id="saved" role="status">Not saved</p>
+    <script>
+      class SettingSwitch extends HTMLElement {
+        constructor() {
+          super();
+          // A closed root: the page keeps no handle on it, as some design systems do.
+          const root = this.attachShadow({ mode: this.hasAttribute("closed") ? "closed" : "open" });
+          root.innerHTML = `
+            <style>
+              [role=switch] { display: inline-block; width: 2.5em; height: 1.2em; border: 1px solid; border-radius: 1em; }
+              [aria-checked=true] { background: #4a4; }
+            </style>
+            <span id="label"></span>
+            <span role="switch" tabindex="0" aria-labelledby="label" aria-checked="false"></span>`;
+          root.getElementById("label").textContent = this.getAttribute("label");
+          const control = root.querySelector("[role=switch]");
+          const toggle = () => {
+            control.setAttribute("aria-checked", String(control.getAttribute("aria-checked") !== "true"));
+            this.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
+          };
+          control.addEventListener("click", toggle);
+          control.addEventListener("keydown", (event) => {
+            if (event.key === " " || event.key === "Enter") {
+              event.preventDefault();
+              toggle();
+            }
+          });
+          this.isOn = () => control.getAttribute("aria-checked") === "true";
+        }
+      }
+      customElements.define("setting-switch", SettingSwitch);
+
+      class ThemeMenu extends HTMLElement {
+        constructor() {
+          super();
+          const root = this.attachShadow({ mode: "open" });
+          root.innerHTML = `
+            <button aria-haspopup="menu" aria-expanded="false">Theme: System</button>
+            <div role="menu" aria-label="Theme" hidden>
+              <div role="menuitemradio" tabindex="-1" aria-checked="false">Light</div>
+              <div role="menuitemradio" tabindex="-1" aria-checked="false">Dark</div>
+              <div role="menuitemradio" tabindex="-1" aria-checked="true">System</div>
+            </div>`;
+          const button = root.querySelector("button");
+          const menu = root.querySelector("[role=menu]");
+          this.value = "System";
+          const open = (show) => {
+            menu.hidden = !show;
+            button.setAttribute("aria-expanded", String(show));
+          };
+          button.addEventListener("click", () => open(menu.hidden));
+          for (const item of menu.children) {
+            item.addEventListener("click", () => {
+              for (const other of menu.children) other.setAttribute("aria-checked", String(other === item));
+              this.value = item.textContent;
+              button.textContent = `Theme: ${this.value}`;
+              open(false);
+            });
+          }
+          // A click anywhere else closes the menu, as menus do.
+          document.addEventListener("click", (event) => {
+            if (!event.composedPath().includes(this)) open(false);
+          });
+        }
+      }
+      customElements.define("theme-menu", ThemeMenu);
+
+      class SettingsPanel extends HTMLElement {
+        constructor() {
+          super();
+          const root = this.attachShadow({ mode: "open" });
+          root.innerHTML = `
+            <section aria-label="Notifications">
+              <h2>Notifications</h2>
+              <setting-switch label="Email alerts"></setting-switch><br>
+              <setting-switch label="Push alerts" closed></setting-switch><br>
+              <setting-switch label="Weekly digest"></setting-switch>
+            </section>
+            <section aria-label="Appearance">
+              <h2>Appearance</h2>
+              <theme-menu></theme-menu>
+            </section>
+            <button id="save">Save settings</button>`;
+          root.getElementById("save").addEventListener("click", () => {
+            const switches = [...root.querySelectorAll("setting-switch")].map((s) => `${s.getAttribute("label")}=${s.isOn() ? "on" : "off"}`);
+            document.getElementById("saved").textContent = `Saved: ${switches.join(", ")}, theme=${root.querySelector("theme-menu").value}`;
+          });
+        }
+      }
+      customElements.define("settings-panel", SettingsPanel);
+    </script>
+  </body>
+</html>

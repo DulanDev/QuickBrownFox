@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Book an appointment</title>
+    <style>
+      /* Small targets packed tight: each day and time touches, and overlaps, its neighbours. */
+      table { border-collapse: collapse; font: 9px sans-serif; }
+      td, th { padding: 0; }
+      td button { width: 16px; height: 14px; margin: -3px; padding: 0; font: inherit; border: 1px solid #999; }
+      td button.outside { color: #aaa; }
+      #times button { width: 30px; height: 12px; margin: 0 -6px; padding: 0; font: 8px sans-serif; }
+      #times button[aria-checked=true] { background: #48f; color: #fff; }
+    </style>
+  </head>
+  <body>
+    <h1>Book an appointment</h1>
+    <div>
+      <button id="prev" aria-label="Previous month">‹</button>
+      <span id="month" aria-live="polite"></span>
+      <button id="next" aria-label="Next month">›</button>
+    </div>
+    <table role="grid" id="grid">
+      <thead><tr><th>Mo</th><th>Tu</th><th>We</th><th>Th</th><th>Fr</th><th>Sa</th><th>Su</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <p id="day">No day chosen</p>
+    <div id="times" role="radiogroup" aria-label="Times" hidden></div>
+    <button id="book" disabled>Confirm booking</button>
+    <p id="booked" role="status">Nothing booked</p>
+    <script>
+      const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+      const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+      // Days already full, and times already taken on any day.
+      const FULL = new Set(["2027-3-16", "2027-3-18"]);
+      const TAKEN = new Set(["10:15", "10:45"]);
+      let shown = new Date(2027, 1, 1);
+      let chosen;
+      let time;
+
+      const key = (d) => `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+      const describe = (d) => `${DAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+
+      function render() {
+        const title = `${MONTHS[shown.getMonth()]} ${shown.getFullYear()}`;
+        document.getElementById("month").textContent = title;
+        document.getElementById("grid").setAttribute("aria-label", title);
+        const body = document.querySelector("tbody");
+        body.replaceChildren();
+        // Weeks start on Monday; days from the months either side fill the first and last weeks.
+        const start = new Date(shown);
+        start.setDate(1 - ((shown.getDay() + 6) % 7));
+        for (let day = new Date(start); day <= new Date(shown.getFullYear(), shown.getMonth() + 1, 0) || day.getDay() !== 1; day.setDate(day.getDate() + 1)) {
+          if (day.getDay() === 1) body.append(document.createElement("tr"));
+          const date = new Date(day);
+          const button = document.createElement("button");
+          // Named by its number alone, as many calendars do.
+          button.textContent = String(date.getDate());
+          if (date.getMonth() !== shown.getMonth()) button.className = "outside";
+          button.disabled = date.getDay() === 0 || date.getDay() === 6 || FULL.has(key(date));
+          button.addEventListener("click", () => choose(date));
+          const cell = document.createElement("td");
+          cell.append(button);
+          body.lastElementChild.append(cell);
+        }
+      }
+
+      function choose(date) {
+        // A day from the month either side moves the calendar there, as calendars do.
+        if (date.getMonth() !== shown.getMonth()) {
+          shown = new Date(date.getFullYear(), date.getMonth(), 1);
+          render();
+        }
+        chosen = date;
+        time = undefined;
+        document.getElementById("day").textContent = `Chosen: ${describe(date)}`;
+        const times = document.getElementById("times");
+        times.replaceChildren();
+        for (let minutes = 9 * 60; minutes < 12 * 60; minutes += 15) {
+          const label = `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+          const slot = document.createElement("button");
+          slot.setAttribute("role", "radio");
+          slot.setAttribute("aria-checked", "false");
+          slot.textContent = label;
+          slot.disabled = TAKEN.has(label);
+          slot.addEventListener("click", () => {
+            for (const other of times.children) other.setAttribute("aria-checked", String(other === slot));
+            time = label;
+            document.getElementById("book").disabled = false;
+          });
+          times.append(slot);
+        }
+        times.hidden = false;
+        document.getElementById("book").disabled = true;
+      }
+
+      document.getElementById("prev").addEventListener("click", () => { shown = new Date(shown.getFullYear(), shown.getMonth() - 1, 1); render(); });
+      document.getElementById("next").addEventListener("click", () => { shown = new Date(shown.getFullYear(), shown.getMonth() + 1, 1); render(); });
+      document.getElementById("book").addEventListener("click", () => {
+        document.getElementById("booked").textContent = `Booked ${describe(chosen)} at ${time}`;
+      });
+      render();
+    </script>
+  </body>
+</html>

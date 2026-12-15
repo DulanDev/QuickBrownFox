@@ -134,10 +134,16 @@ function roleOf(element: Element): string | undefined {
   // A form or a section is a landmark only when it has a name.
   if ((role === "form" || role === "region") && computeAccessibleName(element) === "") role = null;
   if (role === null || TRANSPARENT_ROLES.has(role)) {
-    // Something the page made focusable is something an agent can act on.
-    return element.hasAttribute("tabindex") && (element as HTMLElement).tabIndex >= 0 ? "generic" : undefined;
+    // Something the page made focusable or draggable is something an agent can act on.
+    const focusable = element.hasAttribute("tabindex") && (element as HTMLElement).tabIndex >= 0;
+    return focusable || isMadeDraggable(element) ? "generic" : undefined;
   }
   return role;
+}
+
+/** The page made the element draggable itself, as a board's card is; links and images, draggable by default, don't count. */
+function isMadeDraggable(element: Element): boolean {
+  return element.getAttribute("draggable") === "true";
 }
 
 /** Roles `dom-accessibility-api` leaves out but an agent needs. */
@@ -152,7 +158,9 @@ function fallbackRole(element: Element): string | null {
 
 /** The node for an element with a role: its name, states, value and children. */
 function nodeFor(element: Element, role: string): OutlineNode {
-  const interactive = INTERACTIVE_ROLES.has(role) || role === "generic";
+  // A role of no interaction, such as a listitem, still gets a Ref when the page made it draggable. Being
+  // focusable is not enough here: pages make whole regions focusable only so that keys scroll them.
+  const interactive = INTERACTIVE_ROLES.has(role) || role === "generic" || isMadeDraggable(element);
   const node: OutlineNode = {
     role,
     name: nameOf(element, role),
