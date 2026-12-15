@@ -133,16 +133,16 @@ function roleOf(element: Element): string | undefined {
   let role = getRole(element) ?? fallbackRole(element);
   // A form or a section is a landmark only when it has a name.
   if ((role === "form" || role === "region") && computeAccessibleName(element) === "") role = null;
-  if (role === null || TRANSPARENT_ROLES.has(role)) return agentCanActOn(element) ? "generic" : undefined;
+  if (role === null || TRANSPARENT_ROLES.has(role)) {
+    // Something the page made focusable or draggable is something an agent can act on.
+    const focusable = element.hasAttribute("tabindex") && (element as HTMLElement).tabIndex >= 0;
+    return focusable || isMadeDraggable(element) ? "generic" : undefined;
+  }
   return role;
 }
 
-/**
- * Something the page made focusable, or draggable (a board's card), is
- * something an agent can act on, whatever its role.
- */
-function agentCanActOn(element: Element): boolean {
-  if (element.hasAttribute("tabindex") && (element as HTMLElement).tabIndex >= 0) return true;
+/** The page made the element draggable itself, as a board's card is; links and images, draggable by default, don't count. */
+function isMadeDraggable(element: Element): boolean {
   return element.getAttribute("draggable") === "true";
 }
 
@@ -158,8 +158,9 @@ function fallbackRole(element: Element): string | null {
 
 /** The node for an element with a role: its name, states, value and children. */
 function nodeFor(element: Element, role: string): OutlineNode {
-  // A role of no interaction, such as a board's listitem, still gets a Ref when the page made it draggable.
-  const interactive = INTERACTIVE_ROLES.has(role) || role === "generic" || agentCanActOn(element);
+  // A role of no interaction, such as a listitem, still gets a Ref when the page made it draggable. Being
+  // focusable is not enough here: pages make whole regions focusable only so that keys scroll them.
+  const interactive = INTERACTIVE_ROLES.has(role) || role === "generic" || isMadeDraggable(element);
   const node: OutlineNode = {
     role,
     name: nameOf(element, role),
