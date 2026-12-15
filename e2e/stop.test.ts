@@ -15,7 +15,7 @@ async function pairedApp(): Promise<{ app: App; firefox: Firefox; harness: Harne
   return { app, firefox, harness };
 }
 
-/** Press Stop in the popup, as the user does, and wait for the popup to show it. */
+/** Press Stop in the popup, as the user does, and wait for the popup to show it, which it does once Stop is saved. */
 async function pressStop(firefox: Firefox): Promise<void> {
   const popup = await firefox.openPopup();
   await popup.click("Stop all agents");
