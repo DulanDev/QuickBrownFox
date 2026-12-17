@@ -28,12 +28,15 @@ const notifyPopup = (notice: PopupNotice) => browser.runtime.sendMessage(notice)
 
 // Consent draws the badge, which shows Stop first. Each refers to the other only once both exist:
 // Stop calls back after an await or a press, and Consent asks Stop only after its own await.
-const stop = new Stop((stopped) => {
-  void consent.showBadge();
-  // Stop halts every Session: no capture goes on while it lasts.
-  if (stopped) network.stopAll();
-  notifyPopup({ type: "stop-changed", stopped });
-});
+const stop = new Stop(
+  (stopped) => {
+    void consent.showBadge();
+    // Stop halts every Session: no capture goes on while it lasts.
+    if (stopped) network.stopAll();
+  },
+  // After the save, so that an open popup doesn't say "Stopped" while closing Firefox could still undo it.
+  (stopped) => notifyPopup({ type: "stop-changed", stopped }),
+);
 const consent = new Consent(
   (view: ConsentView) => notifyPopup({ type: "consent-changed", consent: view }),
   () => stop.isStopped(),

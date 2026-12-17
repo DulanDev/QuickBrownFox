@@ -20,19 +20,32 @@ export class Stop {
   /** Stop and Resume save one after the other, so the last press is what storage keeps. */
   private saving: Promise<void> = Promise.resolve();
 
-  constructor(private readonly onChange: (stopped: boolean) => void) {
+  constructor(
+    /** Called at once when Stop or Resume takes effect. */
+    private readonly onChange: (stopped: boolean) => void,
+    /**
+     * Called once the save of the change has ended, so a restart of Firefox doesn't undo
+     * what this announces. A failed save is only logged: the change then holds until Firefox closes.
+     */
+    private readonly onSaved: (stopped: boolean) => void,
+  ) {
     // Stop lasts until Resume, even across a restart of Firefox or the extension.
     this.loaded = browser.storage.local.get(STORAGE_KEY).then(
       ({ [STORAGE_KEY]: stored }) => {
-        if (stored !== true || this.active) return;
-        this.active = true;
-        this.onChange(true);
+        if (stored === true) this.restore();
       },
-      (error) => console.warn(`QuickBrownFox could not read whether it was stopped: ${String(error)}`),
+      (error) => {
+        // The user may have pressed Stop before the restart: hold until they press Resume.
+        console.warn(`QuickBrownFox could not read whether it was stopped, so it is: ${String(error)}`);
+        this.restore();
+      },
     );
   }
 
-  /** Whether the user has pressed Stop and not Resume, once a Stop saved before a restart is known. */
+  /**
+   * Whether the user has pressed Stop and not Resume, once a Stop saved before a restart is known.
+   * If that can't be read, they may have: true until Resume.
+   */
   async isStopped(): Promise<boolean> {
     await this.loaded;
     return this.active;
@@ -68,14 +81,24 @@ export class Stop {
     };
   }
 
+  /** Stop as before the restart, unless the user has already pressed Stop again. */
+  private restore(): void {
+    if (this.active) return;
+    this.active = true;
+    this.onChange(true);
+    this.onSaved(true);
+  }
+
   private save(): Promise<void> {
     this.saving = this.saving.then(async () => {
+      const stopped = this.active;
       try {
-        if (this.active) await browser.storage.local.set({ [STORAGE_KEY]: true });
+        if (stopped) await browser.storage.local.set({ [STORAGE_KEY]: true });
         else await browser.storage.local.remove(STORAGE_KEY);
       } catch (error) {
         console.warn(`QuickBrownFox could not save whether it is stopped: ${String(error)}`);
       }
+      this.onSaved(stopped);
     });
     return this.saving;
   }
