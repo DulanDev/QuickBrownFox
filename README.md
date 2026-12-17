@@ -12,19 +12,9 @@ QuickBrownFox is an [MCP](https://modelcontextprotocol.io) server and a browser 
 
 You need Node.js 20 or later and Firefox 142 or later.
 
-### 1. Load the extension
+### 1. Install the extension
 
-The extension is not on addons.mozilla.org yet, so for now you build it from source, which also needs pnpm:
-
-```bash
-git clone https://github.com/DulanDev/QuickBrownFox.git
-```
-
-```bash
-cd QuickBrownFox && pnpm install && pnpm build
-```
-
-Then open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on…**, and choose `packages/extension/dist/manifest.json`. A temporary add-on stays until Firefox restarts.
+Install [QuickBrownFox from addons.mozilla.org](https://addons.mozilla.org/firefox/addon/quickbrownfox-mcp/). Firefox keeps it up to date.
 
 ### 2. Add the MCP server to your AI app
 
@@ -92,8 +82,6 @@ For GitHub Copilot in VS Code, add it to `~/.copilot/mcp-config.json` for every 
 }
 ```
 
-To run the server you built from source instead, use `node /path/to/QuickBrownFox/packages/daemon/dist/cli.js` as the command.
-
 ### 3. Pair
 
 The first time an agent uses the browser, the call fails with a short Pairing code. Click the QuickBrownFox button in the Firefox toolbar and type the code into the popup. Pairing is done once per computer and Firefox profile.
@@ -147,9 +135,23 @@ AI app ─stdio─▶ quickbrownfox (thin forwarder) ─▶ Daemon (one per user
 - [ ] **Read the page.** Accessibility snapshots with Refs, `find`, locators, and pages with iframes and shadow DOM. *In progress.*
 - [ ] **Interact.** `click`, `hover`, `fill`, `type`, `press`, `select`, `check`, `scroll` and `wait`, with Interact consent, the Stop button and redaction of typed text.
 - [ ] **Power features.** `screenshot`, `eval` (off until you turn it on), dialogs, console and network requests, `upload`, `download` and `drag`.
-- [ ] **Polish and release.** A redesigned popup and audit log viewer, `npx @dulanh/quickbrownfox setup`, and a listing on addons.mozilla.org.
+- [ ] **Polish and release.** A redesigned popup and audit log viewer, and `npx @dulanh/quickbrownfox setup`. The [listing on addons.mozilla.org](https://addons.mozilla.org/firefox/addon/quickbrownfox-mcp/) is live.
 
 ## Development
+
+To build QuickBrownFox from source you also need pnpm:
+
+```bash
+git clone https://github.com/DulanDev/QuickBrownFox.git
+```
+
+```bash
+cd QuickBrownFox && pnpm install && pnpm build
+```
+
+To try your build in your own Firefox, open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on…**, and choose `packages/extension/dist/manifest.json`. A temporary add-on stays until Firefox restarts. To run the server you built, use `node /path/to/QuickBrownFox/packages/daemon/dist/cli.js` as the command in your AI app.
+
+To work on the code, run:
 
 ```bash
 pnpm dev
