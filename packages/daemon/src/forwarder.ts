@@ -12,11 +12,13 @@ import { mkdirSync, openSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { WebSocket } from "ws";
 import { APP_HEADER, encodeAppName, PROBE_HEADER } from "./app-header.ts";
-import { daemonLogPath, homeDir, readDaemonInfo, type DaemonInfo } from "./home.ts";
+import { daemonLogPath, DRAIN_MS, homeDir, readDaemonInfo, type DaemonInfo } from "./home.ts";
 import { peerOver } from "./link.ts";
-import { VERSION } from "./version.ts";
+import { isNewer, VERSION } from "./version.ts";
 
 const DAEMON_START_TIMEOUT_MS = 10_000;
+/** How long to wait for a Daemon to exit: a little more than it may drain. */
+const DAEMON_EXIT_TIMEOUT_MS = DRAIN_MS + 5_000;
 
 export async function runForwarder(): Promise<void> {
   // Start the Daemon before answering the App, so it is ready for the first call.
@@ -57,10 +59,22 @@ export async function runForwarder(): Promise<void> {
   process.stdin.once("end", () => process.exit(0));
 }
 
-/** Return a running Daemon's info, starting a Daemon if none answers. */
+/**
+ * Return a running Daemon's info, starting a Daemon if none answers. One older
+ * than this forwarder is replaced: it would go on serving the old version's
+ * commands after an update.
+ */
 async function ensureDaemon(): Promise<DaemonInfo> {
   const existing = await readDaemonInfo();
-  if (existing && (await isDaemonUp(existing))) return existing;
+  if (existing?.draining) {
+    // Already told to stop. It holds the extension's port until it exits.
+    await waitForExit(existing.pid);
+  } else if (existing && (await isDaemonUp(existing))) {
+    if (!isNewer(VERSION, existing.version)) return existing;
+    // It answered with the token from daemon.json, so the pid there is its own.
+    stopDaemon(existing.pid);
+    await waitForExit(existing.pid);
+  }
 
   startDaemon();
   const deadline = Date.now() + DAEMON_START_TIMEOUT_MS;
@@ -71,6 +85,29 @@ async function ensureDaemon(): Promise<DaemonInfo> {
     if (info && info.pid !== existing?.pid && (await isDaemonUp(info))) return info;
   }
   throw new Error(`QuickBrownFox could not start its Daemon. See ${daemonLogPath()}.`);
+}
+
+function stopDaemon(pid: number): void {
+  try {
+    process.kill(pid, "SIGTERM");
+  } catch {
+    // It has just gone, as when another App's forwarder replaced it first.
+  }
+}
+
+/** Wait for a Daemon to exit, or until it has had long enough. */
+async function waitForExit(pid: number): Promise<void> {
+  const deadline = Date.now() + DAEMON_EXIT_TIMEOUT_MS;
+  while (isAlive(pid) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
+}
+
+function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function startDaemon(): void {
