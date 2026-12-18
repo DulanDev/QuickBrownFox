@@ -6,11 +6,18 @@ import { DaemonMethods, ExtensionMethods, METHOD_TIMEOUTS } from "@quickbrownfox
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
-import { WebSocketServer } from "ws";
+import { WebSocketServer, type WebSocket } from "ws";
 import { APP_HEADER, appNameFromHeader, PROBE_HEADER } from "./app-header.ts";
 import { BROWSER_TOOL, callTool } from "./engine.ts";
 import { ExtensionLink } from "./extension-link.ts";
-import { extensionPort as configuredExtensionPort, homeDir, removeDaemonInfo, writeDaemonInfo } from "./home.ts";
+import {
+  DRAIN_MS,
+  extensionPort as configuredExtensionPort,
+  homeDir,
+  removeDaemonInfo,
+  writeDaemonInfo,
+  type DaemonInfo,
+} from "./home.ts";
 import { peerOver } from "./link.ts";
 import { Session } from "./session.ts";
 import { VERSION } from "./version.ts";
@@ -47,6 +54,14 @@ export async function runDaemon(): Promise<void> {
   });
   await listening(appServer, "app port");
 
+  // Each App's link, with how many of its calls are running.
+  const apps = new Map<WebSocket, number>();
+  let drained: (() => void) | undefined;
+  /** While draining, close a link once it has no call left running. */
+  const closeIfIdle = (ws: WebSocket) => {
+    if (drained && apps.get(ws) === 0) ws.close();
+  };
+
   appServer.on("connection", (ws, req) => {
     // A forwarder checking that the Daemon is up is not an App: it gets no Session.
     if (req.headers[PROBE_HEADER] !== undefined) {
@@ -57,17 +72,31 @@ export async function runDaemon(): Promise<void> {
     const session = new Session(app);
     const context = { extension: () => link.extension(), extensionPort, session };
     log(`app connected: ${app} (session ${session.ref.id})`);
+    apps.set(ws, 0);
+    const running = (change: 1 | -1) => {
+      if (apps.has(ws)) apps.set(ws, apps.get(ws)! + change);
+    };
     peerOver(
       ws,
       {
         [DaemonMethods.listTools]: () => ({ tools: [BROWSER_TOOL] }),
-        [DaemonMethods.callTool]: ({ name, arguments: args }: { name: string; arguments?: Record<string, unknown> }) =>
-          callTool(context, name, args),
+        [DaemonMethods.callTool]: async ({ name, arguments: args }: { name: string; arguments?: Record<string, unknown> }) => {
+          running(1);
+          try {
+            return await callTool(context, name, args);
+          } finally {
+            running(-1);
+            // After the reply is sent.
+            setImmediate(closeIfIdle, ws);
+          }
+        },
       },
       { closedMessage: "app disconnected" },
     );
     ws.on("close", () => {
       session.ended = true;
+      apps.delete(ws);
+      if (apps.size === 0) drained?.();
       log(`app disconnected: ${app} (session ${session.ref.id})`);
       // Let the extension free the Session's agent tab group for the App's next Session.
       try {
@@ -79,10 +108,30 @@ export async function runDaemon(): Promise<void> {
   });
 
   const { port } = appServer.address() as AddressInfo;
-  await writeDaemonInfo({ port, pid: process.pid, version: VERSION, token, extensionPort });
+  const info: DaemonInfo = { port, pid: process.pid, version: VERSION, token, extensionPort };
+  await writeDaemonInfo(info);
   log(`daemon ${VERSION} started: pid ${process.pid}, app port ${port}, extension port ${extensionPort}`);
 
+  /** Take no more Apps, and let the running calls finish, for up to DRAIN_MS. */
+  const drain = async () => {
+    log("stopping once the running calls are done");
+    // Tells forwarders to wait for this Daemon to exit before they start another.
+    await writeDaemonInfo({ ...info, draining: true }).catch(() => {});
+    appServer.close();
+    await new Promise<void>((resolve) => {
+      drained = resolve;
+      setTimeout(resolve, DRAIN_MS);
+      if (apps.size === 0) resolve();
+      for (const ws of apps.keys()) closeIfIdle(ws);
+    });
+  };
+
+  let stopping = false;
   const shutdown = async () => {
+    // Several forwarders may ask at once: the first one counts.
+    if (stopping) return;
+    stopping = true;
+    if ([...apps.values()].some((calls) => calls > 0)) await drain();
     await removeDaemonInfo(process.pid);
     extensionServer.close();
     appServer.close();
