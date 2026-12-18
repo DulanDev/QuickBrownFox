@@ -4,9 +4,9 @@
 
 # QuickBrownFox – AI browser control for Firefox
 
-QuickBrownFox is an [MCP](https://modelcontextprotocol.io) server and a browser extension that let AI apps, such as Claude Code or Claude Desktop, read pages in **your own Firefox**, with your sign-ins and tabs, under your control.
+QuickBrownFox is an [MCP](https://modelcontextprotocol.io) server and a browser extension that let AI apps, such as Claude Code or Claude Desktop, read and interact with pages in **your own Firefox**, with your sign-ins and tabs, under your control.
 
-> **Early preview (0.1).** Agents can open pages, move between them, read text, take accessibility snapshots and screenshots, list tabs and click, under the user's Interact consent. Typing and filling are planned next.
+> **Early preview.** Agents can read pages, click, type, fill in forms, take screenshots, and upload and download files, each within the consent you give. The published version, 0.1.0, only opens, navigates and reads pages: it has `goto`, `back`, `forward`, `reload`, `get url|title|text`, `snapshot`, `tab`, `status` and `help`. The other commands below come with the next release, or when you [build from source](#development).
 
 ## Install
 
@@ -88,22 +88,58 @@ The first time an agent uses the browser, the call fails with a short Pairing co
 
 ## Commands
 
+### Tabs and navigation
+
 | Command | What it does |
 | --- | --- |
 | `goto <url>` | Open a URL in the session's agent tab and wait for it to load |
-| `back`, `forward`, `reload` | Move in the current tab's history |
+| `back`, `forward`, `reload` | Move in the current tab's history, or load the page again |
+| `tab list`, `tab select <id>`, `tab close [<id>]` | List the tabs, choose the one later commands use, or close an agent tab |
+
+### Read
+
+| Command | What it does |
+| --- | --- |
+| `snapshot [<target>] [-i] [--depth <n>]` | Outline the page's accessible elements, or one element's part of the page, with a Ref (such as `e12`) on each element you can act on |
+| `find "<text>"` | List the visible elements whose name or text contains the text, with their Refs |
 | `get url\|title\|text` | Read the current tab's URL, title or visible text |
 | `get text\|value <target>`, `get count <target>` | Read one element's text or a field's value, or count the elements a target matches |
-| `snapshot [<target>] [-i] [--depth <n>]` | Outline the page's accessible elements, or one element's part of the page, with a Ref (such as `e12`) on each element you can act on |
-| `find "<text>"` | List the visible elements whose name or text contains the text, as snapshot lines with Refs |
-| `click <target>` | Scroll an element into view and click it, in the session's own agent tabs, under the user's Interact consent for the Site |
-| `tab list`, `tab select <id>` | List the tabs, or choose the one later commands read |
+| `wait <ms>`, `wait <target>`, `wait --text "<text>"` | Wait a time, or until an element or some text shows |
+| `screenshot [<target>] [--full]` | Take an image of the visible part of the tab, one element or the whole page |
+| `console [--errors] [--clear]` | Show an agent tab's console messages and uncaught errors |
+| `requests [<id>] [--body]` | List the requests the tab made, or show one with its headers and response body. `--failed`, `--type`, `--method` and `--url` filter the list |
+
+### Interact
+
+These work only in the session's own agent tabs, under your Interact consent for the site.
+
+| Command | What it does |
+| --- | --- |
+| `click <target>`, `dblclick <target>`, `hover <target>` | Click, double-click or move the pointer onto an element |
+| `fill <target> "<text>" [--submit]` | Replace a field's text, and optionally submit its form |
+| `type <target> "<text>"` | Type into a field key by key, for autocompletes and keyboard widgets |
+| `press [<target>] <key>` | Press a key, with or without modifiers |
+| `select <target> <option>...` | Choose options in a `<select>`, by value or label |
+| `check <target>`, `uncheck <target>` | Set a checkbox or switch, or check a radio button |
+| `scroll down\|up [<pixels>]`, `scroll <target>` | Scroll the page, or bring an element into view |
+| `drag <source> <target>` | Drag one element onto another |
+| `dialog accept ["<text>"]`, `dialog dismiss` | Set the answer for the next alert, confirm or prompt |
+| `upload <target> <path>...` | Attach files to a file input, from [folders you allow](#allow-uploads) |
+| `download <url\|target>` | Download a file from its URL or by clicking its link, and report where Firefox saved it |
+| `eval "<script>"` | Run a script in the page and show its result. Off until you turn it on in the popup |
+
+### Help
+
+| Command | What it does |
+| --- | --- |
 | `status` | Check that the extension is connected |
-| `help [command]` | List the commands, or show how to use one |
+| `help [<command>]` | List the commands, or show how to use one |
 
 One call can hold several commands, one per line. They run in order, and the call stops at the first error.
 
 A `<target>` names an element by its Ref from a snapshot (`e12`), by locator (`getByRole('button', {name: 'Go'})`, `getByLabel('Email')`, `getByText('Sign in')`, `getByPlaceholder('Search')`), or by CSS selector. A target that matches several elements fails and lists them with their Refs. `help targets` has the details.
+
+Actions use synthetic events, because Firefox gives extensions no way to send trusted ones. A page that insists on trusted input may ignore them.
 
 ## You stay in control
 
@@ -111,11 +147,19 @@ The extension enforces these rules, whatever the Daemon or an agent asks:
 
 - **Pairing.** The extension talks only to the Daemon you paired it with, and refuses any message that is not correctly signed.
 - **Per-site consent.** Agents read a site's pages only after you allow that site in the popup. You can instead turn on *Read any site*, until Firefox closes or always. Only you can widen consent, in the popup.
+- **Interact consent.** Acting on a site needs its own permission, for one session or always. *Read any site* never gives it.
+- **Stop.** *Stop all agents* in the popup halts every session at once, until you press Resume.
 - **Blocked sites.** Sites you block are off limits, even under *Read any site*.
 - **Agent tabs.** Agents open their own tabs, in a tab group named after the AI app. They may read your own tabs, with consent, but never act on them.
+- **Scripts.** `eval` is off until you turn it on in the popup.
 - **Off-limits pages.** QuickBrownFox works only on `http(s)` pages. It never touches `about:` pages, extension pages or the add-ons store.
 - **Audit log.** Every call is recorded with the app and session that made it. You can view the log from the popup.
 - **Local only.** Nothing leaves your computer. The Daemon and the extension talk over loopback, and QuickBrownFox collects no data.
+
+The Daemon adds two more:
+
+- **Typed text.** What an agent types is kept out of QuickBrownFox's own step lines, errors and audit log.
+- **Uploads.** Agents can upload files only from folders you list. None are allowed at first.
 
 ## Configuration
 
@@ -123,6 +167,16 @@ The extension enforces these rules, whatever the Daemon or an agent asks:
 | --- | --- | --- |
 | `QUICKBROWNFOX_HOME` | `~/.quickbrownfox` | Where the Daemon keeps its state, Pairing and log |
 | `QUICKBROWNFOX_PORT` | `8089` | Loopback port the extension connects to |
+
+### Allow uploads
+
+`upload` reads files only from the folders listed in `upload-folders.json`, in the `QUICKBROWNFOX_HOME` folder:
+
+```json
+{ "folders": ["~/Documents/uploads"] }
+```
+
+A change takes effect at the next upload, with no restart. Files and folders whose names start with a dot are always refused.
 
 ## How it works
 
@@ -137,9 +191,9 @@ AI app ─stdio─▶ quickbrownfox (thin forwarder) ─▶ Daemon (one per user
 ## Roadmap
 
 - [x] **Foundations.** The shared Daemon, Pairing, the `browser` tool, tabs and history, Read consent, Blocked sites and the audit log. Several AI apps can use one Firefox at once.
-- [ ] **Read the page.** Accessibility snapshots with Refs, `find`, locators, and pages with iframes and shadow DOM. *In progress.*
-- [ ] **Interact.** `click`, `hover`, `fill`, `type`, `press`, `select`, `check`, `scroll` and `wait`, with Interact consent, the Stop button and redaction of typed text.
-- [ ] **Power features.** `screenshot`, `eval` (off until you turn it on), dialogs, console and network requests, `upload`, `download` and `drag`.
+- [x] **Read the page.** Accessibility snapshots with Refs, `find`, locators, and pages with iframes and shadow DOM.
+- [x] **Interact.** `click`, `hover`, `fill`, `type`, `press`, `select`, `check`, `scroll` and `wait`, with Interact consent, the Stop button and redaction of typed text.
+- [x] **Power features.** `screenshot`, `eval` (off until you turn it on), dialogs, console and network requests, `upload`, `download` and `drag`.
 - [ ] **Polish and release.** A redesigned popup and audit log viewer, and `npx @dulanh/quickbrownfox setup`. The [listing on addons.mozilla.org](https://addons.mozilla.org/firefox/addon/quickbrownfox-mcp/) is live.
 
 ## Development
