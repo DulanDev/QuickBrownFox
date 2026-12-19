@@ -281,6 +281,8 @@ export class AuditLog {
   /** A save is waiting to run: later entries join it rather than queue their own. */
   private saveQueued = false;
   private saving: Promise<void> = Promise.resolve();
+  /** The calls still running, by their params. */
+  private readonly running = new WeakMap<object, AuditedCall>();
 
   constructor(
     private readonly onChange: () => void,
@@ -304,6 +306,7 @@ export class AuditLog {
         params,
         site: siteOfCall(params, tab),
       };
+      if (typeof params === "object" && params !== null) this.running.set(params, call);
       try {
         const result = await handler(params);
         this.add(entryFor(call, undefined, result), this.mayBePrivate(call, tab));
@@ -313,6 +316,16 @@ export class AuditLog {
         throw error;
       }
     };
+  }
+
+  /**
+   * A call that waited for the user's consent is about to run again. Its page
+   * may be on another Site by now: the entry names the Site it runs on.
+   */
+  async runsAgain(params: unknown): Promise<void> {
+    const call = this.running.get(params as object);
+    const tab = await tabOfCall(params as { tabId?: unknown });
+    if (call !== undefined && tab !== undefined) call.site = siteOfCall(params as { url?: unknown }, tab);
   }
 
   /**

@@ -228,3 +228,87 @@ describe("revoking Interact grants", () => {
     expect((await consent.view()).grants).toEqual([]);
   });
 });
+
+describe("what a waiting step learns of its request", () => {
+  /** A's request, and the answer it has had so far. */
+  async function asked(site = "qbf.test", level: "read" | "interact" = "read", session = A) {
+    const request = await consent.request(site, level, session);
+    const seen: { answer?: string } = {};
+    void request!.answer.then((answer) => (seen.answer = answer));
+    return seen;
+  }
+  const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it.each<[string, "read" | "interact", () => Promise<unknown>]>([
+    ["Allow Read", "read", () => consent.allowRead("qbf.test")],
+    ["Allow Interact this session, from a Read request", "read", () => consent.allowInteract("qbf.test", "session", [A.id])],
+    ["Allow Interact this session", "interact", () => consent.allowInteract("qbf.test", "session", [A.id])],
+    ["Allow Interact always", "interact", () => consent.allowInteract("qbf.test", "always")],
+    ["Read any site", "read", () => consent.setReadAnySite("until-firefox-closes")],
+    ["Block, which the policy then refuses", "read", () => consent.block("qbf.test")],
+  ])("learns to ask the policy again after %s", async (_, level, press) => {
+    const seen = await asked("qbf.test", level);
+    await settled();
+    expect(seen.answer).toBeUndefined();
+    await press();
+    await settled();
+    expect(seen.answer).toBe("changed");
+  });
+
+  it("learns of a No, at the level it asked for", async () => {
+    const read = await asked("qbf.test", "read");
+    const interact = await asked("qbf.test", "interact");
+    await consent.deny("qbf.test", "interact");
+    await settled();
+    expect(interact.answer).toBe("denied");
+    expect(read.answer).toBeUndefined();
+    await consent.deny("qbf.test");
+    await settled();
+    expect(read.answer).toBe("denied");
+  });
+
+  it("hears only what covers its own Session", async () => {
+    const mine = await asked("qbf.test", "interact", A);
+    const other = await asked("qbf.test", "interact", C);
+    await consent.allowInteract("qbf.test", "session", [A.id]);
+    await consent.allowRead("other.test");
+    await settled();
+    expect(mine.answer).toBe("changed");
+    expect(other.answer).toBeUndefined();
+  });
+
+  it.each<[string, () => Promise<unknown>]>([
+    ["its Session ends", () => consent.endSession(A.id)],
+    ["the link is lost", () => consent.endAllSessions()],
+    ["the user presses Stop", async () => consent.endSteps()],
+  ])("is over once %s", async (_, end) => {
+    const read = await asked("qbf.test", "read");
+    const interact = await asked("qbf.test", "interact");
+    await end();
+    await settled();
+    expect([read.answer, interact.answer]).toEqual(["over", "over"]);
+  });
+
+  it("keeps a request whose wait is over for the user to answer, and a later step waits on it afresh", async () => {
+    await asked();
+    consent.endSteps();
+    expect((await consent.view()).pending).toHaveLength(1);
+    const again = await asked();
+    await settled();
+    expect(again.answer).toBeUndefined();
+    await consent.allowRead("qbf.test");
+    await settled();
+    expect(again.answer).toBe("changed");
+  });
+});
+
+describe("whether steps wait for the user", () => {
+  it("is on until the user turns it off, and lasts across restarts", async () => {
+    expect((await consent.view()).waits).toBe(true);
+    await consent.setWaits(false);
+    expect((await consent.view()).waits).toBe(false);
+    expect((await new Consent(() => {}).view()).waits).toBe(false);
+    await consent.setWaits(true);
+    expect((await new Consent(() => {}).view()).waits).toBe(true);
+  });
+});

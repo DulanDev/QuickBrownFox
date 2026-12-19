@@ -81,7 +81,8 @@ import {
   MAX_EVAL_WAIT_MS,
 } from "@quickbrownfox/protocol";
 import { fromPage, startDownload, untilFinished, watchNewDownloads } from "./downloads.ts";
-import type { Consent } from "./consent.ts";
+import type { AskedConsent, Consent } from "./consent.ts";
+import { NoConsentError } from "./consent-wait.ts";
 import {
   effectiveUrl,
   frameChain,
@@ -141,6 +142,9 @@ type PolicyCheck =
   | { action: Exclude<PolicyRequest["action"], "navigate" | "read-frame" | "interact-frame" | "download">; tab: browser.tabs.Tab }
   | { action: "download"; tab: browser.tabs.Tab; url: string }
   | { action: "read-frame" | "interact-frame"; tab: browser.tabs.Tab; frame: { url: string } };
+
+/** What the policy decided. A refusal for want of consent has the request it became, and the URL of the page it was about. */
+type Checked = Decision & { request?: { asked: AskedConsent; pageUrl: string } };
 
 /** What a target is used for: reading it needs Read consent, acting on it Interact consent and an agent tab. */
 type TargetUse = "read" | "interact";
@@ -776,7 +780,7 @@ export class AgentTabs {
    * until the page's visible text holds some text, or until a target names a
    * visible element, looking again every little while, and fails with
    * TIMEOUT after its limit. Each look asks the policy afresh, so a revoked
-   * consent ends the wait at once; so does Stop. Frames count, each under its
+   * consent ends the looking at once, and the user is asked; Stop ends it too. Frames count, each under its
    * own Site's Read consent, as for `find`.
    */
   async wait(params: WaitParams): Promise<WaitResult> {
@@ -980,7 +984,7 @@ export class AgentTabs {
    * Asks with `attempt` until its answer is not a failure that time may cure:
    * the element hidden, disabled or covered, or nothing matching yet. Gives up
    * with the last answer after ACTIONABLE_WAIT_MS. Each attempt checks the
-   * policy afresh, so Stop or a revoked consent ends the wait at once.
+   * policy afresh, so Stop or a revoked consent ends these tries at once.
    */
   private async untilActionable<T>(attempt: () => Promise<PageAnswer<T>>): Promise<{ answer: PageAnswer<T>; waitedMs: number }> {
     const started = Date.now();
@@ -1280,9 +1284,10 @@ export class AgentTabs {
 
   /**
    * Ask the policy, from the current consent and the Session's agent tab group.
-   * A refusal for want of consent is shown to the user as a request.
+   * A refusal for want of consent is shown to the user as a request, which the
+   * step may wait on (see `waitingForConsent`) if the refusal fails it.
    */
-  private async check(session: SessionRef, request: PolicyCheck, evalOn?: boolean): Promise<Decision> {
+  private async check(session: SessionRef, request: PolicyCheck, evalOn?: boolean): Promise<Checked> {
     const facts = await this.sessionFacts(session);
     const tab = "tab" in request ? tabFacts(request.tab) : undefined;
     // A tab the user dragged into the group is an agent tab too: once it leaves, it was taken over.
@@ -1292,7 +1297,8 @@ export class AgentTabs {
     const decision = decide(state, "tab" in request ? ({ ...request, session: facts, tab } as PolicyRequest) : request);
     // Only a Site the user could allow becomes a request: never a Blocked one.
     if (!decision.allow && decision.code === ErrorCodes.noConsent && decision.site !== undefined) {
-      await this.consent.request(decision.site, decision.level ?? "read", session);
+      const asked = await this.consent.request(decision.site, decision.level ?? "read", session);
+      if (asked !== undefined) return { ...decision, request: { asked, pageUrl: tab?.url ?? "" } };
     }
     return decision;
   }
@@ -1572,8 +1578,10 @@ function listedTab(state: PolicyState, session: SessionFacts, tab: browser.tabs.
   return decision.site === undefined ? undefined : { kind: "site", tabId: tab.id!, site: decision.site };
 }
 
-function enforce(decision: Decision): void {
-  if (!decision.allow) throw new RpcError(decision.code, decision.message);
+function enforce(decision: Checked): void {
+  if (decision.allow) return;
+  const { request } = decision;
+  throw request ? new NoConsentError(decision.message, request.asked, request.pageUrl) : new RpcError(decision.code, decision.message);
 }
 
 function tabFacts(tab: browser.tabs.Tab): TabFacts {

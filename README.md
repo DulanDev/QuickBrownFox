@@ -158,6 +158,7 @@ The extension enforces these rules, whatever the Daemon or an agent asks:
 - **Data consent.** Nothing about your tabs or pages is shared until you accept Firefox's prompt when you pair. You can take that back in `about:addons`.
 - **Per-site consent.** Agents read a site's pages only after you allow that site in the popup. You can instead turn on *Read any site*, until Firefox closes or always. Only you can widen consent, in the popup.
 - **Interact consent.** Acting on a site needs its own permission, for one session or always. *Read any site* never gives it.
+- **Waiting for your answer.** When an agent needs a site you have not allowed, its step waits up to 45 seconds for you to answer in the popup, then goes on. If you leave agents to work alone, press *Don't wait* in the popup, and such steps fail at once.
 - **Stop.** *Stop all agents* in the popup halts every session at once, until you press Resume.
 - **Blocked sites.** Sites you block are off limits, even under *Read any site*.
 - **Agent tabs.** Agents open their own tabs, in a tab group named after the AI app. They may read your own tabs, with consent, but never act on them.
