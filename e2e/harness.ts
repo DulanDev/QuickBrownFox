@@ -111,7 +111,8 @@ export interface Harness {
   fixtureUrl(path?: string): string;
   /** A fixture page's URL on one of the TEST_HOSTS. */
   siteUrl(host: (typeof TEST_HOSTS)[number], path?: string): string;
-  connectApp(name: string): Promise<App>;
+  /** Start an App. `port` is the QUICKBROWNFOX_PORT in its config, when not the harness's own. */
+  connectApp(name: string, port?: number): Promise<App>;
   launchFirefox(options?: LaunchOptions): Promise<Firefox>;
   /**
    * Raise a signal for fixture pages: the next request for `/signal/<name>`
@@ -147,11 +148,11 @@ export async function startHarness(): Promise<Harness> {
     siteUrl: (host, path = "/") => new URL(path, `http://${host}:${new URL(fixtures.url).port}/`).href,
     signal: (name) => fixtures.signals.add(name),
 
-    async connectApp(name) {
+    async connectApp(name, port = extensionPort) {
       const transport = new StdioClientTransport({
         command: process.execPath,
         args: [CLI],
-        env,
+        env: { ...env, QUICKBROWNFOX_PORT: String(port) },
         stderr: "pipe",
       });
       const client = new Client({ name, version: "1.0.0" });
@@ -472,7 +473,7 @@ export function isProcessAlive(pid: number): boolean {
   }
 }
 
-async function freePort(): Promise<number> {
+export async function freePort(): Promise<number> {
   const server = createNetServer();
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const { port } = server.address() as AddressInfo;
