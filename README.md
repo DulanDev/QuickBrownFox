@@ -141,7 +141,7 @@ These work only in the session's own agent tabs, under your Interact consent for
 
 | Command | What it does |
 | --- | --- |
-| `status` | Check that the extension is connected |
+| `status` | Check that the extension is connected, and show its version and the Daemon's |
 | `help [<command>]` | List the commands, or show how to use one |
 
 One call can hold several commands, one per line. They run in order, and the call stops at the first error.

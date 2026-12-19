@@ -26,7 +26,6 @@ import {
   type WaitResult,
   type HistoryAction,
   type ListedTab,
-  type PingResult,
   type RpcPeer,
   type FindResult,
   type AmbiguousTargetData,
@@ -53,6 +52,7 @@ import {
   MAX_EVAL_RESULT_CHARS,
   type EvalResult,
 } from "@quickbrownfox/protocol";
+import { checkVersions, describeMismatch, missingMethod } from "./compatibility.ts";
 import { ParseError, unknownCommand, type CommandShape, type FlagSpec, type ParsedCommand } from "./parse.ts";
 import type { Session } from "./session.ts";
 import { checkTarget, SEE_TARGETS, TARGETS_HELP, toTarget } from "./target.ts";
@@ -214,13 +214,15 @@ const help: CommandSpec = {
 
 const status: CommandSpec = {
   name: "status",
-  summary: "Check that the QuickBrownFox add-on is connected.",
+  summary: "Check that the QuickBrownFox add-on is connected, and show its version and the Daemon's.",
   async run({ engine }) {
     const extension = engine.extension();
     if (!extension) throw notConnected(engine);
     try {
-      const info = await extension.call<PingResult>(ExtensionMethods.ping);
-      return `extension connected (QuickBrownFox ${info.extensionVersion}, browser ${info.browserVersion})`;
+      const { older, ...versions } = await checkVersions(extension);
+      const connected = `extension connected (QuickBrownFox ${versions.extension}, browser ${versions.browser}), Daemon ${versions.daemon}`;
+      if (!older) return connected;
+      return `${connected}\nSome commands won't work. ${describeMismatch({ ...versions, older })}`;
     } catch (error) {
       if (error instanceof RpcError && error.code === "NOT_CONNECTED") throw notConnected(engine);
       throw error;
@@ -1209,6 +1211,7 @@ export async function callTab<T>(engine: EngineContext, method: string, params: 
     return await extension.call<T>(method, { session: engine.session.ref, ...params });
   } catch (error) {
     if (error instanceof RpcError && error.code === "NOT_CONNECTED") throw notConnected(engine);
+    if (error instanceof RpcError && error.code === "UNKNOWN_METHOD") throw await missingMethod(extension, error);
     // The current tab is gone: the next goto opens a new one. A tab that is not an agent tab stays
     // selected, to be read; goto declines to reuse it by itself. Another tab being gone changes nothing.
     if (error instanceof RpcError && error.code === ErrorCodes.tabClosed && params.tabId === engine.session.currentTab) {

@@ -5,6 +5,7 @@
  */
 import {
   CLOSE_BAD_SIGNATURE,
+  ExtensionMethods,
   LinkMethods,
   PAIRING_CODE_DIGITS,
   RpcPeer,
@@ -15,6 +16,7 @@ import {
   isPairingKey,
   randomHex,
   type LinkMessage,
+  type PingParams,
   type RpcHandlers,
 } from "@quickbrownfox/protocol";
 
@@ -42,6 +44,8 @@ export interface LinkStatus {
   defaultPort: number;
   /** This profile holds a Pairing key. */
   paired: boolean;
+  /** The Daemon's version, as it said over the signed link. One older than 0.2.1 never says it. */
+  daemonVersion?: string;
   /** Why the Daemon refused this profile, or why the Pairing needs redoing. */
   notice?: string;
 }
@@ -207,6 +211,8 @@ export class DaemonLink {
     this.peer?.close("NOT_CONNECTED", "Daemon disconnected");
     this.peer = undefined;
     this.signed = undefined;
+    // The next one may be another version. Who drops the link updates the status.
+    this.status.daemonVersion = undefined;
     this.pendingPair?.({ ok: false, reason: "Lost the connection to the Daemon. Try again." });
     this.pendingPair = undefined;
   }
@@ -269,7 +275,17 @@ export class DaemonLink {
         ws.close(CLOSE_BAD_SIGNATURE, "message not correctly signed");
       },
     );
-    const peer = new RpcPeer((message) => signed.send(message), this.handlers);
+    const peer = new RpcPeer((message) => signed.send(message), {
+      ...this.handlers,
+      [ExtensionMethods.ping]: (params: PingParams) => {
+        // Each ping says it, but it changes only with the link. A link already left has no say.
+        const { daemonVersion } = params;
+        if (this.peer === peer && typeof daemonVersion === "string" && daemonVersion !== this.status.daemonVersion) {
+          this.update({ daemonVersion });
+        }
+        return this.handlers[ExtensionMethods.ping]!(params);
+      },
+    });
     this.signed = signed;
     this.peer = peer;
     this.mode = "paired";

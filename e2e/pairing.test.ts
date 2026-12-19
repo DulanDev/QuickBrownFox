@@ -421,6 +421,84 @@ describe("Pairing in place of a Firefox profile that is gone", () => {
   });
 });
 
+describe("An extension and a Daemon of different versions", () => {
+  /** A version as `package.json` has it: the build puts it into that half. */
+  const versionOf = async (half: "daemon" | "extension") =>
+    (JSON.parse(await readFile(new URL(`../packages/${half}/package.json`, import.meta.url), "utf8")) as { version: string }).version;
+
+  it("shows both versions in status and, once paired, in the popup", async () => {
+    harness = await startHarness();
+    const firefox = await harness.launchFirefox();
+    const app = await harness.connectApp("Test App");
+    const [daemon, extension] = [await versionOf("daemon"), await versionOf("extension")];
+    await pairingCode(app);
+    const unpaired = await (await firefox.openPopup()).waitForText(/Connected to the QuickBrownFox Daemon/);
+    expect(unpaired).toContain(`Add-on version ${extension}.`);
+    expect(unpaired).not.toMatch(/Daemon version/);
+
+    await pairThroughPopup(app, firefox);
+
+    const both = `Add-on version ${extension}, Daemon version ${daemon}.`;
+    await (await firefox.openPopup()).waitForText(new RegExp(both.replaceAll(".", "\\.")));
+    const { text } = await app.browser("status");
+    expect(text).toContain(`QuickBrownFox ${extension}, browser`);
+    expect(text).toContain(`Daemon ${daemon}`);
+    expect(text).not.toMatch(/is older than/);
+  });
+
+  it("tells agents to have the 0.2.0 extension updated when it lacks a method, and runs the steps it can", async () => {
+    harness = await startHarness();
+    const app = await harness.connectApp("Test App");
+    const link = await standInExtension(harness.extensionPort, "old-extension", false);
+    // Nothing is signed yet, so the Daemon keeps its version to itself.
+    expect(Object.keys(link.welcome).sort()).toEqual(["nonce", "paired", "replaces", "type"]);
+    const key = await pairStandIn(app, link);
+    const page = { tabId: 7, url: "https://example.com/", title: "Example" };
+    void answerCalls(link, key, (method) => {
+      if (method === "extension.ping") return { result: { extensionVersion: "0.2.0", browserVersion: "151.0" } };
+      if (method === "tab.navigate") return { result: page };
+      return { error: { code: "UNKNOWN_METHOD", message: `unknown method ${method}` } };
+    });
+
+    const reply = await app.browser("goto https://example.com/\nget links");
+
+    expect(reply.isError).toBe(true);
+    expect(reply.text).toMatch(/^✓ goto https:\/\/example\.com\/\nExample/);
+    expect(reply.text).toMatch(/add-on in Firefox \(0\.2\.0\) is older than the Daemon.*Check for Updates/);
+    expect(connected(await app.browser("status"))).toBe(true);
+  });
+
+  it("keeps working with the 0.2.0 Daemon, which neither says its version nor asks for the extension's methods", async () => {
+    harness = await startHarness();
+    const firefox = await harness.launchFirefox();
+    const app = await harness.connectApp("Test App");
+    await pairThroughPopup(app, firefox);
+    const { key } = JSON.parse(await readFile(join(harness.home, "pairing.json"), "utf8")) as { key: string };
+    await app.close();
+    const { pid } = await harness.daemonInfo();
+    process.kill(pid, "SIGTERM");
+    await expect.poll(() => isProcessAlive(pid)).toBe(false);
+    const old = await listen(harness.extensionPort);
+    try {
+      const link = await old.accept(key);
+      const call = async (id: number, method: string, params: object) => {
+        link.send(await link.signer.seal({ id, method, params }));
+        return link.signer.open(await link.next());
+      };
+
+      expect(await call(1, "extension.ping", {})).toMatchObject({ id: 1, result: { extensionVersion: await versionOf("extension") } });
+      const session = { id: "s-000001", app: "Test App" };
+      expect(await call(2, "tab.list", { session })).toMatchObject({ id: 2, result: { tabs: expect.any(Array) } });
+
+      const text = await (await firefox.openPopup()).waitForText(/^Paired\. AI apps/m);
+      // The version of the Daemon that has gone is not shown for this one.
+      expect(text).toContain(`Add-on version ${await versionOf("extension")}, Daemon version 0.2.0 or older.`);
+    } finally {
+      await old.close();
+    }
+  });
+});
+
 interface ImpostorLink {
   signer: Signer;
   channel: string;
@@ -562,13 +640,19 @@ async function leave(app: App, link: StandIn): Promise<void> {
 
 const channelOf = (link: StandIn) => channelId(link.nonce, link.welcome.nonce);
 
+type Answer = { result: unknown } | { error: { code: string; message: string } };
+
 /** Answer the Daemon's calls as the paired extension does, until the link closes. */
-async function answerCalls(link: StandIn, key: string): Promise<void> {
+async function answerCalls(
+  link: StandIn,
+  key: string,
+  answer: (method: string) => Answer = () => ({ result: { extensionVersion: "stand-in", browserVersion: "0" } }),
+): Promise<void> {
   const signer = await Signer.create(key, channelOf(link), "extension");
   try {
     for (;;) {
-      const call = (await signer.open(await link.next())) as { id: number };
-      link.send(await signer.seal({ id: call.id, result: { extensionVersion: "stand-in", browserVersion: "0" } }));
+      const call = (await signer.open(await link.next())) as { id: number; method: string };
+      link.send(await signer.seal({ id: call.id, ...answer(call.method) }));
     }
   } catch {
     // The link closed.

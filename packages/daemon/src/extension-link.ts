@@ -6,7 +6,6 @@
 import {
   CLOSE_BAD_SIGNATURE,
   CLOSE_REFUSED,
-  ExtensionMethods,
   LinkMethods,
   RpcPeer,
   SignedChannel,
@@ -18,6 +17,7 @@ import {
   type LinkMessage,
 } from "@quickbrownfox/protocol";
 import { WebSocket } from "ws";
+import { ping } from "./compatibility.ts";
 import { readPairing, removePairing, writePairing, type PairingRecord } from "./home.ts";
 import { PairingCodes, type CodeCheck } from "./pairing-codes.ts";
 
@@ -206,10 +206,11 @@ export class ExtensionLink {
   /**
    * A connection that says it is the paired profile gets the link only once it
    * has signed a message: until then no agent's call goes to it, and it
-   * displaces nobody. Any call makes it sign its answer.
+   * displaces nobody. Any call makes it sign its answer; a ping also tells it
+   * the Daemon's version, which nothing unsigned may carry.
    */
   private askForProof(conn: Connection): void {
-    conn.peer!.call(ExtensionMethods.ping).catch(() => {});
+    ping(conn.peer!).catch(() => {});
     const timer = setTimeout(() => {
       if (conn.mode === "proving") conn.ws.close(CLOSE_REFUSED, "no proof of the Pairing");
     }, PROOF_TIMEOUT_MS);
@@ -252,6 +253,8 @@ export class ExtensionLink {
     await this.startSigning(conn, record.key);
     send(conn.ws, { type: "paired", key: record.key });
     conn.mode = "paired";
+    // The popup shows the Daemon's version, so the extension needs it at once.
+    ping(conn.peer!).catch(() => {});
     this.options.log(`paired with a Firefox profile${replaced ? ", in place of another one" : ""}`);
   }
 
