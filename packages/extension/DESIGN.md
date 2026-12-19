@@ -231,7 +231,7 @@ A warm, near-neutral ground with one saturated fox orange and a small green/ochr
 - **Title** (650, 14px): the product name in the header, once.
 - **Body** (400, 13px, 1.45): sentences, list items, state lines.
 - **Body strong** (550, 13px): button text, the request sentence in the urgent group.
-- **Field label** (600, 13px): labels above inputs (Pairing code, Block a site).
+- **Field label** (600, 13px): labels above inputs (Pairing code, Port, Block a site).
 - **Group label** (650, 11px, 0.04em, uppercase, soft grey): the heading of each group and the second label inside one. This is the section heading itself, not an eyebrow over a larger headline.
 - **Pill** (550, 12px): the header status word.
 - **Code entry** (16px, 0.2em tracking, tabular numerals): the 6-digit Pairing code only.
@@ -247,7 +247,7 @@ A single column, 340px wide, sized to its content; the popup scrolls once, with 
 
 Rows are a flex line: text that takes the space, then its buttons. In the urgent group the request sentence takes its own line, any note its own below that, and the buttons wrap below them. Input rows pair a field with its submit button with a 6px gap. The spacing rhythm is small and even: 4, 6, 8, 10, 12px.
 
-Group order is fixed by importance: Requests (only when pending), Connection (with Pairing inside it), Read any site, Sites agents may read, Blocked sites, Audit log.
+Group order is fixed by importance: Requests (only when pending), Connection (with Pairing, then the Daemon port, inside it), Read any site, Sites agents may read, Blocked sites, Audit log.
 
 ## Elevation & Depth
 
@@ -296,6 +296,7 @@ Each request is a sentence in body strong (who asks for what, on which Site), th
 - **Style:** Control fill, Control-line border, 7px radius, 5px 9px padding, soft-grey placeholder.
 - **Focus:** border turns accent, 2px accent outline flush to the border.
 - **Pairing code:** 16px with 0.2em tracking and tabular numerals so six digits read as a code.
+- **Port:** at least 10em wide, with tabular numerals; the button back to the default wraps below it.
 
 ### State line
 An icon (CircleCheck, CircleDashed, TriangleAlert at 14px) in the tone colour, then the sentence in Ink. Notices below a state line are ochre text.

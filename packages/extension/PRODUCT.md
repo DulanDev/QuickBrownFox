@@ -28,7 +28,7 @@ The only browser-control MCP for Firefox where every safety rule is enforced in 
 
 - Firefox Manifest V2 extension popup: at most 800×600, sized to its content, currently 320px wide.
 - Built in React (with Lucide icons) and bundled with esbuild; listed on addons.mozilla.org, so no remote code, fonts or assets, and the default extension CSP.
-- Sections today: Connection, Pairing (6-digit code), Requests (Allow Read / Allow Interact this session / Deny, or Allow Interact this session / always / Deny), Read any site (until Firefox closes / always / off), Sites agents may read (Revoke), Sites agents may act on (Revoke), Blocked sites (add, Unblock), Audit log (newest entries).
+- Sections today: Connection (with the Daemon's port), Pairing (6-digit code), Requests (Allow Read / Allow Interact this session / Deny, or Allow Interact this session / always / Deny), Read any site (until Firefox closes / always / off), Sites agents may read (Revoke), Sites agents may act on (Revoke), Blocked sites (add, Unblock), Audit log (newest entries).
 - Coming: Stop / Resume, audit log filters and JSONL export, orphaned agent tab groups.
 - End-to-end tests drive the popup with real clicks and keys and find fields by label and buttons by accessible name: every control keeps a visible label or accessible name.
 - Terms follow GLOSSARY.md at the repo root (Site, Session, Pairing, Read consent, Interact consent, Blocked site, agent tab).

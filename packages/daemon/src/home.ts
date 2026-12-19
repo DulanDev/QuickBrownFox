@@ -17,6 +17,9 @@ export interface DaemonInfo {
   draining?: boolean;
 }
 
+/** The exit code of a Daemon that found the extension's port in use: how the forwarder that started it learns why. */
+export const PORT_IN_USE_EXIT_CODE = 98;
+
 /** The longest a Daemon told to stop lets its running calls go on. */
 export const DRAIN_MS = 30_000;
 
