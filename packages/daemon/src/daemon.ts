@@ -35,15 +35,16 @@ export async function runDaemon(): Promise<void> {
   // open a WebSocket to loopback too, but its Origin is never moz-extension:.
   // A local program can fake the Origin, so the link trusts only a paired,
   // signing extension (see extension-link.ts).
+  // The link is ready before the port opens: an extension that is retrying can
+  // connect at once, and one that nobody answered would wait for ever.
+  const link = await ExtensionLink.create({ log, timeouts: METHOD_TIMEOUTS });
   const extensionServer = new WebSocketServer({
     host: "127.0.0.1",
     port: extensionPort,
     verifyClient: ({ origin }: { origin?: string }) => origin?.startsWith("moz-extension://") ?? false,
   });
-  await listening(extensionServer, `extension port ${extensionPort}`);
-
-  const link = await ExtensionLink.create({ log, timeouts: METHOD_TIMEOUTS });
   extensionServer.on("connection", (ws) => link.accept(ws));
+  await listening(extensionServer, `extension port ${extensionPort}`);
 
   // Apps' link (their thin forwarders), on a random port, guarded by the token in daemon.json.
   const expected = Buffer.from(`Bearer ${token}`);
