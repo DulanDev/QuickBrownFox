@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Focus</title>
+    <script src="recorder.js"></script>
+  </head>
+  <body>
+    <h1>Focus</h1>
+    <!-- Fields in the page, in a shadow root and in a frame of the same Site. -->
+    <label>First <input id="first"></label>
+    <label>Second <input id="second"></label>
+    <label>Third <input id="third"></label>
+    <label>Size <select id="size"><option>Small</option><option>Large</option></select></label>
+    <button id="go" type="button">Go</button>
+
+    <div id="host"></div>
+    <iframe title="Inner" src="inner.html" width="400" height="80"></iframe>
+
+    <pre id="log"></pre>
+    <script>
+      const root = document.getElementById("host").attachShadow({ mode: "open" });
+      root.innerHTML = '<label>Shadow one <input id="shadow-one"></label><label>Shadow two <input id="shadow-two"></label>';
+      record(document);
+      record(root);
+    </script>
+  </body>
+</html>

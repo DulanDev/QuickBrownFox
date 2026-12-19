@@ -178,6 +178,8 @@ export class AgentTabs {
   private readonly referrerHeaders = new ReferrerHeaders((tabId) => [...this.agentTabIds.values()].some((tabs) => tabs.has(tabId)));
   /** The tab each goto uses, by the goto's params, from the moment it has one: known even once it has failed. */
   private readonly gotoTabs = new WeakMap<NavigateParams, browser.tabs.Tab>();
+  /** The frame of each tab that the last action that moves focus was sent to. */
+  private readonly focusSentTo = new Map<number, number>();
 
   /** `hooksSettled` resolves once the page events that have arrived are handled. */
   constructor(
@@ -188,6 +190,7 @@ export class AgentTabs {
     browser.tabs.onRemoved.addListener((tabId) => {
       for (const tabs of [...this.agentTabIds.values(), ...this.popupTabIds.values()]) tabs.delete(tabId);
       this.named.delete(tabId);
+      this.focusSentTo.delete(tabId);
       this.forgetPopups(tabId);
     });
   }
@@ -277,7 +280,7 @@ export class AgentTabs {
   /**
    * What the policy lets the Session that owns the tab do in one of its
    * frames, asking the user for nothing; undefined if the tab is no live
-   * Session's agent tab. For the page hooks, which see a frame by its URL.
+   * Session's agent tab. For when a frame is known only by its URL, as to the page hooks.
    */
   async frameAccess(tabId: number, frameId: number, url: string): Promise<FrameAccess | undefined> {
     const tab = await getTab(tabId);
@@ -647,7 +650,9 @@ export class AgentTabs {
   async act({ session, tabId, target }: ClickParams, spec: ActionSpec): Promise<ActionResult> {
     checkTarget(target);
     return this.withSideEffects(session, tabId, spec.action !== "hover", async (watch) => {
-      await this.onTarget(session, tabId, target, (frame, t) => {
+      await this.onTarget(session, tabId, target, async (frame, t) => {
+        // Neither of these moves focus.
+        if (spec.action !== "hover" && spec.action !== "upload") await this.leaveLastFrame(session, tabId, frame.frameId);
         watch(frame.frameId);
         return runInFrame(tabId, frame.frameId, frame.url, "act", { ...spec, target: t });
       });
@@ -714,6 +719,33 @@ export class AgentTabs {
       }),
     );
     return answered(answer, waitedMs);
+  }
+
+  /**
+   * An action that moves focus is about to be sent to this frame of the tab.
+   * If the last one went to another frame, that frame's page is told that it
+   * loses focus, as a field in it may be checked or saved then. It is told
+   * before the action, as a click may count on it, so even if the action then
+   * fails. As that takes a moment, asks again whether the Session may act.
+   */
+  private async leaveLastFrame(session: SessionRef, tabId: number, frameId: number): Promise<void> {
+    const last = this.focusSentTo.get(tabId);
+    this.focusSentTo.set(tabId, frameId);
+    if (last === undefined || last === frameId) return;
+    const frames = await allFrames(tabId);
+    const url = frames.get(last)?.url;
+    if (url !== undefined && (await this.mayInteract(tabId, last, frames))) await runInFrame(tabId, last, url, "leaveFocus", undefined);
+    const tab = await requireTab(tabId);
+    enforce(await this.check(session, { action: "interact", tab }));
+    if (frameId !== 0) await this.enforceFrameChain(session, tab, frameChain(frames, frameId) ?? [], "interact");
+  }
+
+  /** Whether the Session that owns the tab may act in the frame, and so in every frame it sits in. Asks the user for nothing. */
+  private async mayInteract(tabId: number, frameId: number, frames: Map<number, FrameFacts>): Promise<boolean> {
+    const urls = frameId === 0 ? [frames.get(0)?.url ?? ""] : frameChain(frames, frameId);
+    if (urls === undefined) return false;
+    const access = await Promise.all(urls.map((url) => this.frameAccess(tabId, frameId, url)));
+    return access.every((frame) => frame?.interact === true);
   }
 
   /**
@@ -875,6 +907,7 @@ export class AgentTabs {
       const answer = await runInFrame(tabId, 0, tab.url ?? "", "pressFocused", key);
       if (answer === undefined) throw pageChanged();
       answered(answer);
+      this.focusSentTo.set(tabId, 0);
     });
   }
 
@@ -909,7 +942,8 @@ export class AgentTabs {
     // A link to a file may ask for a new tab, which closes once the download starts.
     const { popups } = await this.watchPopups(session, tabId, true);
     try {
-      await this.onTarget(session, tabId, target, (frame, t) => {
+      await this.onTarget(session, tabId, target, async (frame, t) => {
+        await this.leaveLastFrame(session, tabId, frame.frameId);
         popups.actsIn(frame.frameId);
         clickedIn.push(frame.url);
         watch ??= watchNewDownloads((item) => clickedIn.some((url) => fromPage(item, { url, incognito: page.incognito })));

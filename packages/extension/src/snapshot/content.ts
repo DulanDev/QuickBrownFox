@@ -14,6 +14,7 @@ import type { Region } from "../screenshot.ts";
 import { isVisible, perform, pressFocused, scrollIntoView, scrollPage, scrollWithin, type ActionFailure, type ActionSpec, type ScrollFailure } from "./actions.ts";
 import { drag } from "./drag.ts";
 import { evaluateInPage, type EvalAnswer } from "./evaluate.ts";
+import { leaveFocus } from "./focus.ts";
 import { findMatches, formatElementMatch, formatMatch, narrowTo, nodeElements, normalizeQuery } from "./find.ts";
 import { readLinks, type PageLinks } from "./links.ts";
 import { locate, textOf } from "./locate.ts";
@@ -107,6 +108,8 @@ export interface PageEngine {
   drag(arg: { target: Target; to: Target }): PageAnswer<true>;
   /** Press the key, such as `Enter`, on the element that has focus in this frame, or on the page. */
   pressFocused(key: string): PageAnswer<true>;
+  /** An action is about to move focus to another frame of the page: let this one know it loses it. */
+  leaveFocus(): void;
   /**
    * Scroll the page, or inside the one element the target names, up or down
    * by `pixels` or by a page; or, with a target and no direction, scroll that
@@ -297,6 +300,9 @@ if (globalThis.qbfPage === undefined) {
     pressFocused(key) {
       const failed = pressFocused(document, key);
       return failed === undefined ? { ok: true } : { ...failed, target: "the focused element" };
+    },
+    leaveFocus() {
+      leaveFocus(document);
     },
     region({ target, full }) {
       if (target === undefined) return { ok: full === true ? pageRegion(document) : viewRegion(document) };
