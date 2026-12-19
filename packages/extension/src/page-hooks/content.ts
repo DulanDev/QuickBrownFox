@@ -6,7 +6,9 @@
 import { hookConsole } from "./console.ts";
 import { hookDialogs } from "./dialogs.ts";
 import { startFrame } from "./frame.ts";
+import { hookPopups } from "./popups.ts";
 
 const frame = startFrame();
 hookDialogs(frame);
 hookConsole(frame);
+hookPopups(frame);

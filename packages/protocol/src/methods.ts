@@ -320,8 +320,20 @@ export interface ActionResult {
   navigation?: ActionNavigation;
   /** The tabs the page opened, as `tab.list` would show them. */
   opened: ListedTab[];
+  /** The new tabs and windows the page asked for that did not open, if any. */
+  blockedPopups?: BlockedPopup[];
   /** The dialogs the page opened, in order, if any. */
   dialogs?: DialogReport[];
+}
+
+/** A new tab or window a page asked for, and did not get. */
+export interface BlockedPopup {
+  /** The URL it was for, if it is known and the policy lets the agent open it. */
+  url?: string;
+  /** Why QuickBrownFox would not open it. Left out if Firefox's popup blocker stopped it. */
+  refused?: string;
+  /** The page asked for it after the tab's last action had ended. */
+  late?: true;
 }
 
 /** A page dialog: what `alert`, `confirm` and `prompt` open. */

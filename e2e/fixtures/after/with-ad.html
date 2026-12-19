@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en">
+  <head><meta charset="utf-8"><title>With an ad</title></head>
+  <body>
+    <h1>With an ad</h1>
+    <button id="stay">Stay</button>
+    <iframe title="Ad" id="ad"></iframe>
+    <script>
+      // The ad is from another site, and tries to open tabs all the time.
+      document.getElementById("ad").src = `//other.test:${location.port}/after/pushy.html`;
+    </script>
+  </body>
+</html>
