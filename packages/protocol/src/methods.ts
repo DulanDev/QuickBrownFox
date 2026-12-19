@@ -1,3 +1,4 @@
+import type { PartParams, PartResult } from "./parts.ts";
 import { DEFAULT_TIMEOUT_MS } from "./rpc.ts";
 /** Methods the extension answers for the Daemon. */
 export const ExtensionMethods = {
@@ -186,6 +187,9 @@ export interface TextResult {
   cut: number;
 }
 
+/** A part of a text, from an offset on. */
+export interface TextPart extends TextResult, PartResult {}
+
 /** A Snapshot, and the documents its Refs belong to. */
 export interface SnapshotResult extends TextResult {
   /** The id of the top frame's document, which gave out its Refs: a Ref is good only in that document. */
@@ -299,12 +303,12 @@ export interface FindResult {
   frames?: Record<string, string>;
 }
 
-export interface TextParams extends TabParams {
+export interface TextParams extends TabParams, PartParams {
   /** One element's text; the whole page's if left out. */
   target?: Target;
 }
 
-export interface ValueParams extends TabParams {
+export interface ValueParams extends TabParams, PartParams {
   target: Target;
 }
 
@@ -538,9 +542,9 @@ export interface AmbiguousTargetData {
 
 /** A form field's value: a textbox's text, a checkbox's or radio's state, or a select's chosen options. */
 export type ValueResult =
-  | { kind: "text"; text: string; cut: number }
+  | ({ kind: "text" } & TextPart)
   | { kind: "checked"; checked: boolean }
-  | { kind: "options"; selected: string[]; /** How many chosen options were left out, 0 if none. */ cut: number };
+  | ({ kind: "options"; selected: string[]; /** How many chosen options are left after these, 0 if none. */ cut: number } & PartResult);
 
 /**
  * `download`: click the target and catch the download the click starts, or

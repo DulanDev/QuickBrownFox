@@ -1,7 +1,8 @@
 /** A page's links, as `page.links` returns them. */
 import type { TabParams, Target } from "./methods.ts";
+import type { PartParams, PartResult } from "./parts.ts";
 
-export interface LinksParams extends TabParams {
+export interface LinksParams extends TabParams, PartParams {
   /** Only the links in this element, itself included; the whole page's if left out. */
   target?: Target;
 }
@@ -16,8 +17,8 @@ export interface Link {
   url: string;
 }
 
-export interface LinksResult {
-  /** The first links, in page order, as many as the extension's cap lets through. */
+export interface LinksResult extends PartResult {
+  /** The links from the offset on, in page order, as many as the extension's cap lets through. */
   links: Link[];
   /** How many links there are in all, in `links` or not. */
   total: number;

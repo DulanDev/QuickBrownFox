@@ -12,6 +12,7 @@ import {
   ExtensionMethods,
   RpcError,
   describeTarget as writeTarget,
+  isReadOffset,
   isSnapshotDepth,
   isRequestFilter,
   isTarget,
@@ -69,12 +70,12 @@ export function describeCall(method: string, params: unknown, result?: unknown):
     case ExtensionMethods.tabInfo:
       return p.what === "url" || p.what === "title" ? `get ${p.what}` : "get url and title";
     case ExtensionMethods.text:
-      return p.target === undefined ? "get text" : `get text ${describeTarget(p.target)}`;
+      return (p.target === undefined ? "get text" : `get text ${describeTarget(p.target)}`) + describeOffset(p.offset);
     case ExtensionMethods.links:
       // Never the URLs: only whose links were read.
-      return p.target === undefined ? "get links" : `get links ${describeTarget(p.target)}`;
+      return (p.target === undefined ? "get links" : `get links ${describeTarget(p.target)}`) + describeOffset(p.offset);
     case ExtensionMethods.value:
-      return `get value ${describeTarget(p.target)}`;
+      return `get value ${describeTarget(p.target)}${describeOffset(p.offset)}`;
     case ExtensionMethods.count:
       return `get count ${describeTarget(p.target)}`;
     case ExtensionMethods.snapshot: {
@@ -152,6 +153,11 @@ export function describeCall(method: string, params: unknown, result?: unknown):
     default:
       return method;
   }
+}
+
+/** Where a read started, as its flag, or nothing if at the start. */
+function describeOffset(offset: unknown): string {
+  return isReadOffset(offset) ? ` --offset ${offset}` : "";
 }
 
 /**

@@ -119,8 +119,13 @@ describe("get links", () => {
     expect(shown).toBeLessThanOrEqual(20_000);
     expect(shown).toBeGreaterThan(19_950);
     for (const [i, line] of links.entries()) expect(line).toBe(`Ad ${i + 1} — https://example.com/ads/${i + 1}`);
-    expect(lines.at(-1)).toBe(`[links cut at ${shown.toLocaleString("en-US")} characters: ${(2000 - links.length).toLocaleString("en-US")} more links not shown]`);
+    expect(lines.at(-1)).toBe(`[links cut at ${shown.toLocaleString("en-US")} characters: ${(2000 - links.length).toLocaleString("en-US")} more links not shown. Read on with \`get links --offset ${links.length}\`]`);
     expect(reply.text.length).toBeLessThan(21_000);
+
+    // The command in the note goes on with the next link.
+    const next = (await app.browser(`get links --offset ${links.length}`)).text.split("\n");
+    expect(next[1]).toBe(`Ad ${links.length + 1} — https://example.com/ads/${links.length + 1}`);
+    expect((await app.browser("get links --offset 5000")).text).toBe("✓ get links --offset 5000\n(nothing at offset 5000: there are 2,000 links)");
   });
 
   it("reads the same frames as get text: the page's own links, or those of the frame a target is in", async () => {
