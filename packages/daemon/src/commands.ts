@@ -31,6 +31,7 @@ import {
   type FindResult,
   type AmbiguousTargetData,
   type ActionResult,
+  type BlockedPopup,
   type DialogReport,
   type CountResult,
   type TabInfo,
@@ -418,6 +419,11 @@ const AFTER_ACTION_HELP =
   "that checks the details first, may do so after the step ends, more so as Firefox slows timers in\n" +
   'background tabs: then the step says nothing of it, so use `wait --text "..."` or `wait <target>` for\n' +
   "the page you expect.\n\n" +
+  "Firefox blocks the windows a synthetic action asks for, so QuickBrownFox opens a tab itself for a link,\n" +
+  "a GET form or a window.open with noopener: one for each action, and its page has no window.opener. Any\n" +
+  "other window stays closed, and the step says `popup blocked`, or the next action's step if the page\n" +
+  "asked for it later. Sign-in popups need window.opener: ask the user to allow pop-ups for the site in\n" +
+  "Firefox, then run the step again and look in `tab list`. To only see the page, goto its URL.\n\n" +
   DIALOGS_HELP;
 
 /** For the actions that don't check what covers their element: a modal dialog still stops them. */
@@ -517,7 +523,7 @@ const drag: CommandSpec = {
 };
 
 /** The lines an action's step adds for what it set off: a navigation, and tabs the page opened. */
-function describeSideEffects({ navigation, opened, dialogs }: ActionResult): string {
+function describeSideEffects({ navigation, opened, blockedPopups, dialogs }: ActionResult): string {
   const lines: string[] = [];
   switch (navigation?.state) {
     case "loaded":
@@ -534,8 +540,26 @@ function describeSideEffects({ navigation, opened, dialogs }: ActionResult): str
       break;
   }
   for (const tab of opened) lines.push(`opened ${describeTab(tab)}`);
+  lines.push(...describeBlockedPopups(blockedPopups));
   lines.push(...describeDialogs(dialogs));
   return lines.join("\n");
+}
+
+/** What the user does so that a page's own windows open: only they can, in Firefox itself. */
+const ALLOW_POPUPS =
+  "If the task needs that window, as a sign-in popup is, ask the user to allow pop-ups for this site in Firefox: in this tab, " +
+  "they press Preferences (Options on Windows) in the bar that says Firefox prevented a pop-up, and choose to allow them. " +
+  "Then run the step again. If it reports no new tab, look in `tab list`: Firefox may have opened the window as the user allowed it.";
+
+/** One line per new tab or window the page asked for and did not get, and, once, what can be done about it. */
+function describeBlockedPopups(popups: BlockedPopup[] | undefined): string[] {
+  const lines = (popups ?? []).map(({ url, refused, late }) => {
+    const when = late ? " after the last action" : "";
+    if (refused !== undefined) return `popup not opened${when}: ${refused}`;
+    return `popup blocked${when}: the page asked for a new window${url === undefined ? "" : ` for ${url}`}, and Firefox's popup blocker stopped it.`;
+  });
+  if (popups?.some((p) => p.refused === undefined)) lines.push(ALLOW_POPUPS);
+  return lines;
 }
 
 /** One line per dialog the page opened, with its message if the agent may read it; never a prompt's answer. */

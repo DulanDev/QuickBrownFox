@@ -31,6 +31,10 @@ What an agent tab is once the user moves it out of the agent tab group: a user t
 **Agent tab group**:
 The tab group holding one Session's agent tabs, titled "QBF - " and its App's name, as in "QBF - claude-code". While a group already has that title, a new Session's group is numbered, as in "QBF - claude-code (2)". A new Session of the same App adopts a group that no live Session owns, if the extension made that group since it started: never a group the user made. Orphaned groups stay open until the user closes them.
 
+**Blocked popup**:
+A new tab or window that a page asked for and Firefox's popup blocker stopped. After an agent's action the extension may open an agent tab in its place (ADR 0008); otherwise the step reports it.
+_Avoid_: popup on its own (that is QuickBrownFox's own, in the toolbar)
+
 ## Pages
 
 **Snapshot**:
