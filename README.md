@@ -12,18 +12,30 @@ QuickBrownFox is an [MCP](https://modelcontextprotocol.io) server and a browser 
 
 You need Node.js 20 or later and Firefox 142 or later.
 
-### 1. Install the extension
+### 1. Add the MCP server to your AI apps
+
+```bash
+npx @dulanh/quickbrownfox setup
+```
+
+This finds Claude Code, Claude Desktop, OpenCode, GitHub Copilot CLI and GitHub Copilot in VS Code on your computer. It shows the change for each one, and makes it only after you say yes. Restart the apps you added it to.
+
+The MCP server is the [`@dulanh/quickbrownfox`](https://www.npmjs.com/package/@dulanh/quickbrownfox) package on npm. Your AI app runs it with `npx`, so there is nothing else to install. To add it yourself, see [Add the MCP server by hand](#add-the-mcp-server-by-hand).
+
+### 2. Install the extension
 
 Install [QuickBrownFox from addons.mozilla.org](https://addons.mozilla.org/firefox/addon/quickbrownfox-mcp/). Firefox keeps it up to date.
 
-### 2. Add the MCP server to your AI app
+### 3. Pair
 
-The MCP server is the [`@dulanh/quickbrownfox`](https://www.npmjs.com/package/@dulanh/quickbrownfox) package on npm. Your AI app runs it with `npx`, so there is nothing else to install.
+The first time an agent uses the browser, the call fails with a short Pairing code. Click the QuickBrownFox button in the Firefox toolbar and type the code into the popup. Firefox then asks if QuickBrownFox may collect browsing activity and website content: allow it, so that the extension can share them with your AI app. Pairing is done once per computer and Firefox profile.
+
+### Add the MCP server by hand
 
 For Claude Code:
 
 ```bash
-claude mcp add quickbrownfox -- npx -y @dulanh/quickbrownfox
+claude mcp add --scope user quickbrownfox -- npx -y @dulanh/quickbrownfox
 ```
 
 For apps configured by JSON (such as Claude Desktop):
@@ -42,10 +54,10 @@ For apps configured by JSON (such as Claude Desktop):
 For OpenCode:
 
 ```bash
-opencode mcp add quickbrownfox -- npx -y @dulanh/quickbrownfox
+opencode mcp add quickbrownfox --global -- npx -y @dulanh/quickbrownfox
 ```
 
-Or add it to `opencode.jsonc` yourself:
+OpenCode 1.x has no `--global`: leave it out there. Or add it to `~/.config/opencode/opencode.json` yourself:
 
 ```json
 {
@@ -81,10 +93,6 @@ For GitHub Copilot in VS Code, add it to `~/.copilot/mcp-config.json` for every 
   }
 }
 ```
-
-### 3. Pair
-
-The first time an agent uses the browser, the call fails with a short Pairing code. Click the QuickBrownFox button in the Firefox toolbar and type the code into the popup. Firefox then asks if QuickBrownFox may collect browsing activity and website content: allow it, so that the extension can share them with your AI app. Pairing is done once per computer and Firefox profile.
 
 ## Commands
 
@@ -195,7 +203,7 @@ AI app ─stdio─▶ quickbrownfox (thin forwarder) ─▶ Daemon (one per user
 - [x] **Read the page.** Accessibility snapshots with Refs, `find`, locators, and pages with iframes and shadow DOM.
 - [x] **Interact.** `click`, `hover`, `fill`, `type`, `press`, `select`, `check`, `scroll` and `wait`, with Interact consent, the Stop button and redaction of typed text.
 - [x] **Power features.** `screenshot`, `eval` (off until you turn it on), dialogs, console and network requests, `upload`, `download` and `drag`.
-- [ ] **Polish and release.** A redesigned popup and audit log viewer, and `npx @dulanh/quickbrownfox setup`. The [listing on addons.mozilla.org](https://addons.mozilla.org/firefox/addon/quickbrownfox-mcp/) is live.
+- [ ] **Polish and release.** A redesigned popup and audit log viewer. `npx @dulanh/quickbrownfox setup` adds QuickBrownFox to your AI apps, and the [listing on addons.mozilla.org](https://addons.mozilla.org/firefox/addon/quickbrownfox-mcp/) is live.
 
 ## Development
 
