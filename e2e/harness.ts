@@ -75,6 +75,11 @@ export interface Firefox {
   openTab(url: string): Promise<void>;
   /** Let the extension run in private windows, as a user does in about:addons. Firefox reloads the extension. */
   allowInPrivateWindows(): Promise<void>;
+  /**
+   * Remove the extension and install it again, as a user does. Firefox then clears its storage,
+   * as it does for an add-on from the store: the harness otherwise keeps it (see launchFirefox).
+   */
+  reinstallExtension(): Promise<void>;
   /** Open a window in front of the others, normal or private, as a user does. */
   openWindow(kind: "normal" | "private"): Promise<void>;
   /** Click the link with this text in the tab in front, with a real mouse click, as a user does. */
@@ -250,6 +255,22 @@ export async function startHarness(): Promise<Harness> {
             args: [ADDON_ID],
           });
           if (failure !== null) throw new Error(`could not allow the extension in private windows: ${failure}`);
+        },
+        async reinstallExtension() {
+          const { value: failure } = await marionette.send<{ value: string | null }>("WebDriver:ExecuteAsyncScript", {
+            script: `const done = arguments[arguments.length - 1];
+              (async () => {
+                const { AddonManager } = ChromeUtils.importESModule("resource://gre/modules/AddonManager.sys.mjs");
+                const { FileUtils } = ChromeUtils.importESModule("resource://gre/modules/FileUtils.sys.mjs");
+                const keep = ["extensions.webextensions.keepStorageOnUninstall", "extensions.webextensions.keepUuidOnUninstall"];
+                for (const pref of keep) Services.prefs.setBoolPref(pref, false);
+                await (await AddonManager.getAddonByID(arguments[0])).uninstall();
+                await AddonManager.installTemporaryAddon(new FileUtils.File(arguments[1]));
+                for (const pref of keep) Services.prefs.setBoolPref(pref, true);
+              })().then(() => done(null), (error) => done(String(error)));`,
+            args: [ADDON_ID, sourceDir],
+          });
+          if (failure !== null) throw new Error(`could not reinstall the extension: ${failure}`);
         },
         async openWindow(kind) {
           const isPrivate = kind === "private";

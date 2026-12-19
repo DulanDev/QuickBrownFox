@@ -82,5 +82,5 @@ The user's switch that fails every in-flight step and refuses every later call, 
 _Avoid_: kill switch, pause
 
 **Pairing**:
-The one-time exchange that lets the extension trust the Daemon on this computer and Firefox profile. The Daemon makes a short code, and the user types it into the extension's popup.
+The one-time exchange that lets the extension trust the Daemon on this computer and Firefox profile. The Daemon makes a short code, and the user types it into the extension's popup. One Firefox profile is paired at a time: while it is not connected, a code typed in another profile replaces its Pairing (ADR 0008).
 _Avoid_: secret setup, handshake

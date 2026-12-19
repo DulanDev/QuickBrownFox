@@ -48,6 +48,8 @@ function Pairing({ status, dataConsent }: { status?: LinkStatus; dataConsent: bo
   const [message, setMessage] = useState("");
   const [unpairing, setUnpairing] = useState(false);
   const codeInput = useRef<HTMLInputElement>(null);
+  // It holds a Pairing key, but the Daemon may have another profile's now.
+  const refused = status?.connection === "refused";
 
   async function pair(event: React.FormEvent) {
     event.preventDefault();
@@ -74,7 +76,9 @@ function Pairing({ status, dataConsent }: { status?: LinkStatus; dataConsent: bo
       <h3 id="pairing-heading">Pairing</h3>
       {status?.paired && (
         <div className="paired">
-          {dataConsent ? (
+          {refused ? (
+            <State tone="warn">AI apps can't use this Firefox profile while the Daemon refuses it.</State>
+          ) : dataConsent ? (
             <State tone="ok">Paired. AI apps on this computer can use this Firefox profile.</State>
           ) : (
             <State tone="warn">Paired, but AI apps can't use this Firefox profile until you allow sharing.</State>
@@ -84,7 +88,7 @@ function Pairing({ status, dataConsent }: { status?: LinkStatus; dataConsent: bo
           </Button>
         </div>
       )}
-      {status?.paired && !dataConsent && (
+      {status?.paired && !refused && !dataConsent && (
         <>
           <p>
             QuickBrownFox shares browsing activity and website content with the AI apps you use it with, not with its

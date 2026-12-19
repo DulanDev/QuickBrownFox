@@ -1,10 +1,10 @@
 import { channelId, randomHex, Signer, CLOSE_BAD_SIGNATURE } from "@quickbrownfox/protocol";
 import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
-import { isProcessAlive, pairingCode, pairThroughPopup, startHarness, type Harness } from "./harness.ts";
+import { isProcessAlive, pairingCode, pairThroughPopup, startHarness, type App, type Harness } from "./harness.ts";
 
 let harness: Harness | undefined;
 afterEach(async () => {
@@ -127,6 +127,28 @@ describe("Pairing", () => {
     expect(reply.text).toMatch(/^✓ status\nextension connected/i);
   });
 
+  it("lets a reinstalled extension pair again: agent and popup say that the code replaces the old Pairing", async () => {
+    harness = await startHarness();
+    const firefox = await harness.launchFirefox();
+    const app = await harness.connectApp("Test App");
+    await pairThroughPopup(app, firefox);
+
+    await firefox.reinstallExtension();
+
+    const reply = await app.waitForBrowser("status", (r) => /another Firefox profile is paired/i.test(r.text));
+    expect(reply.isError).toBe(true);
+    expect(reply.text).toMatch(/type the code \d{6} in its popup/);
+    expect(reply.text).toMatch(/replaces the Pairing with the other profile/);
+    expect(reply.text).not.toMatch(/not connected\. Ask the user to open Firefox with/);
+    const popup = await firefox.openPopup();
+    expect(await popup.waitForText(/Another Firefox profile is paired with QuickBrownFox/)).toMatch(/replaces that Pairing/);
+
+    await pairThroughPopup(app, firefox);
+
+    expect(connected(await app.browser("status"))).toBe(true);
+    expect(await (await firefox.openPopup()).text()).not.toMatch(/Another Firefox profile/);
+  });
+
   it("refuses a second Firefox profile, and its popup says another profile is connected", async () => {
     harness = await startHarness();
     const app = await harness.connectApp("Test App");
@@ -140,6 +162,33 @@ describe("Pairing", () => {
     expect(await popup.text()).not.toMatch(/Pairing code/);
     expect(connected(await app.browser("status"))).toBe(true);
   });
+
+  it("moves the Pairing to another profile by code, and the old profile's popup says so and can move it back", async () => {
+    harness = await startHarness();
+    const app = await harness.connectApp("Test App");
+    const profileDir = await harness.tempDir("qbf-profile-");
+    const old = await harness.launchFirefox({ profileDir });
+    await pairThroughPopup(app, old);
+    await old.exit();
+
+    const other = await harness.launchFirefox();
+    await pairThroughPopup(app, other);
+    expect(connected(await app.browser("status"))).toBe(true);
+
+    const back = await harness.launchFirefox({ profileDir });
+    const refused = await (await back.openPopup()).waitForText(/paired with QuickBrownFox in place of this one/);
+    expect(refused).not.toMatch(/^Paired/m);
+    expect(refused).not.toMatch(/Pairing code/);
+    expect(connected(await app.browser("status"))).toBe(true);
+
+    await other.exit();
+    await pairingCode(app);
+    const text = await (await back.openPopup()).waitForText(/Pairing code/);
+    expect(text).toMatch(/Another Firefox profile was paired with QuickBrownFox in place of this one/);
+    expect(text).toMatch(/replaces that Pairing/);
+    await pairThroughPopup(app, back);
+    expect(connected(await app.browser("status"))).toBe(true);
+  }, 120_000);
 
   it("refuses unsigned and wrongly signed messages once paired", async () => {
     harness = await startHarness();
@@ -195,11 +244,163 @@ describe("Pairing", () => {
     const link = await extensionImpostor(harness.extensionPort, profileId, true);
     expect(link.welcome).toMatchObject({ type: "welcome", paired: true });
     const signer = await Signer.create(key, channelId(link.nonce, link.welcome.nonce), "extension");
-    link.ws.send(JSON.stringify(await signer.seal({ id: 1, method: "no.such.method", params: {} })));
+    // The Daemon first has it prove that it holds the key, by a call it must sign an answer to.
+    const call = (await signer.open(await link.next())) as { id: number };
+    link.send(await signer.seal({ id: call.id, result: {} }));
+    link.send(await signer.seal({ id: 1, method: "no.such.method", params: {} }));
     expect(await signer.open(await link.next())).toMatchObject({ id: 1, error: { code: "UNKNOWN_METHOD" } });
     link.ws.send(JSON.stringify({ id: 2, method: "link.unpair", params: {} }));
     expect(await link.closed).toBe(CLOSE_BAD_SIGNATURE);
     expect(existsSync(pairingFile)).toBe(true);
+  });
+});
+
+describe("Pairing in place of a Firefox profile that is gone", () => {
+  const OLD = "old-profile";
+  const NEW = "new-profile";
+
+  it("forgets the old Pairing as soon as pairing.json is deleted, without a Daemon restart", async () => {
+    harness = await startHarness();
+    const app = await harness.connectApp("Test App");
+    const old = await extensionImpostor(harness.extensionPort, OLD, false);
+    await pairStandIn(app, old);
+    await leave(app, old);
+
+    await rm(join(harness.home, "pairing.json"));
+    const fresh = await extensionImpostor(harness.extensionPort, NEW, false);
+
+    expect((await app.browser("status")).text).not.toMatch(/another Firefox profile/i);
+    await pairStandIn(app, fresh);
+    expect(JSON.parse(await readFile(join(harness.home, "pairing.json"), "utf8"))).toMatchObject({ profileId: NEW });
+  });
+
+  it("gives the link back to the paired profile when it returns, but not to one that only claims to be it", async () => {
+    harness = await startHarness();
+    const app = await harness.connectApp("Test App");
+    const old = await extensionImpostor(harness.extensionPort, OLD, false);
+    const key = await pairStandIn(app, old);
+    await leave(app, old);
+    const fresh = await extensionImpostor(harness.extensionPort, NEW, false);
+    expect(fresh.welcome).toMatchObject({ paired: false, replaces: true });
+
+    // Knows the paired profile's id, not its key: it is let in to prove itself, and gets nothing.
+    const claimant = await extensionImpostor(harness.extensionPort, OLD, true);
+    expect((await app.browser("status")).text).toMatch(/type the code \d{6}/);
+    claimant.send(await (await Signer.create(randomHex(32), channelOf(claimant), "extension")).seal({ id: 1, result: {} }));
+    expect(await claimant.closed).toBe(CLOSE_BAD_SIGNATURE);
+    expect(fresh.ws.readyState).toBe(WebSocket.OPEN);
+    expect((await app.browser("status")).text).toMatch(/type the code \d{6}/);
+
+    const back = await extensionImpostor(harness.extensionPort, OLD, true);
+    void answerCalls(back, key);
+
+    await fresh.closed;
+    await app.waitForBrowser("status", connected);
+    // And the new profile can no longer take over.
+    const refused = await greetDaemon(harness.extensionPort, NEW, false);
+    expect(refused.answer).toMatchObject({ type: "refused", reason: expect.stringMatching(/Another Firefox profile is connected/) });
+  });
+
+  it("sends no agent's call to a profile that has not proved it is the paired one", async () => {
+    harness = await startHarness();
+    const app = await harness.connectApp("Test App");
+    const old = await extensionImpostor(harness.extensionPort, OLD, false);
+    const key = await pairStandIn(app, old);
+    await leave(app, old);
+
+    const claimant = await extensionImpostor(harness.extensionPort, OLD, true);
+    expect((await app.browser("goto https://example.com/private")).text).toMatch(/extension not connected/);
+
+    // It does not hold up the real one either.
+    const back = await extensionImpostor(harness.extensionPort, OLD, true);
+    void answerCalls(back, key);
+    await app.waitForBrowser("status", connected);
+    const sent: unknown[] = [];
+    claimant.ws.close();
+    for (;;) {
+      const message = await claimant.next().catch(() => undefined);
+      if (message === undefined) break;
+      sent.push(message);
+    }
+    expect(JSON.stringify(sent)).not.toMatch(/example\.com/);
+  });
+
+  it("makes the old key useless once a code replaced the Pairing, and tells the old profile", async () => {
+    harness = await startHarness();
+    const app = await harness.connectApp("Test App");
+    const old = await extensionImpostor(harness.extensionPort, OLD, false);
+    const oldKey = await pairStandIn(app, old);
+    await leave(app, old);
+    const fresh = await extensionImpostor(harness.extensionPort, NEW, false);
+    const newKey = await pairStandIn(app, fresh);
+    expect(newKey).not.toBe(oldKey);
+
+    const refused = await greetDaemon(harness.extensionPort, OLD, true);
+    expect(refused.answer).toMatchObject({
+      type: "refused",
+      reason: expect.stringMatching(/paired with QuickBrownFox in place of this one/),
+    });
+    fresh.ws.close();
+
+    // The old key signs for neither profile.
+    const asItself = await extensionImpostor(harness.extensionPort, OLD, true);
+    expect(asItself.welcome).toMatchObject({ paired: false, replaces: true });
+    asItself.ws.close();
+    const asNew = await extensionImpostor(harness.extensionPort, NEW, true);
+    asNew.send(await (await Signer.create(oldKey, channelOf(asNew), "extension")).seal({ id: 1, result: {} }));
+    expect(await asNew.closed).toBe(CLOSE_BAD_SIGNATURE);
+
+    const back = await extensionImpostor(harness.extensionPort, NEW, true);
+    void answerCalls(back, newKey);
+    await app.waitForBrowser("status", connected);
+  });
+
+  it("limits wrong codes as for a first Pairing, and they leave the old Pairing as it was", async () => {
+    harness = await startHarness();
+    const app = await harness.connectApp("Test App");
+    const old = await extensionImpostor(harness.extensionPort, OLD, false);
+    const key = await pairStandIn(app, old);
+    await leave(app, old);
+    const fresh = await extensionImpostor(harness.extensionPort, NEW, false);
+
+    // Before an App asks for a code, there is none to guess.
+    fresh.send({ type: "pair", code: "123456" });
+    expect(await fresh.next()).toMatchObject({ type: "pair-failed", reason: expect.stringMatching(/No code is waiting/) });
+
+    const code = await pairingCode(app);
+    const reasons: unknown[] = [];
+    for (let i = 0; i < 5; i++) {
+      fresh.send({ type: "pair", code: otherCode(code) });
+      reasons.push(((await fresh.next()) as { reason: string }).reason);
+    }
+    expect(reasons[3]).toMatch(/That code is not right/);
+    expect(reasons[4]).toMatch(/Too many wrong codes/);
+    fresh.send({ type: "pair", code });
+    expect(await fresh.next()).toMatchObject({ type: "pair-failed" });
+
+    const back = await extensionImpostor(harness.extensionPort, OLD, true);
+    void answerCalls(back, key);
+    await app.waitForBrowser("status", connected);
+  });
+
+  it("gives agents the reason for a refusal until the extension tries again, then says not connected", async () => {
+    harness = await startHarness();
+    const app = await harness.connectApp("Test App");
+    const first = await extensionImpostor(harness.extensionPort, OLD, false);
+    const refused = await greetDaemon(harness.extensionPort, NEW, false);
+    expect(refused.answer.type).toBe("refused");
+    first.ws.close();
+    await expect.poll(async () => (await app.browser("status")).text).not.toMatch(/type the code/);
+
+    const reply = await app.browser("status");
+
+    expect(reply.isError).toBe(true);
+    expect(reply.text).toMatch(/refused/);
+    expect(reply.text).toContain(refused.answer.reason);
+    expect(reply.text).toMatch(/Wait a few seconds, then try again/);
+    expect(reply.text).not.toMatch(/extension not connected/);
+    // No extension has tried lately: the reason is no longer the point.
+    await app.waitForBrowser("status", (r) => /extension not connected/.test(r.text));
   });
 });
 
@@ -285,36 +486,74 @@ async function listen(port: number) {
   };
 }
 
+/** Greet the Daemon once, as an extension does, and return its answer. */
+async function greetDaemon(port: number, profileId: string, hasKey: boolean) {
+  const ws = new WebSocket(`ws://127.0.0.1:${port}`, { origin: "moz-extension://impostor" });
+  const messages: unknown[] = [];
+  const listeners: (() => void)[] = [];
+  const closed = new Promise<number>((resolve) => ws.on("close", (code) => resolve(code)));
+  ws.on("message", (data) => {
+    messages.push(JSON.parse(String(data)));
+    listeners.splice(0).forEach((l) => l());
+  });
+  const next = async () => {
+    while (messages.length === 0) {
+      await Promise.race([new Promise<void>((resolve) => listeners.push(resolve)), closed.then(() => {
+        throw new Error("link closed");
+      })]);
+    }
+    return messages.shift();
+  };
+  await new Promise<void>((resolve, reject) => {
+    ws.once("open", () => resolve());
+    ws.once("error", reject);
+  });
+  const nonce = randomHex(16);
+  const send = (message: unknown) => ws.send(JSON.stringify(message));
+  send({ type: "hello", profileId, nonce, hasKey });
+  const answer = (await next()) as { type: string; nonce: string; paired: boolean; reason?: string };
+  return { ws, nonce, answer, send, next, closed };
+}
+
 /** A stand-in extension that greets the Daemon, retrying while the old connection is still held. */
 async function extensionImpostor(port: number, profileId: string, hasKey: boolean) {
   const deadline = Date.now() + 15_000;
   for (;;) {
-    const ws = new WebSocket(`ws://127.0.0.1:${port}`, { origin: "moz-extension://impostor" });
-    const messages: unknown[] = [];
-    const listeners: (() => void)[] = [];
-    const closed = new Promise<number>((resolve) => ws.on("close", (code) => resolve(code)));
-    ws.on("message", (data) => {
-      messages.push(JSON.parse(String(data)));
-      listeners.splice(0).forEach((l) => l());
-    });
-    const next = async () => {
-      while (messages.length === 0) {
-        await Promise.race([new Promise<void>((resolve) => listeners.push(resolve)), closed.then(() => {
-          throw new Error("link closed");
-        })]);
-      }
-      return messages.shift();
-    };
-    await new Promise<void>((resolve, reject) => {
-      ws.once("open", () => resolve());
-      ws.once("error", reject);
-    });
-    const nonce = randomHex(16);
-    ws.send(JSON.stringify({ type: "hello", profileId, nonce, hasKey }));
-    const welcome = (await next()) as { type: string; nonce: string; paired: boolean };
-    if (welcome.type === "welcome") return { ws, nonce, welcome, next, closed };
-    ws.close();
-    if (Date.now() > deadline) throw new Error(`the Daemon kept refusing: ${JSON.stringify(welcome)}`);
+    const link = await greetDaemon(port, profileId, hasKey);
+    if (link.answer.type === "welcome") return { ...link, welcome: link.answer };
+    link.ws.close();
+    if (Date.now() > deadline) throw new Error(`the Daemon kept refusing: ${JSON.stringify(link.answer)}`);
     await new Promise((r) => setTimeout(r, 250));
+  }
+}
+
+type StandIn = Awaited<ReturnType<typeof extensionImpostor>>;
+
+/** Pair a stand-in extension with the code `app` is given, and return the Pairing key. */
+async function pairStandIn(app: App, link: StandIn): Promise<string> {
+  link.send({ type: "pair", code: await pairingCode(app) });
+  const paired = (await link.next()) as { type: string; key: string };
+  expect(paired).toMatchObject({ type: "paired", key: expect.any(String) });
+  return paired.key;
+}
+
+/** Leave, and wait until the Daemon knows. */
+async function leave(app: App, link: StandIn): Promise<void> {
+  link.ws.close();
+  await app.waitForBrowser("status", (r) => /extension not connected/.test(r.text));
+}
+
+const channelOf = (link: StandIn) => channelId(link.nonce, link.welcome.nonce);
+
+/** Answer the Daemon's calls as the paired extension does, until the link closes. */
+async function answerCalls(link: StandIn, key: string): Promise<void> {
+  const signer = await Signer.create(key, channelOf(link), "extension");
+  try {
+    for (;;) {
+      const call = (await signer.open(await link.next())) as { id: number };
+      link.send(await signer.seal({ id: call.id, result: { extensionVersion: "stand-in", browserVersion: "0" } }));
+    }
+  } catch {
+    // The link closed.
   }
 }
