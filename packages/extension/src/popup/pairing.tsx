@@ -8,6 +8,7 @@ import { Link, Share2, Unplug } from "lucide-react";
 import type { LinkStatus, PairResult } from "../daemon-link.ts";
 import type { PortResult } from "../daemon-port.ts";
 import { requestDataConsent } from "../data-consent.ts";
+import type { PopupRequest } from "../popup-messages.ts";
 import { ask } from "./background.ts";
 import { Button, Section, State } from "./ui.tsx";
 
@@ -146,26 +147,24 @@ function Port({ status: { port, defaultPort } }: { status: LinkStatus }) {
   // The port in use shows as soon as the link follows a change.
   useEffect(() => setInput(port ? String(port) : ""), [port]);
 
-  async function save(event: React.FormEvent) {
-    event.preventDefault();
-    const result = await ask<PortResult>({ type: "set-port", port: input });
-    setMessage(result.ok ? `Saved port ${result.port}.` : result.reason);
+  async function change(request: PopupRequest, done: string) {
+    const result = await ask<PortResult>(request);
+    setMessage(result.ok ? `${done} ${result.port}.` : result.reason);
     if (result.ok) setInput(String(result.port));
     else field.current?.select();
   }
 
-  async function reset() {
-    const result = await ask<PortResult>({ type: "reset-port" });
-    setMessage(result.ok ? `Back to the default port, ${result.port}.` : result.reason);
-    if (result.ok) setInput(String(result.port));
+  function save(event: React.FormEvent) {
+    event.preventDefault();
+    void change({ type: "set-port", port: input }, "Saved port");
   }
 
   return (
     <>
       <h3>Daemon port</h3>
-      <p className="muted">
-        Change it only if another program uses this port. Set QUICKBROWNFOX_PORT to the same number in your AI app's MCP
-        config.
+      <p>
+        Leave this as it is, unless your AI app says the port is in use. Then give both the same new port: here, and as
+        QUICKBROWNFOX_PORT in the app's MCP config.
       </p>
       <form onSubmit={save}>
         <label htmlFor="port">Port</label>
@@ -181,7 +180,7 @@ function Port({ status: { port, defaultPort } }: { status: LinkStatus }) {
             onChange={(event) => setInput(event.target.value)}
           />
           <Button type="submit">Save port</Button>
-          {port !== defaultPort && <Button onClick={reset}>Use default port ({defaultPort})</Button>}
+          {port !== defaultPort && <Button onClick={() => change({ type: "reset-port" }, "Back to the default port,")}>Use default port ({defaultPort})</Button>}
         </div>
       </form>
       <p role="status">{message}</p>

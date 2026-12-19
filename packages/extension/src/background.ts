@@ -130,7 +130,7 @@ const link = new DaemonLink(handlers, { current: daemonPort, default: defaultPor
 const AUDIT_SHOWN = 100;
 
 /** Once a new port is saved, the link moves there without a restart. */
-const followPort = (result: PortResult): PortResult => {
+const moveLink = (result: PortResult): PortResult => {
   if (result.ok) link.followPort();
   return result;
 };
@@ -148,9 +148,9 @@ browser.runtime.onMessage.addListener((message: PopupRequest, sender) => {
     case "unpair":
       return link.unpair().then(() => ({ ok: true }));
     case "set-port":
-      return choosePort(String(message.port ?? "")).then(followPort);
+      return choosePort(String(message.port ?? "")).then(moveLink);
     case "reset-port":
-      return resetPort().then(followPort);
+      return resetPort().then(moveLink);
     case "consent":
       return consent.view();
     case "allow-read":

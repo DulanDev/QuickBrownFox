@@ -3,20 +3,25 @@
  * popup, else the packaged default. Only the popup changes it: no RPC method
  * does. The host is always 127.0.0.1 (see daemon-link.ts).
  */
-import { DEFAULT_EXTENSION_PORT } from "@quickbrownfox/protocol";
+import { DEFAULT_EXTENSION_PORT, MAX_EXTENSION_PORT, MIN_EXTENSION_PORT } from "@quickbrownfox/protocol";
 
 const STORAGE_KEY = "daemonPort";
-/** Ports below this are the system's: a Daemon run by the user can't count on one. */
-const MIN_PORT = 1024;
-const MAX_PORT = 65535;
+/** The ports in the user's range that Firefox never connects to, as other protocols use them. */
+const BLOCKED_BY_FIREFOX = [
+  1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080,
+];
 
 export type PortResult = { ok: true; port: number } | { ok: false; reason: string };
 
-/** The port `input` names, or undefined unless it is a whole number from 1024 to 65535. */
-export function parsePort(input: string): number | undefined {
+/** The port the user typed, or why the extension can't use it. */
+export function checkPort(input: string): PortResult {
   const digits = input.trim();
   const port = /^\d+$/.test(digits) ? Number(digits) : NaN;
-  return port >= MIN_PORT && port <= MAX_PORT ? port : undefined;
+  if (!(port >= MIN_EXTENSION_PORT && port <= MAX_EXTENSION_PORT)) {
+    return { ok: false, reason: `The port must be a whole number from ${MIN_EXTENSION_PORT} to ${MAX_EXTENSION_PORT}.` };
+  }
+  if (BLOCKED_BY_FIREFOX.includes(port)) return { ok: false, reason: `Firefox blocks port ${port}. Choose another one.` };
+  return { ok: true, port };
 }
 
 /** The port to use now. */
@@ -38,8 +43,9 @@ export async function defaultPort(): Promise<number> {
 
 /** The user saved a port in the popup. A refused one leaves the old one in use. */
 export async function choosePort(input: string): Promise<PortResult> {
-  const port = parsePort(input);
-  if (port === undefined) return { ok: false, reason: `The port must be a whole number from ${MIN_PORT} to ${MAX_PORT}.` };
+  const checked = checkPort(input);
+  if (!checked.ok) return checked;
+  const { port } = checked;
   // The default is kept by storing nothing, so the popup offers the way back only from another port.
   if (port === (await defaultPort())) return resetPort();
   return saving(port, () => browser.storage.local.set({ [STORAGE_KEY]: port }));

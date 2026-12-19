@@ -35,7 +35,7 @@ export interface LinkStatus {
   notice?: string;
 }
 
-/** Which port to connect to. Each is asked again for every attempt. */
+/** The port to connect to, and the default the popup offers as the way back. Both are asked again for every attempt. */
 export interface Ports {
   current(): Promise<number>;
   default(): Promise<number>;
@@ -78,15 +78,20 @@ export class DaemonLink {
   followPort(): void {
     void this.ports.current().then((port) => {
       if (this.status.connection === "connected" && this.status.port === port) return;
-      clearTimeout(this.retry);
-      const old = this.ws;
-      this.ws = undefined;
-      this.drop();
-      old?.close(1000, "port changed");
-      // What the Daemon on the old port said no longer holds.
-      this.update({ connection: "connecting", notice: undefined });
-      void this.connect(FIRST_RETRY_MS);
+      this.reconnect("port changed");
     });
+  }
+
+  /** Connect afresh at once, in place of the current link, attempt or wait for a retry. */
+  private reconnect(why: string): void {
+    clearTimeout(this.retry);
+    const old = this.ws;
+    this.ws = undefined;
+    this.drop();
+    old?.close(1000, why);
+    // What the Daemon said on the old link no longer holds.
+    this.update({ connection: "connecting", notice: undefined });
+    void this.connect(FIRST_RETRY_MS);
   }
 
   getStatus(): LinkStatus {
@@ -120,7 +125,9 @@ export class DaemonLink {
     await browser.storage.local.remove("pairingKey");
     this.update({ paired: false, notice: undefined });
     // Start again as an unpaired link.
-    this.ws?.close(1000, "un-paired");
+    if (this.ws) this.ws.close(1000, "un-paired");
+    // Between two links, as after a port change: an attempt under way may still hold the key.
+    else this.reconnect("un-paired");
   }
 
   private async connect(retryMs: number): Promise<void> {

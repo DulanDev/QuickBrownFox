@@ -174,7 +174,7 @@ The Daemon adds two more:
 The Daemon and the extension meet on one port, 8089 unless you change it, so the two settings must match. Change both if another program already uses that port:
 
 1. Set `QUICKBROWNFOX_PORT` to a free port from 1024 to 65535 in the MCP config of every AI app that uses QuickBrownFox, then restart those apps.
-2. Click the QuickBrownFox button in the Firefox toolbar, type the same number under **Daemon port** and click **Save port**. The extension connects there at once and remembers the port. **Use default port** goes back to 8089.
+2. Click the QuickBrownFox button in the Firefox toolbar, type the same number under **Daemon port** and click **Save port**. The popup refuses the few ports that Firefox itself blocks, such as 6000. The extension connects there at once and remembers the port. **Use default port** goes back to 8089.
 
 All your AI apps share one Daemon, and a running Daemon keeps its port. If one is still running on the old port, stop it first: its process id is the `pid` in `daemon.json`, in the `QUICKBROWNFOX_HOME` folder.
 

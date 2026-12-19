@@ -3,7 +3,13 @@
  * over stdio, makes sure a Daemon is running, and forwards `tools/list` and
  * `tools/call` to it. It holds no state of its own.
  */
-import { DAEMON_METHOD_TIMEOUTS, DaemonMethods, type RpcPeer } from "@quickbrownfox/protocol";
+import {
+  DAEMON_METHOD_TIMEOUTS,
+  DaemonMethods,
+  MAX_EXTENSION_PORT,
+  MIN_EXTENSION_PORT,
+  type RpcPeer,
+} from "@quickbrownfox/protocol";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, InitializeRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
@@ -121,11 +127,13 @@ async function ensureDaemon(): Promise<DaemonInfo> {
     const info = await readDaemonInfo();
     // Another forwarder may have won the race to start one: any live Daemon will do.
     if (info && info.pid !== existing?.pid && (await isDaemonUp(info))) return info;
+    // An old Daemon began to stop just after we looked, and still holds the port: wait for it after all.
+    if (portInUse && info?.draining && isAlive(info.pid)) return ensureDaemon();
   }
   if (portInUse) {
     throw new Error(
       `QuickBrownFox could not start its Daemon: port ${extensionPort()} is already in use. ` +
-        "Set QUICKBROWNFOX_PORT in this App's MCP config to a free port from 1024 to 65535, " +
+        `Set QUICKBROWNFOX_PORT in this App's MCP config to a free port from ${MIN_EXTENSION_PORT} to ${MAX_EXTENSION_PORT}, ` +
         "and the same port in the QuickBrownFox popup in Firefox.",
     );
   }

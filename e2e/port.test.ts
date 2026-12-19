@@ -1,4 +1,8 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:net";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   allowSharingAgain,
@@ -42,6 +46,31 @@ describe("the Daemon's port is in use by another program", () => {
     expect(error?.message).toMatch(/QUICKBROWNFOX_PORT in this App's MCP config/);
     expect(error?.message).toMatch(/same port in the QuickBrownFox popup/);
     expect(Date.now() - started).toBeLessThan(9_000);
+  });
+
+  it("waits for an old Daemon that still holds the port while it stops, instead of blaming another program", async () => {
+    harness = await startHarness();
+    // Stands in for an old Daemon that takes no more Apps, and leaves the port a little later.
+    const old = spawn(
+      process.execPath,
+      ["-e", 'require("net").createServer().listen(+process.argv[1], "127.0.0.1", () => console.log("up"))', String(harness.extensionPort)],
+      { stdio: ["ignore", "pipe", "inherit"] },
+    );
+    try {
+      await once(old.stdout, "data");
+      const info = { port: await freePort(), pid: old.pid, version: "0.0.1", token: "old", extensionPort: harness.extensionPort };
+      const record = (draining: boolean) => writeFile(join(harness!.home, "daemon.json"), JSON.stringify({ ...info, draining }));
+      await record(false);
+
+      const connecting = harness.connectApp("Test App");
+      // It says that it is stopping only once the forwarder has looked.
+      setTimeout(() => void record(true), 1_000);
+      setTimeout(() => old.kill(), 6_000);
+
+      expect((await (await connecting).browser("help")).isError).toBe(false);
+    } finally {
+      old.kill();
+    }
   });
 });
 
