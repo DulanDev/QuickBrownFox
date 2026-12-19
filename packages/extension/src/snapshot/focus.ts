@@ -13,63 +13,90 @@ import { shadowRootOf } from "./rendered.ts";
  * any real focus event followed: the one the page takes to be focused. It can
  * differ from the document's own, which the page may have moved since.
  */
-let told: WeakRef<Element> | undefined;
+let toldFocused: WeakRef<Element> | undefined;
 
 /** Focuses the element, as `focus()` does, and lets the page know. */
 export function moveFocus(element: HTMLElement | SVGElement, options?: FocusOptions): void {
   element.focus(options);
-  tellFocus(element.ownerDocument);
+  // An element that can't have focus leaves it where it was.
+  if ((element.getRootNode() as Document | ShadowRoot).activeElement === element) tellFocus(element.ownerDocument);
+}
+
+/**
+ * Lets the page know if it moved focus itself while it handled an action's
+ * events, as one that ends an edit on Enter does. Only once an action gave an
+ * element focus without the real events: else Firefox sends them itself, or
+ * nothing the agent did has focus.
+ */
+export function followFocus(doc: Document): void {
+  if (toldFocused !== undefined) tellFocus(doc);
 }
 
 /** Sends the page the events for where focus is now, if it moved without them. */
 export function tellFocus(doc: Document): void {
   // The user is in this document: Firefox sent the real events.
   if (doc.hasFocus()) return;
-  const focused = focusedElement(doc);
-  // A frame's element gets no events of its own, nor does the page when nothing in it has focus.
-  const now = focused === doc.body || !(focused instanceof HTMLElement || focused instanceof SVGElement) || holdsFrame(focused) ? null : focused;
-  const before = told?.deref() ?? null;
+  let now = pageFocus(doc);
+  const before = toldFocused?.deref() ?? null;
   if (now === before) return;
   if (before !== null) {
     // While an element loses focus, no other has it yet.
     now?.blur();
     tellBlur(now);
+    // If the page gave focus to another element as it lost it, that one keeps it, as in Firefox.
+    if (pageFocus(doc) === null) now?.focus({ preventScroll: true });
+    now = pageFocus(doc);
   }
   if (now === null) return;
-  now.focus({ preventScroll: true });
-  told = new WeakRef(now);
+  toldFocused = new WeakRef(now);
   // Once the user comes to the tab, Firefox sends real events, and the page goes by those.
   window.addEventListener("focus", forgetOnceReal, true);
-  fire(now, "focus", before);
-  fire(now, "focusin", before);
+  const from = before === now ? null : before;
+  fire(now, "focus", from);
+  fire(now, "focusin", from);
 }
 
-/** Focus went to another frame: the element the page takes to be focused, if any, loses it. */
-export function leaveFocus(doc: Document): void {
-  if (told === undefined || doc.hasFocus()) return;
+/**
+ * The element whose focus the page is told of, if any has it: not the body,
+ * nor a frame's element, which gets no events of its own.
+ */
+function pageFocus(doc: Document): HTMLElement | SVGElement | null {
   const focused = focusedElement(doc);
-  if (focused instanceof HTMLElement || focused instanceof SVGElement) focused.blur();
+  return focused === doc.body || !isFocusable(focused) || holdsFrame(focused) ? null : focused;
+}
+
+/** Focus is about to go to another frame: the element the page takes to be focused, if any, loses it. */
+export function leaveFocus(doc: Document): void {
+  if (toldFocused === undefined || doc.hasFocus()) return;
+  const focused = focusedElement(doc);
+  if (isFocusable(focused)) focused.blur();
   tellBlur(null);
 }
 
 /** Tells the page that the element it takes to be focused lost focus to `to`. One that left the page gets no events. */
 function tellBlur(to: Element | null): void {
-  const from = told?.deref();
-  told = undefined;
+  const from = toldFocused?.deref();
+  toldFocused = undefined;
   if (from === undefined || !from.isConnected) return;
   fire(from, "blur", to);
   fire(from, "focusout", to);
 }
 
 function forgetOnceReal(event: FocusEvent): void {
-  if (event.isTrusted) told = undefined;
+  if (event.isTrusted) toldFocused = undefined;
 }
 
 function fire(element: Element, type: "focus" | "focusin" | "blur" | "focusout", relatedTarget: Element | null): void {
   element.dispatchEvent(new FocusEvent(type, { bubbles: type === "focusin" || type === "focusout", composed: true, view: window, relatedTarget }));
 }
 
-function holdsFrame(element: Element): boolean {
+/** Whether the element is of a kind that has `focus()` and `blur()`. */
+export function isFocusable(element: Element | null): element is HTMLElement | SVGElement {
+  return element instanceof HTMLElement || element instanceof SVGElement;
+}
+
+/** Whether the element holds a frame, whose focus can't be followed from here. */
+export function holdsFrame(element: Element | null): boolean {
   return element instanceof HTMLIFrameElement || element instanceof HTMLFrameElement;
 }
 

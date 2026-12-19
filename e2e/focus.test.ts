@@ -32,8 +32,10 @@ async function output(app: App, line: string): Promise<string> {
   return reply.text.split("\n").slice(1).join("\n");
 }
 
+type Step = [step: string, events: string[]];
+
 /** Each step, and the events the page gets from it in a tab in front, where Firefox sends them itself. */
-const STEPS: [step: string, events: string[]][] = [
+const STEPS: Step[] = [
   ["fill getByLabel('First') one", ["focus first>none @first", "focusin first>none @first", "change first @first"]],
   ["type getByLabel('Second') two", ["blur first>second @body", "focusout first>second @body", "focus second>first @second", "focusin second>first @second", "change second @second"]],
   ["press Tab", ["blur second>third @body", "focusout second>third @body", "focus third>second @third", "focusin third>second @third"]],
@@ -46,28 +48,50 @@ const STEPS: [step: string, events: string[]][] = [
   ["fill getByLabel('First') again", ["blur inner-two>none @body", "focusout inner-two>none @body", "focus first>none @first", "focusin first>none @first", "change first @first"]],
 ];
 
-describe("focus events", () => {
-  it("in a background tab are those of a tab in front, where each comes once", async () => {
-    const { app, firefox, url } = await onPage("page.html");
-    const run = async () => {
-      const seen: [string, string[]][] = [];
-      let before = 0;
-      for (const [step] of STEPS) {
-        await output(app, step);
-        const lines = (await output(app, "get text #log")).split("\n").filter((line) => line !== "" && line !== "(empty)");
-        seen.push([step, lines.slice(before)]);
-        before = lines.length;
-      }
-      return seen;
-    };
+/** The same, where the page ends an edit on Enter by taking focus off the field, then submits. */
+const ENTER_STEPS: Step[] = [
+  ["type getByLabel('New name') c", ["focus new-name>none @new-name", "focusin new-name>none @new-name", "change new-name @new-name"]],
+  ["press getByLabel('New name') Enter", ["blur new-name>none @body", "focusout new-name>none @body", "submit"]],
+  ["fill getByLabel('Next') a", ["focus next>none @next", "focusin next>none @next", "change next @next"]],
+];
 
-    const background = await run();
+/** What the page gets when its own handlers move focus, and how often. After the @, the element that has it. */
+const HANDLED: [event: string, times: number][] = [
+  ["blur code>next @body", 1],
+  // When it is filled first, and when it takes focus back.
+  ["focus code>none @code", 2],
+  ["change next @code", 1],
+  ["blur digit-one>digit-two @body", 1],
+  ["focus digit-two>digit-one @digit-two", 1],
+];
+
+/** Runs the steps, and gives each with the events the page recorded for it. */
+async function record(app: App, steps: Step[]): Promise<Step[]> {
+  const seen: Step[] = [];
+  let before = 0;
+  for (const [step] of steps) {
+    await output(app, step);
+    const lines = (await output(app, "get text #log")).split("\n").filter((line) => line !== "" && line !== "(empty)");
+    seen.push([step, lines.slice(before)]);
+    before = lines.length;
+  }
+  return seen;
+}
+
+describe("focus events", () => {
+  it.each([
+    ["page.html", STEPS],
+    ["handlers.html", ENTER_STEPS],
+  ])("in a background tab are those of a tab in front, where each comes once: %s", async (page, steps) => {
+    const { app, firefox, url } = await onPage(page);
+
+    const background = await record(app, steps);
     await output(app, `goto ${url}`);
     await firefox.showTab(url);
-    const front = await run();
+    const front = await record(app, steps);
 
-    expect(front).toEqual(STEPS);
-    expect(background).toEqual(STEPS);
+    expect(front).toEqual(steps);
+    expect(background).toEqual(steps);
   });
 
   it("let a page in a background tab check, format and save each field once, when the agent leaves it", async () => {
@@ -109,5 +133,21 @@ describe("focus events", () => {
     // The page opens a search box and moves focus into it.
     await output(app, "click getByRole('button', {name: 'Find'})");
     expect(await output(app, "get text #suggestions")).toBe("suggestions: cats, dogs");
+  });
+
+  it("leave focus where the page's own handlers put it, in a background tab as in front", async () => {
+    const { app, firefox, url } = await onPage("handlers.html");
+
+    for (const place of ["background", "front"]) {
+      await output(app, `goto ${url}`);
+      if (place === "front") await firefox.showTab(url);
+
+      // Code takes focus back while it holds too little; a full Digit one passes it on.
+      await output(app, "fill getByLabel('Code') 12\nfill getByLabel('Next') a\nfill getByLabel('Code') 1234\nfill getByLabel('Digit one') 1");
+      const log = (await output(app, "get text #log")).split("\n");
+      for (const [event, times] of HANDLED) {
+        expect(log.filter((line) => line === event), `${event}, ${place}`).toHaveLength(times);
+      }
+    }
   });
 });

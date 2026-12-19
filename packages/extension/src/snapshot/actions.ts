@@ -12,7 +12,7 @@ import type { ScrollDirection, ScrollResult, UploadFile } from "@quickbrownfox/p
 import { computeAccessibleName } from "dom-accessibility-api";
 import { characterKey, parseKey } from "@quickbrownfox/protocol";
 import { caretToEnd, editingHost, isFormatted, replaceEditorText, replaceFieldText, textField, type TextField } from "./editing.ts";
-import { focusedElement, moveFocus, tellFocus } from "./focus.ts";
+import { focusedElement, followFocus, holdsFrame, isFocusable, moveFocus, tellFocus } from "./focus.ts";
 import { ENTER, pressKey, type NotSubmitted } from "./keyboard.ts";
 import { renderedElements, shadowRootOf } from "./rendered.ts";
 
@@ -193,7 +193,13 @@ const POINTER = { click, dblclick, hover } as const;
  * `hover` need it enabled. A click, check or uncheck goes through a custom
  * checkbox's label when its input is hidden. Undefined once done.
  */
-export function perform(element: Element, spec: ActionSpec): ActionFailure | undefined | Promise<ActionFailure | undefined> {
+export async function perform(element: Element, spec: ActionSpec): Promise<ActionFailure | undefined> {
+  const failed = await act(element, spec);
+  followFocus(element.ownerDocument);
+  return failed;
+}
+
+function act(element: Element, spec: ActionSpec): ActionFailure | undefined | Promise<ActionFailure | undefined> {
   switch (spec.action) {
     case "click":
     case "dblclick":
@@ -316,9 +322,11 @@ export function pressFocused(doc: Document, key: string): ActionFailure | undefi
   // It may have had focus since the page loaded.
   tellFocus(doc);
   const focused = focusedElement(doc);
-  if (focused instanceof HTMLIFrameElement || focused instanceof HTMLFrameElement) return { failed: "focus-in-frame" };
+  if (holdsFrame(focused)) return { failed: "focus-in-frame" };
   const element = focused ?? doc.body ?? doc.documentElement;
-  return pressKey(editingHost(element) ?? element, press, { enterSubmits: false });
+  const failed = pressKey(editingHost(element) ?? element, press, { enterSubmits: false });
+  followFocus(doc);
+  return failed;
 }
 
 /** The field or editor the element is, or why it is none. */
@@ -331,7 +339,7 @@ function editableOf(element: Element): { field?: TextField; host?: HTMLElement }
 
 /** Focuses the element, and lets the page know if it doesn't yet. True if the element didn't have focus. */
 function focusField(element: Element): boolean {
-  if (!(element instanceof HTMLElement || element instanceof SVGElement)) return false;
+  if (!isFocusable(element)) return false;
   const had = element.ownerDocument.activeElement === element;
   moveFocus(element, { preventScroll: true });
   return !had;
@@ -485,8 +493,6 @@ function press(element: Element, point: Point, detail: number): void {
   firePointer(element, "pointerup", point, 0);
   if (pointerDown) fireMouse(element, "mouseup", point, 0, detail);
   fireMouse(element, "click", point, 0, detail);
-  // The page may have moved focus itself, as into a dialog it opened.
-  tellFocus(element.ownerDocument);
 }
 
 /** The elements a click focuses: those a user's mousedown would. */
@@ -650,7 +656,7 @@ function composedAncestry(element: Element): Element[] {
 /** Focus moves to the element, or the nearest ancestor that takes focus, as a mousedown would move it. */
 function focusFrom(element: Element): void {
   const target = element.closest(FOCUSABLE);
-  if (target instanceof HTMLElement || target instanceof SVGElement) moveFocus(target, { preventScroll: true });
+  if (isFocusable(target)) moveFocus(target, { preventScroll: true });
 }
 
 /** `mouseenter`, `mouseleave` and their pointer kin neither bubble nor cross shadow boundaries; every other event does. */

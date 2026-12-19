@@ -6,7 +6,7 @@
  */
 import { parseKey, type KeyPress } from "@quickbrownfox/protocol";
 import { isVisible } from "./actions.ts";
-import { focusedElement, moveFocus, tellFocus } from "./focus.ts";
+import { focusedElement, followFocus, moveFocus } from "./focus.ts";
 import { renderedElements } from "./rendered.ts";
 import { deleteAtCaret, editingHost, insertAtCaret, moveCaret, selectAll, textField } from "./editing.ts";
 
@@ -56,14 +56,14 @@ export function pressKey(element: Element, press: KeyPress, options: PressOption
     const charCode = press.key === "Enter" ? 13 : press.key.codePointAt(0)!;
     proceed = element.dispatchEvent(new KeyboardEvent("keypress", { ...init, keyCode: charCode, which: charCode, charCode }));
   }
+  // Before the key's own action: a field checked when it loses focus is checked before its form is submitted.
+  followFocus(doc);
   const failed = proceed ? defaultAction(element, press, options) : undefined;
   // A key that moved focus is released over the element that has it now.
   const focused = focusedElement(doc);
   const released = focused !== null && focused !== doc.body ? focused : element;
   released.dispatchEvent(new KeyboardEvent("keyup", init));
   if (proceed && press.key === " " && !press.ctrl && !press.meta && !press.alt && activatesOnSpace(element)) (element as HTMLElement).click();
-  // The page may have moved focus itself, as one that ends an edit on Enter does.
-  tellFocus(doc);
   return failed;
 }
 
