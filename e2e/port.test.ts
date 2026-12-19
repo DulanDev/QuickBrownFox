@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { writeFile } from "node:fs/promises";
+import { rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:net";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -53,6 +53,8 @@ describe("the extension connects while the Daemon is still starting", () => {
     const connecting = connectAsExtension(harness.extensionPort);
     await Promise.race([connecting, new Promise((resolve) => setTimeout(resolve, 2_000))]);
     await writeFile(pairing, "{}");
+    // The Daemon looks at the file again when an extension connects, and would wait on the pipe once more.
+    await rm(pairing);
     const extension = await connecting;
     try {
       extension.send(JSON.stringify({ type: "hello", profileId: "test-profile", nonce: "00".repeat(16), hasKey: false }));
