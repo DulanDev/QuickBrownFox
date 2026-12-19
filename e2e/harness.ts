@@ -23,6 +23,7 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const CLI = join(root, "packages/daemon/dist/cli.js");
 const EXTENSION_DIST = join(root, "packages/extension/dist");
 const FIXTURES = join(root, "e2e/fixtures");
+const ADD_ONS = join(root, "e2e/add-ons");
 
 export interface BrowserReply {
   text: string;
@@ -85,6 +86,11 @@ export interface Firefox {
    * as it does for an add-on from the store: the harness otherwise keeps it (see launchFirefox).
    */
   reinstallExtension(): Promise<void>;
+  /**
+   * Install one of our own test add-ons (a folder of `e2e/add-ons/`) next to the
+   * extension, as a user who has other add-ons does.
+   */
+  installAddOn(name: string): Promise<void>;
   /** Open a window in front of the others, normal or private, as a user does. */
   openWindow(kind: "normal" | "private"): Promise<void>;
   /** Click the link with this text in the tab in front, with a real mouse click, as a user does. */
@@ -317,6 +323,18 @@ export async function startHarness(): Promise<Harness> {
             args: [ADDON_ID, sourceDir],
           });
           if (failure !== null) throw new Error(`could not reinstall the extension: ${failure}`);
+        },
+        async installAddOn(name) {
+          const { value: failure } = await marionette.send<{ value: string | null }>("WebDriver:ExecuteAsyncScript", {
+            script: `const done = arguments[arguments.length - 1];
+              (async () => {
+                const { AddonManager } = ChromeUtils.importESModule("resource://gre/modules/AddonManager.sys.mjs");
+                const { FileUtils } = ChromeUtils.importESModule("resource://gre/modules/FileUtils.sys.mjs");
+                await AddonManager.installTemporaryAddon(new FileUtils.File(arguments[0]));
+              })().then(() => done(null), (error) => done(String(error)));`,
+            args: [join(ADD_ONS, name)],
+          });
+          if (failure !== null) throw new Error(`could not install the add-on ${name}: ${failure}`);
         },
         async openWindow(kind) {
           const isPrivate = kind === "private";
