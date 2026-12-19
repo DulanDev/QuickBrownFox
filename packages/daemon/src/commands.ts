@@ -5,6 +5,7 @@
  */
 import {
   ACTION_LOAD_WAIT_MS,
+  CONSENT_WAIT_MS,
   ErrorCodes,
   ExtensionMethods,
   MAX_CALL_MS,
@@ -52,6 +53,8 @@ import {
   MAX_EVAL_WAIT_MS,
   MAX_EVAL_RESULT_CHARS,
   type EvalResult,
+  type ConsentWaitParams,
+  WAITS_FOR_CONSENT,
 } from "@quickbrownfox/protocol";
 import { ParseError, unknownCommand, type CommandShape, type FlagSpec, type ParsedCommand } from "./parse.ts";
 import type { Session } from "./session.ts";
@@ -70,6 +73,8 @@ export interface EngineContext {
   extensionPort: number;
   /** The Session making the call. */
   session: Session;
+  /** When the call's steps stop waiting for the user's consent (ADR 0011). Unset: they never wait. */
+  consentDeadline?: number;
 }
 
 export interface RunContext {
@@ -176,6 +181,7 @@ const DIALOGS_HELP =
 const OVERVIEW = [
   "Send one command per line. Steps run in order, and the call stops at the first error.",
   `A call starts no new step after ${MAX_CALL_MS / 60_000} minutes: send long work in several calls.`,
+  `On a Site the user has not allowed, a step waits up to ${CONSENT_WAIT_MS / 1000} s for their answer in the QuickBrownFox popup.`,
   'Quote arguments that contain spaces: "a b". Flags look like --name or -x.',
   "Run `help <command>` for a command's usage, and `help targets` for the ways to name an element.",
 ];
@@ -1205,8 +1211,11 @@ function describePage(page: TabInfo): string {
 export async function callTab<T>(engine: EngineContext, method: string, params: Record<string, unknown>): Promise<T> {
   const extension = engine.extension();
   if (!extension) throw notConnected(engine);
+  const { consentDeadline } = engine;
+  const wait: ConsentWaitParams =
+    consentDeadline !== undefined && WAITS_FOR_CONSENT.has(method) ? { consentWaitMs: Math.max(0, consentDeadline - Date.now()) } : {};
   try {
-    return await extension.call<T>(method, { session: engine.session.ref, ...params });
+    return await extension.call<T>(method, { session: engine.session.ref, ...wait, ...params });
   } catch (error) {
     if (error instanceof RpcError && error.code === "NOT_CONNECTED") throw notConnected(engine);
     // The current tab is gone: the next goto opens a new one. A tab that is not an agent tab stays

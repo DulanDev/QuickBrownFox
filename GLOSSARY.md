@@ -73,6 +73,10 @@ _Avoid_: global consent, allow all
 The user's per-site permission for agents to act on pages on that site: click, type, fill and so on. It implies Read consent. It lasts until revoked, or only for one Session if the user chooses so.
 _Avoid_: write consent, action permission
 
+**Consent request**:
+What a step becomes when it lacks Read or Interact consent: the popup shows it, with Allow and Deny, and the badge counts it. The step waits for the answer for a limited time, unless the user turned waiting off (ADR 0011). The request stays after the step has given up.
+_Avoid_: prompt, permission dialog
+
 **Blocked site**:
 A Site the user has ruled out: consent for it can never be granted.
 _Avoid_: deny list entry, blacklist

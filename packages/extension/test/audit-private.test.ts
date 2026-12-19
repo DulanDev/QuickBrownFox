@@ -158,3 +158,16 @@ describe("AuditLog: private windows", () => {
     expect((await log.latest(100)).total).toBe(10_000);
   });
 });
+
+it("logs a call that waited for consent once, under the Site its last run was about", async () => {
+  const { call, log, state } = firefox();
+  const params = { session, tabId: NORMAL };
+  await call("page.text", params, async () => ({}));
+  await log.audited("page.text", async () => {
+    state.tabs.set(NORMAL, { url: "https://www.moved.test/", incognito: false });
+    await log.runsAgain(params);
+    return {};
+  })(params);
+  await vi.waitFor(async () => expect((await log.latest(100)).total).toBe(2));
+  expect((await log.latest(100)).entries.map((e) => e.site)).toEqual(["moved.test", "normal.test"]);
+});

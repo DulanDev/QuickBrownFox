@@ -3,8 +3,8 @@
  * except a "This session" Interact grant, which lasts only as long as its Session),
  * the requests agents are waiting on (shown on the toolbar badge and in the
  * popup until the user allows or denies them), the Blocked sites, for
- * which consent can never be granted (kept in storage until unblocked), and
- * the Read any site switch (ADR 0005).
+ * which consent can never be granted (kept in storage until unblocked), the
+ * Read any site switch (ADR 0005), and whether steps wait for the user (ADR 0011).
  */
 import { siteOfInput, type ConsentLevel, type Grant, type PolicyState, type SessionOwner } from "./policy.ts";
 
@@ -20,6 +20,26 @@ export interface PendingRequest {
 /** How long an Interact grant lasts: until revoked, or only for the Sessions that asked. */
 export type InteractDuration = "always" | "session";
 
+/**
+ * What became of a request, as a step that waits on it needs it: the user said
+ * no ("denied"); or the policy may say otherwise now, so ask it again
+ * ("changed"); or nothing may come of the step any more ("over").
+ */
+export type ConsentAnswer = "denied" | "changed" | "over";
+
+/** One Session's request for consent. `answer` settles once, and never fails. */
+export interface AskedConsent {
+  site: string;
+  level: ConsentLevel;
+  answer: Promise<ConsentAnswer>;
+}
+
+/** A Session's wait on a pending request, which `settle` ends. */
+interface Wait {
+  asked: AskedConsent;
+  settle(answer: ConsentAnswer): void;
+}
+
 /** A pending request, as the Consent keeps it. */
 interface Pending {
   site: string;
@@ -28,6 +48,8 @@ interface Pending {
   apps: Set<string>;
   /** The live Sessions that asked, by id: their Apps. */
   sessions: Map<string, string>;
+  /** What the steps of each Session wait on, by its id, until it is answered. */
+  waits: Map<string, Wait>;
 }
 
 /**
@@ -44,6 +66,8 @@ export interface ConsentView {
   grants: Grant[];
   blocked: string[];
   readAnySite: ReadAnySite;
+  /** A step without consent waits for the user's answer, rather than fail at once. */
+  waits: boolean;
 }
 
 /** The outcome of blocking what the user typed: the Site it was reduced to, or why it has none. */
@@ -52,11 +76,13 @@ export type BlockResult = { ok: true; site: string } | { ok: false; reason: stri
 const GRANTS_KEY = "grants";
 const BLOCKED_KEY = "blocked";
 const READ_ANY_SITE_KEY = "readAnySite";
+const WAITS_KEY = "waitForConsent";
 
 export class Consent {
   private grants: Grant[] = [];
   private blocked: string[] = [];
   private readAnySite: ReadAnySite = "off";
+  private waits = true;
   /** By `pendingKey`: one request per Site and level. */
   private readonly pending = new Map<string, Pending>();
   private readonly loaded: Promise<void>;
@@ -89,7 +115,21 @@ export class Consent {
       grants: [...this.grants],
       blocked: [...this.blocked],
       readAnySite: this.readAnySite,
+      waits: this.waits,
     };
+  }
+
+  /** Whether a step without consent waits for the user. Only the popup changes it. */
+  async stepsWait(): Promise<boolean> {
+    await this.loaded;
+    return this.waits;
+  }
+
+  async setWaits(on: boolean): Promise<void> {
+    await this.loaded;
+    this.waits = on;
+    await this.save();
+    await this.changed();
   }
 
   /**
@@ -99,33 +139,54 @@ export class Consent {
   async setReadAnySite(mode: ReadAnySite): Promise<void> {
     await this.loaded;
     this.readAnySite = mode;
-    if (mode !== "off") for (const [key, p] of this.pending) if (p.level === "read") this.pending.delete(key);
+    if (mode !== "off") for (const [key, p] of this.pending) if (p.level === "read") this.drop(key, "changed");
     await this.save();
     await this.changed();
   }
 
-  /** An agent's Session needs `level` consent for `site`: show it to the user. */
-  async request(site: string, level: ConsentLevel, session: SessionOwner): Promise<void> {
+  /**
+   * An agent's Session needs `level` consent for `site`: show it to the user.
+   * Gives the request, whose answer a step may wait for, or undefined if there is nothing to ask.
+   */
+  async request(site: string, level: ConsentLevel, session: SessionOwner): Promise<AskedConsent | undefined> {
     await this.loaded;
-    // The user may have blocked the Site since the policy refused the call: then there is nothing to ask.
-    if (this.blocked.includes(site)) return;
+    // The user may have blocked the Site since the policy refused the call.
+    if (this.blocked.includes(site)) return undefined;
     const key = pendingKey(site, level);
-    const pending = this.pending.get(key) ?? { site, level, apps: new Set<string>(), sessions: new Map<string, string>() };
+    const pending = this.pending.get(key) ?? { site, level, apps: new Set(), sessions: new Map(), waits: new Map() };
     pending.apps.add(session.app);
     pending.sessions.set(session.id, session.app);
     this.pending.set(key, pending);
+    // Made before the popup hears of the request, so that no answer is missed.
+    const wait = pending.waits.get(session.id) ?? newWait(site, level);
+    pending.waits.set(session.id, wait);
     await this.changed();
+    return wait.asked;
+  }
+
+  /**
+   * End every wait: "over" when the user pressed Stop, "changed" when the policy
+   * would now refuse for another reason. The requests stay, for the user to answer.
+   */
+  endWaits(answer: "over" | "changed"): void {
+    for (const pending of this.pending.values()) settleWaits(pending, answer);
+  }
+
+  /** The request is answered, or can't be any more: take it away, and tell the steps that wait on it. */
+  private drop(key: string, answer: ConsentAnswer): void {
+    const pending = this.pending.get(key);
+    this.pending.delete(key);
+    if (pending) settleWaits(pending, answer);
   }
 
   async allowRead(site: string): Promise<void> {
     await this.loaded;
-    this.pending.delete(pendingKey(site, "read"));
     // A request shown before the user blocked its Site can never be allowed.
-    if (this.blocked.includes(site)) return this.changed();
-    if (!this.grants.some((g) => g.site === site && g.level === "read")) {
-      this.grants.push({ site, level: "read" });
-      await this.save();
-    }
+    const grant = !this.blocked.includes(site) && !this.grants.some((g) => g.site === site && g.level === "read");
+    if (grant) this.grants.push({ site, level: "read" });
+    // After the grant, which a step that waits then finds.
+    this.drop(pendingKey(site, "read"), "changed");
+    if (grant) await this.save();
     await this.changed();
   }
 
@@ -142,12 +203,15 @@ export class Consent {
   async allowInteract(site: string, duration: InteractDuration, shown: readonly string[] = []): Promise<void> {
     await this.loaded;
     const keys = [pendingKey(site, "read"), pendingKey(site, "interact")];
-    if (duration === "always" || this.blocked.includes(site)) for (const key of keys) this.pending.delete(key);
-    if (this.blocked.includes(site)) return this.changed();
+    if (this.blocked.includes(site)) {
+      for (const key of keys) this.drop(key, "changed");
+      return this.changed();
+    }
     if (duration === "always") {
       // "Always" covers every Session: it replaces the Site's "This session" grants.
       this.grants = this.grants.filter((g) => !isInteractGrant(g, site));
       this.grants.push({ site, level: "interact" });
+      for (const key of keys) this.drop(key, "changed");
     } else {
       for (const id of shown) this.allowSession(site, id, keys);
     }
@@ -161,17 +225,19 @@ export class Consent {
       const request = this.pending.get(key);
       const app = request?.sessions.get(id);
       if (!request || app === undefined) continue;
+      if (!this.grants.some((g) => isInteractGrant(g, site) && g.session?.id === id)) {
+        this.grants.push({ site, level: "interact", session: { id, app } });
+      }
       request.sessions.delete(id);
+      settleWait(request, id, "changed");
       if (request.sessions.size === 0) this.pending.delete(key);
-      if (this.grants.some((g) => isInteractGrant(g, site) && g.session?.id === id)) continue;
-      this.grants.push({ site, level: "interact", session: { id, app } });
     }
   }
 
-  /** Drop the request. The agent's next attempt asks again. */
+  /** Drop the request: a step that waits on it fails. The agent's next attempt asks again. */
   async deny(site: string, level: ConsentLevel = "read"): Promise<void> {
     await this.loaded;
-    this.pending.delete(pendingKey(site, level));
+    this.drop(pendingKey(site, level), "denied");
     await this.changed();
   }
 
@@ -200,6 +266,7 @@ export class Consent {
     let waited = false;
     for (const [key, p] of this.pending) {
       if (!p.sessions.delete(id)) continue;
+      settleWait(p, id, "over");
       waited = true;
       if (p.level === "interact" && p.sessions.size === 0) this.pending.delete(key);
     }
@@ -215,6 +282,7 @@ export class Consent {
     this.grants = this.grants.filter((g) => g.level !== "interact" || g.session === undefined);
     for (const [key, p] of this.pending) {
       p.sessions.clear();
+      settleWaits(p, "over");
       if (p.level === "interact") this.pending.delete(key);
     }
     if (waited || this.grants.length !== before) await this.changed();
@@ -229,10 +297,11 @@ export class Consent {
     const typed = siteOfInput(input);
     if ("error" in typed) return { ok: false, reason: typed.error };
     const { site } = typed;
-    this.pending.delete(pendingKey(site, "read"));
-    this.pending.delete(pendingKey(site, "interact"));
     if (!this.blocked.includes(site)) this.blocked.push(site);
     this.grants = this.grants.filter((g) => g.site !== site);
+    // A step that waits asks the policy again, which says that the Site is blocked.
+    this.drop(pendingKey(site, "read"), "changed");
+    this.drop(pendingKey(site, "interact"), "changed");
     await this.save();
     await this.changed();
     return { ok: true, site };
@@ -250,7 +319,8 @@ export class Consent {
       [GRANTS_KEY]: stored,
       [BLOCKED_KEY]: blocked,
       [READ_ANY_SITE_KEY]: readAnySite,
-    } = await browser.storage.local.get([GRANTS_KEY, BLOCKED_KEY, READ_ANY_SITE_KEY]);
+      [WAITS_KEY]: waits,
+    } = await browser.storage.local.get([GRANTS_KEY, BLOCKED_KEY, READ_ANY_SITE_KEY, WAITS_KEY]);
     // Only grants that last are stored: a "This session" grant never outlives its Session.
     this.grants = Array.isArray(stored)
       ? stored
@@ -259,6 +329,7 @@ export class Consent {
       : [];
     this.blocked = Array.isArray(blocked) ? blocked.filter((s): s is string => typeof s === "string") : [];
     this.readAnySite = readAnySite === "always" ? "always" : "off";
+    this.waits = waits !== false;
   }
 
   private async save(): Promise<void> {
@@ -269,6 +340,7 @@ export class Consent {
       // "Until Firefox closes" must not outlive this background page, so it is stored as "off".
       // "off" is stored, not removed: Firefox's `remove` can resolve before the change is on disk.
       [READ_ANY_SITE_KEY]: this.readAnySite === "always" ? "always" : "off",
+      [WAITS_KEY]: this.waits,
     });
   }
 
@@ -299,4 +371,20 @@ function isInteractGrant(grant: Grant, site: string): grant is Extract<Grant, { 
 
 function pendingKey(site: string, level: ConsentLevel): string {
   return `${level} ${site}`;
+}
+
+function newWait(site: string, level: ConsentLevel): Wait {
+  let settle!: (answer: ConsentAnswer) => void;
+  const answer = new Promise<ConsentAnswer>((resolve) => (settle = resolve));
+  return { asked: { site, level, answer }, settle };
+}
+
+/** Tell the steps of the Session `id` that wait on the request what became of it. Its next request waits afresh. */
+function settleWait(pending: Pending, id: string, answer: ConsentAnswer): void {
+  pending.waits.get(id)?.settle(answer);
+  pending.waits.delete(id);
+}
+
+function settleWaits(pending: Pending, answer: ConsentAnswer): void {
+  for (const id of [...pending.waits.keys()]) settleWait(pending, id, answer);
 }

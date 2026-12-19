@@ -2,7 +2,7 @@
  * The Daemon: one per user. It owns the extension link and the command engine,
  * and serves the thin forwarders of every App.
  */
-import { DaemonMethods, ExtensionMethods, METHOD_TIMEOUTS } from "@quickbrownfox/protocol";
+import { CONSENT_WAIT_MS, DaemonMethods, ExtensionMethods, METHOD_TIMEOUTS } from "@quickbrownfox/protocol";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
@@ -87,7 +87,7 @@ export async function runDaemon(): Promise<void> {
         [DaemonMethods.callTool]: async ({ name, arguments: args }: { name: string; arguments?: Record<string, unknown> }) => {
           running(1);
           try {
-            return await callTool(context, name, args);
+            return await callTool({ ...context, consentDeadline: Date.now() + CONSENT_WAIT_MS }, name, args);
           } finally {
             running(-1);
             // After the reply is sent.

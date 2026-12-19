@@ -32,6 +32,7 @@ The extension applies these whatever the daemon asks:
 - Every agent call needs the user's data consent, which Firefox asks for when they pair: the manifest lists `browsingActivity` and `websiteContent` as optional data (see `docs/adr/0007-data-consent-when-pairing.md`).
 - Reading and interacting with a site need the user's per-site consent, at two levels: Read and Interact. The user may instead turn on Read any site in the popup, which never covers Blocked sites (see `docs/adr/0005-read-any-site.md`). Only the user widens consent, in the popup: nothing an agent or the Daemon sends can.
 - Agents interact only in agent tabs. They may read the user's own tabs, but never act on them (see `docs/adr/0002-agents-interact-only-in-agent-tabs.md`).
+- A step without the needed consent waits for the user's answer for a limited time, unless they turned waiting off in the popup, and then asks the policy again before it runs (see `docs/adr/0011-a-step-waits-for-consent.md`).
 - The Stop button halts every session.
 - Every call is written to the audit log with the session that made it. Calls in private windows are logged in memory only, until Firefox or the extension restarts: never write them to storage. If it is not known whether a call was in a private window, do not save it.
 - Output never echoes typed text, and it is capped.
@@ -49,6 +50,7 @@ The extension applies these whatever the daemon asks:
 - `e2e/setup.test.ts` runs the built `setup` command with a temporary home and fake App commands alone on `PATH`, so it never reaches the real Apps or their configs. It needs `python3`, whose `pty` module gives the command a terminal to ask in.
 - Where the user acts in the popup (typing the Pairing code, un-pairing), the harness acts as the user through **Marionette**, Firefox's built-in remote protocol, with our own small client in `e2e/marionette.ts`. `e2e/popup.ts` clicks the toolbar button, reads the popup's text, and clicks and types with trusted mouse and key events. Find fields by their label and buttons by their name, as a user would.
   - Firefox's remote protocols can't see extension pages (bug 1755014), so the harness works from the browser's chrome window. For that it launches Firefox with `MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1` and the pref `extensions.webextensions.remote` set to false. These settings exist only in tests.
+  - `pairThroughPopup` also presses Don't wait in the popup, so that a step without consent fails at once. Pass `{ stepsWait: true }` for tests of the wait itself, and answer its request: each wait without an answer takes 45 s.
   - Never add a test-only channel (a message, page or pref) to the shipped extension.
 
 ## Agent skills
