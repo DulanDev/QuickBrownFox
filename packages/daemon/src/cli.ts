@@ -1,5 +1,6 @@
-import { runDaemon } from "./daemon.ts";
+import { PortInUseError, runDaemon } from "./daemon.ts";
 import { runForwarder } from "./forwarder.ts";
+import { PORT_IN_USE_EXIT_CODE } from "./home.ts";
 import { runSetup } from "./setup.ts";
 
 const [command] = process.argv.slice(2);
@@ -25,5 +26,5 @@ function chooseMain(): () => Promise<void> {
 
 chooseMain()().catch((error: unknown) => {
   console.error(error instanceof Error ? error.message : error);
-  process.exit(1);
+  process.exit(error instanceof PortInUseError ? PORT_IN_USE_EXIT_CODE : 1);
 });

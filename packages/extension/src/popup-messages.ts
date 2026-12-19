@@ -7,6 +7,9 @@ export type PopupRequest =
   | { type: "status" }
   | { type: "pair"; code: string }
   | { type: "unpair" }
+  /** The user saved this port, as typed. The background page checks it. */
+  | { type: "set-port"; port: string }
+  | { type: "reset-port" }
   | { type: "consent" }
   | { type: "allow-read"; site: string }
   | { type: "allow-interact"; site: string; duration: InteractDuration }

@@ -27,13 +27,13 @@ AI app ─stdio─▶ thin MCP process ─ws─▶ daemon (one per user)
 
 The extension applies these whatever the daemon asks:
 
-- It talks only to the Daemon it was paired with. Pairing finishes only through the code the user types into its popup, and after Pairing it refuses any message that is not correctly signed.
+- It talks only to the Daemon it was paired with, on `127.0.0.1`. Only the user changes the port, in the popup. Pairing finishes only through the code the user types into its popup, and after Pairing it refuses any message that is not correctly signed.
 - It acts only on `http(s)` pages, plus `about:blank` for new agent tabs. It never acts on `about:` pages, `moz-extension:` pages or the add-ons store.
 - Every agent call needs the user's data consent, which Firefox asks for when they pair: the manifest lists `browsingActivity` and `websiteContent` as optional data (see `docs/adr/0007-data-consent-when-pairing.md`).
 - Reading and interacting with a site need the user's per-site consent, at two levels: Read and Interact. The user may instead turn on Read any site in the popup, which never covers Blocked sites (see `docs/adr/0005-read-any-site.md`). Only the user widens consent, in the popup: nothing an agent or the Daemon sends can.
 - Agents interact only in agent tabs. They may read the user's own tabs, but never act on them (see `docs/adr/0002-agents-interact-only-in-agent-tabs.md`).
 - The Stop button halts every session.
-- Every call is written to the audit log with the session that made it.
+- Every call is written to the audit log with the session that made it. Calls in private windows are logged in memory only, until Firefox or the extension restarts: never write them to storage. If it is not known whether a call was in a private window, do not save it.
 - Output never echoes typed text, and it is capped.
 - `eval` stays off until the user turns it on.
 
