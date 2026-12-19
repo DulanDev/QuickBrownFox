@@ -44,7 +44,10 @@ const consent = new Consent(
 );
 const tabs = new AgentTabs(consent);
 const network = new NetworkCapture();
-const audit = new AuditLog(() => notifyPopup({ type: "audit-changed" }));
+const audit = new AuditLog(
+  () => notifyPopup({ type: "audit-changed" }),
+  (params) => tabs.gotoIsPrivate(params),
+);
 const hooks = new PageHooks((tabId, frameId, url) => tabs.frameAccess(tabId, frameId, url));
 const dialogs = new Dialogs(hooks, (params) => tabs.requireInteract(params));
 // Only the popup turns eval on or off: no agent call does.

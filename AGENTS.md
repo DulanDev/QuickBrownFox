@@ -33,7 +33,7 @@ The extension applies these whatever the daemon asks:
 - Reading and interacting with a site need the user's per-site consent, at two levels: Read and Interact. The user may instead turn on Read any site in the popup, which never covers Blocked sites (see `docs/adr/0005-read-any-site.md`). Only the user widens consent, in the popup: nothing an agent or the Daemon sends can.
 - Agents interact only in agent tabs. They may read the user's own tabs, but never act on them (see `docs/adr/0002-agents-interact-only-in-agent-tabs.md`).
 - The Stop button halts every session.
-- Every call is written to the audit log with the session that made it.
+- Every call is written to the audit log with the session that made it. Calls in private windows are logged in memory only, until Firefox or the extension restarts: never write them to storage. If it is not known whether a call was in a private window, do not save it.
 - Output never echoes typed text, and it is capped.
 - `eval` stays off until the user turns it on.
 

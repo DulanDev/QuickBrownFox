@@ -154,7 +154,7 @@ The extension enforces these rules, whatever the Daemon or an agent asks:
 - **Agent tabs.** Agents open their own tabs, in a tab group named after the AI app. They may read your own tabs, with consent, but never act on them.
 - **Scripts.** `eval` is off until you turn it on in the popup.
 - **Off-limits pages.** QuickBrownFox works only on `http(s)` pages. It never touches `about:` pages, extension pages or the add-ons store.
-- **Audit log.** Every call is recorded with the app and session that made it. You can view the log from the popup.
+- **Audit log.** Every call is recorded with the app and session that made it. You can view the log from the popup. Calls in private windows are logged too, but never saved: they are gone once Firefox or the extension restarts.
 - **Local link.** The extension sends data only to the Daemon on your computer, over loopback. The Daemon gives your AI app what its agent asks for, and that app may send it to its AI provider. QuickBrownFox has no servers or analytics of its own.
 
 The Daemon adds two more:
