@@ -460,12 +460,23 @@ export function isProcessAlive(pid: number): boolean {
   }
 }
 
+/**
+ * A free port for something that starts listening later. It is below the ports
+ * that Linux (from 32768) and macOS (from 49152) give to outgoing connections:
+ * one of those could take the port meanwhile, and then the Daemon can't start.
+ */
 async function freePort(): Promise<number> {
-  const server = createNetServer();
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const { port } = server.address() as AddressInfo;
-  await new Promise((resolve) => server.close(resolve));
-  return port;
+  for (;;) {
+    const port = 20_000 + Math.floor(Math.random() * 12_000);
+    const server = createNetServer();
+    const free = await new Promise<boolean>((resolve) => {
+      server.once("error", () => resolve(false));
+      server.listen(port, "127.0.0.1", () => resolve(true));
+    });
+    if (!free) continue;
+    await new Promise((resolve) => server.close(resolve));
+    return port;
+  }
 }
 
 const CONTENT_TYPES: Record<string, string> = {
