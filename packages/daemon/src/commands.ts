@@ -310,8 +310,8 @@ const get: CommandSpec = {
     "call. --offset counts characters, or links for get links, or chosen options for a select.\n" +
     "The page can change between two reads: what moved may then be missing, or show twice.\n" +
     "Text and links are the page's own: to read a frame's, name a target in that frame.\n" +
-    "All but url and title need the user's Read consent for the page's Site; without it the step fails and\n" +
-    "says what to ask the user.\n\n" +
+    "All but url and title need the user's Read consent for the page's Site. Without it the step waits a\n" +
+    "while for the user to allow it. If they don't, it fails and says what to ask them.\n\n" +
     SEE_TARGETS,
   args: [{ name: "what", required: true }, { name: "target" }],
   flags: [OFFSET_FLAG],
