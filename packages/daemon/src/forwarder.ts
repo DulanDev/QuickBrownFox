@@ -6,23 +6,41 @@
 import { DAEMON_METHOD_TIMEOUTS, DaemonMethods, type RpcPeer } from "@quickbrownfox/protocol";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
-import { spawn } from "node:child_process";
+import { CallToolRequestSchema, InitializeRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync, openSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { WebSocket } from "ws";
 import { APP_HEADER, encodeAppName, PROBE_HEADER } from "./app-header.ts";
-import { daemonLogPath, DRAIN_MS, homeDir, readDaemonInfo, type DaemonInfo } from "./home.ts";
+import {
+  daemonLogPath,
+  DRAIN_MS,
+  extensionPort,
+  homeDir,
+  PORT_IN_USE_EXIT_CODE,
+  readDaemonInfo,
+  type DaemonInfo,
+} from "./home.ts";
 import { peerOver } from "./link.ts";
 import { isNewer, VERSION } from "./version.ts";
 
 const DAEMON_START_TIMEOUT_MS = 10_000;
+/**
+ * Once our Daemon finds its port in use, how long to look for the Daemon of another
+ * forwarder: one that won the race to the port records itself a moment later.
+ */
+const RIVAL_DAEMON_MS = 3_000;
 /** How long to wait for a Daemon to exit: a little more than it may drain. */
 const DAEMON_EXIT_TIMEOUT_MS = DRAIN_MS + 5_000;
 
 export async function runForwarder(): Promise<void> {
   // Start the Daemon before answering the App, so it is ready for the first call.
-  let info = await ensureDaemon();
+  let info: DaemonInfo;
+  try {
+    info = await ensureDaemon();
+  } catch (error) {
+    return refuseApp(error as Error);
+  }
   let link: Promise<RpcPeer> | undefined;
 
   const server = new Server(
@@ -60,6 +78,21 @@ export async function runForwarder(): Promise<void> {
 }
 
 /**
+ * Without a Daemon there is nothing to serve. Answer the App's first request with the
+ * reason, so that the App can show it: one whose server just exits says only that the
+ * connection closed. The App then quits by closing our stdin.
+ */
+async function refuseApp(error: Error): Promise<void> {
+  console.error(error.message);
+  const server = new Server({ name: "quickbrownfox", version: VERSION }, { capabilities: {} });
+  server.setRequestHandler(InitializeRequestSchema, () => {
+    throw error;
+  });
+  await server.connect(new StdioServerTransport());
+  process.stdin.once("end", () => process.exit(1));
+}
+
+/**
  * Return a running Daemon's info, starting a Daemon if none answers. One older
  * than this forwarder is replaced: it would go on serving the old version's
  * commands after an update.
@@ -76,13 +109,25 @@ async function ensureDaemon(): Promise<DaemonInfo> {
     await waitForExit(existing.pid);
   }
 
-  startDaemon();
-  const deadline = Date.now() + DAEMON_START_TIMEOUT_MS;
+  let portInUse = false;
+  let deadline = Date.now() + DAEMON_START_TIMEOUT_MS;
+  startDaemon().once("exit", (code) => {
+    if (code !== PORT_IN_USE_EXIT_CODE) return;
+    portInUse = true;
+    deadline = Math.min(deadline, Date.now() + RIVAL_DAEMON_MS);
+  });
   while (Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, 100));
     const info = await readDaemonInfo();
     // Another forwarder may have won the race to start one: any live Daemon will do.
     if (info && info.pid !== existing?.pid && (await isDaemonUp(info))) return info;
+  }
+  if (portInUse) {
+    throw new Error(
+      `QuickBrownFox could not start its Daemon: port ${extensionPort()} is already in use. ` +
+        "Set QUICKBROWNFOX_PORT in this App's MCP config to a free port from 1024 to 65535, " +
+        "and the same port in the QuickBrownFox popup in Firefox.",
+    );
   }
   throw new Error(`QuickBrownFox could not start its Daemon. See ${daemonLogPath()}.`);
 }
@@ -110,7 +155,7 @@ function isAlive(pid: number): boolean {
   }
 }
 
-function startDaemon(): void {
+function startDaemon(): ChildProcess {
   mkdirSync(homeDir(), { recursive: true, mode: 0o700 });
   const logFd = openSync(daemonLogPath(), "a", 0o600);
   const cli = fileURLToPath(import.meta.url);
@@ -120,6 +165,7 @@ function startDaemon(): void {
     env: process.env,
   });
   child.unref();
+  return child;
 }
 
 async function isDaemonUp(info: DaemonInfo): Promise<boolean> {
