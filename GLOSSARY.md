@@ -78,7 +78,7 @@ A Site the user has ruled out: consent for it can never be granted.
 _Avoid_: deny list entry, blacklist
 
 **Audit log**:
-The extension's record of every call an agent made: when, which App and Session, what command, which Site, and the result.
+The extension's record of every call an agent made: when, which App and Session, what command, which Site, and the result. Calls in private windows are logged but never saved, so a restart of Firefox or the extension forgets them.
 _Avoid_: history (that is the browser's), activity log
 
 **Stop**:

@@ -17,7 +17,7 @@ import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import webExt from "web-ext";
 import { Marionette } from "./marionette.ts";
-import { openPopup, WIDGET_ID, type Popup } from "./popup.ts";
+import { ADDON_ID, openPopup, WIDGET_ID, type Popup } from "./popup.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const CLI = join(root, "packages/daemon/dist/cli.js");
@@ -59,6 +59,8 @@ export interface BrowserTab {
   active: boolean;
   /** The label of the tab group it is in, if any. */
   group?: string;
+  /** Set for a tab in a private window. */
+  private?: true;
 }
 
 /** A running Firefox with the built extension. */
@@ -71,6 +73,10 @@ export interface Firefox {
   ungroupTab(url: string): Promise<void>;
   /** Open `url` in a new foreground tab, as a user does, and wait for it to load. */
   openTab(url: string): Promise<void>;
+  /** Let the extension run in private windows, as a user does in about:addons. Firefox reloads the extension. */
+  allowInPrivateWindows(): Promise<void>;
+  /** Open a window in front of the others, normal or private, as a user does. */
+  openWindow(kind: "normal" | "private"): Promise<void>;
   /** Click the link with this text in the tab in front, with a real mouse click, as a user does. */
   clickLink(text: string): Promise<void>;
   /**
@@ -110,7 +116,8 @@ export interface Harness {
   fixtureUrl(path?: string): string;
   /** A fixture page's URL on one of the TEST_HOSTS. */
   siteUrl(host: (typeof TEST_HOSTS)[number], path?: string): string;
-  connectApp(name: string): Promise<App>;
+  /** Start an App. `port` is the QUICKBROWNFOX_PORT in its config, when not the harness's own. */
+  connectApp(name: string, port?: number): Promise<App>;
   launchFirefox(options?: LaunchOptions): Promise<Firefox>;
   /**
    * Raise a signal for fixture pages: the next request for `/signal/<name>`
@@ -146,11 +153,11 @@ export async function startHarness(): Promise<Harness> {
     siteUrl: (host, path = "/") => new URL(path, `http://${host}:${new URL(fixtures.url).port}/`).href,
     signal: (name) => fixtures.signals.add(name),
 
-    async connectApp(name) {
+    async connectApp(name, port = extensionPort) {
       const transport = new StdioClientTransport({
         command: process.execPath,
         args: [CLI],
-        env,
+        env: { ...env, QUICKBROWNFOX_PORT: String(port) },
         stderr: "pipe",
       });
       const client = new Client({ name, version: "1.0.0" });
@@ -261,6 +268,42 @@ export async function startHarness(): Promise<Harness> {
             }
           }
         },
+        async allowInPrivateWindows() {
+          // What the "Run in Private Windows" setting of about:addons does.
+          const { value: failure } = await marionette.send<{ value: string | null }>("WebDriver:ExecuteAsyncScript", {
+            script: `const done = arguments[arguments.length - 1];
+              (async () => {
+                const { ExtensionPermissions } = ChromeUtils.importESModule("resource://gre/modules/ExtensionPermissions.sys.mjs");
+                const { AddonManager } = ChromeUtils.importESModule("resource://gre/modules/AddonManager.sys.mjs");
+                await ExtensionPermissions.add(arguments[0], { permissions: ["internal:privateBrowsingAllowed"], origins: [] });
+                await (await AddonManager.getAddonByID(arguments[0])).reload();
+              })().then(() => done(null), (error) => done(String(error)));`,
+            args: [ADDON_ID],
+          });
+          if (failure !== null) throw new Error(`could not allow the extension in private windows: ${failure}`);
+        },
+        async openWindow(kind) {
+          const isPrivate = kind === "private";
+          const count = await marionette.script<number>(
+            `const before = [...Services.wm.getEnumerator("navigator:browser")].length;
+             OpenBrowserWindow({ private: arguments[0] });
+             return before;`,
+            isPrivate,
+          );
+          const deadline = Date.now() + 10_000;
+          while (
+            !(await marionette.script<boolean>(
+              `const win = Services.wm.getMostRecentWindow("navigator:browser");
+               return [...Services.wm.getEnumerator("navigator:browser")].length > arguments[0] &&
+                 PrivateBrowsingUtils.isWindowPrivate(win) === arguments[1] && !!win.gBrowserInit?.delayedStartupFinished;`,
+              count,
+              isPrivate,
+            ))
+          ) {
+            if (Date.now() > deadline) throw new Error(`the ${kind} window did not open`);
+            await new Promise((resolve) => setTimeout(resolve, 100));
+          }
+        },
         async clickLink(text) {
           // Marionette's content context reaches the pages; its element click is trusted input.
           await marionette.send("Marionette:SetContext", { value: "content" });
@@ -347,6 +390,7 @@ export async function startHarness(): Promise<Harness> {
                    title: tab.label,
                    active: tab.selected && win === Services.wm.getMostRecentWindow("navigator:browser"),
                    ...(group !== undefined ? { group } : {}),
+                   ...(PrivateBrowsingUtils.isWindowPrivate(win) ? { private: true } : {}),
                  });
                }
              }
@@ -465,7 +509,7 @@ export function isProcessAlive(pid: number): boolean {
  * that Linux (from 32768) and macOS (from 49152) give to outgoing connections:
  * one of those could take the port meanwhile, and then the Daemon can't start.
  */
-async function freePort(): Promise<number> {
+export async function freePort(): Promise<number> {
   for (;;) {
     const port = 20_000 + Math.floor(Math.random() * 12_000);
     const server = createNetServer();

@@ -61,4 +61,41 @@ describe("Audit log", () => {
     expect(secondSession).toBeDefined();
     expect(firstSession).not.toBe(secondSession);
   });
+
+  it("lists calls in a private window until Firefox restarts, and keeps those in normal windows", async () => {
+    harness = await startHarness();
+    const profileDir = await harness.tempDir("qbf-profile-");
+    const firefox = await harness.launchFirefox({ profileDir });
+    await firefox.allowInPrivateWindows();
+    const open = await harness.connectApp("Open App");
+    await pairThroughPopup(open, firefox);
+    const page = (name: string) => harness!.siteUrl("qbf.test", `/text/article.html?${name}`);
+    // A host that never resolves, so its page fails to load at once.
+    const broken = (name: string) => `http://no-such-host.invalid/${name}`;
+
+    await open.browser(`goto ${page("normal")}`);
+    await firefox.openWindow("private");
+    // A Session's first agent tab opens in the window in front.
+    const hidden = await harness.connectApp("Private App");
+    expect((await hidden.browser(`goto ${page("secret")}\nget title`)).isError).toBe(false);
+    const failing = await harness.connectApp("Failing App");
+    expect((await failing.browser(`goto ${broken("secret-first")}`)).isError).toBe(true);
+    expect((await open.browser("get url")).isError).toBe(false);
+    expect((await open.browser(`goto ${broken("normal-broken")}`)).isError).toBe(true);
+    await firefox.openWindow("normal");
+    expect((await hidden.browser(`goto ${broken("secret-broken")}`)).isError).toBe(true);
+
+    const inPrivate = (await firefox.tabs()).filter((t) => t.private && t.group !== undefined);
+    expect(inPrivate.map((t) => t.group)).toEqual(["QBF - Private App", "QBF - Failing App"]);
+    const normal = [page("normal"), "get url", broken("normal-broken")];
+    const secret = [page("secret"), "get title", broken("secret-broken"), broken("secret-first")];
+    const before = auditSection(await (await firefox.openPopup()).waitForText(/secret-broken/));
+    for (const command of [...normal, ...secret]) expect(before).toContain(command);
+
+    await firefox.exit();
+    const restarted = await harness.launchFirefox({ profileDir });
+    const after = auditSection(await (await restarted.openPopup()).waitForText(/normal-broken/));
+    for (const command of normal) expect(after).toContain(command);
+    for (const command of ["secret", "get title", "Private App", "Failing App"]) expect(after).not.toContain(command);
+  });
 });

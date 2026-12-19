@@ -1,11 +1,14 @@
 /**
  * The Connection group: how the link to the Daemon stands, then Pairing: the
- * code, or Un-pair, and the user's OK to share data with AI apps.
+ * code, or Un-pair, and the user's OK to share data with AI apps. Last, the
+ * Daemon's port.
  */
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, Share2, Unplug } from "lucide-react";
 import type { LinkStatus, PairResult } from "../daemon-link.ts";
+import type { PortResult } from "../daemon-port.ts";
 import { requestDataConsent } from "../data-consent.ts";
+import type { PopupRequest } from "../popup-messages.ts";
 import { ask } from "./background.ts";
 import { Button, Section, State } from "./ui.tsx";
 
@@ -26,6 +29,7 @@ export function Connection({ status, dataConsent }: { status?: LinkStatus; dataC
       )}
       {status?.notice && <p className="notice">{status.notice}</p>}
       <Pairing status={status} dataConsent={dataConsent} />
+      {status && <Port status={status} />}
     </Section>
   );
 }
@@ -130,6 +134,55 @@ function Pairing({ status, dataConsent }: { status?: LinkStatus; dataConsent: bo
           </div>
         </form>
       )}
+      <p role="status">{message}</p>
+    </>
+  );
+}
+
+/** The port field. The background page checks what the user typed, saves it and moves the link there. */
+function Port({ status: { port, defaultPort } }: { status: LinkStatus }) {
+  const [input, setInput] = useState("");
+  const [message, setMessage] = useState("");
+  const field = useRef<HTMLInputElement>(null);
+  // The port in use shows as soon as the link follows a change.
+  useEffect(() => setInput(port ? String(port) : ""), [port]);
+
+  async function change(request: PopupRequest, done: string) {
+    const result = await ask<PortResult>(request);
+    setMessage(result.ok ? `${done} ${result.port}.` : result.reason);
+    if (result.ok) setInput(String(result.port));
+    else field.current?.select();
+  }
+
+  function save(event: React.FormEvent) {
+    event.preventDefault();
+    void change({ type: "set-port", port: input }, "Saved port");
+  }
+
+  return (
+    <>
+      <h3>Daemon port</h3>
+      <p>
+        Leave this as it is, unless your AI app says the port is in use. Then give both the same new port: here, and as
+        QUICKBROWNFOX_PORT in the app's MCP config.
+      </p>
+      <form onSubmit={save}>
+        <label htmlFor="port">Port</label>
+        <div className="row">
+          <input
+            id="port"
+            ref={field}
+            className="port"
+            name="port"
+            inputMode="numeric"
+            autoComplete="off"
+            value={input}
+            onChange={(event) => setInput(event.target.value)}
+          />
+          <Button type="submit">Save port</Button>
+          {port !== defaultPort && <Button onClick={() => change({ type: "reset-port" }, "Back to the default port,")}>Use default port ({defaultPort})</Button>}
+        </div>
+      </form>
       <p role="status">{message}</p>
     </>
   );

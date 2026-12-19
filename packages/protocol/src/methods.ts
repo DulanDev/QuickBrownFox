@@ -715,3 +715,7 @@ export const DAEMON_METHOD_TIMEOUTS: Record<string, number> = {
 
 /** Loopback port the extension connects to unless the user picks another. */
 export const DEFAULT_EXTENSION_PORT = 8089;
+
+/** The ports the user may pick in the popup. Those below are the system's. */
+export const MIN_EXTENSION_PORT = 1024;
+export const MAX_EXTENSION_PORT = 65535;

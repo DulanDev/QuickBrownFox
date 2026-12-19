@@ -240,6 +240,12 @@ input.code {
   font-variant-numeric: tabular-nums;
 }
 
+/* The port: room for five digits. The way back to the default wraps below it. */
+input.port {
+  min-width: 10em;
+  font-variant-numeric: tabular-nums;
+}
+
 button {
   display: inline-flex;
   align-items: center;

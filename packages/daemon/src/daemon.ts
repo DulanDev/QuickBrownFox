@@ -22,6 +22,9 @@ import { peerOver } from "./link.ts";
 import { Session } from "./session.ts";
 import { VERSION } from "./version.ts";
 
+/** Another Daemon or program listens on the port the extension connects to. */
+export class PortInUseError extends Error {}
+
 export async function runDaemon(): Promise<void> {
   await mkdir(homeDir(), { recursive: true, mode: 0o700 });
   const extensionPort = configuredExtensionPort();
@@ -147,7 +150,7 @@ function listening(server: WebSocketServer, what: string): Promise<void> {
     server.once("error", (error: NodeJS.ErrnoException) =>
       reject(
         error.code === "EADDRINUSE"
-          ? new Error(`${what} is in use: another Daemon or program is listening there`)
+          ? new PortInUseError(`${what} is in use: another Daemon or program is listening there`)
           : error,
       ),
     );

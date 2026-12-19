@@ -139,6 +139,13 @@ type PolicyCheck =
 /** What a target is used for: reading it needs Read consent, acting on it Interact consent and an agent tab. */
 type TargetUse = "read" | "interact";
 
+interface OpenAgentTabOptions {
+  /** The tab whose page asked for the new one, if one did: closing the new tab goes back to it. */
+  opener?: browser.tabs.Tab | undefined;
+  /** Gets the tab as soon as it is open, before it is in the group: that may still fail. */
+  onOpened?: (tab: browser.tabs.Tab) => void;
+}
+
 export class AgentTabs {
   /** Each live Session's agent tab group. Sessions live only as long as the Daemon's link. */
   private readonly groups = new Map<string, number>();
@@ -163,6 +170,8 @@ export class AgentTabs {
   /** The tabs opened for each tab's links that name their window, by that name: the next such link reuses its tab. */
   private readonly named = new Map<number, Map<string, number>>();
   private readonly referrerHeaders = new ReferrerHeaders((tabId) => [...this.agentTabIds.values()].some((tabs) => tabs.has(tabId)));
+  /** The tab each goto uses, by the goto's params, from the moment it has one: known even once it has failed. */
+  private readonly gotoTabs = new WeakMap<NavigateParams, browser.tabs.Tab>();
 
   /** `hooksSettled` resolves once the page events that have arrived are handled. */
   constructor(
@@ -281,18 +290,37 @@ export class AgentTabs {
     };
   }
 
-  async navigate({ session, tabId, url }: NavigateParams): Promise<TabInfo> {
+  async navigate(params: NavigateParams): Promise<TabInfo> {
+    const { session, tabId, url } = params;
     enforce(await this.check(session, { action: "navigate", url }));
     // Reuse the current tab only while it is still one of this Session's agent tabs: once the
     // user drags it out of the group, or the extension restarts, goto opens a new one.
     // Leaving a page is not acting on it, so an agent tab on a Blocked site is reused too.
     const existing = tabId === undefined ? undefined : await getTab(tabId);
     const reusable = existing && isAgentTab(await this.sessionFacts(session), tabFacts(existing));
-    const tab = reusable ? existing : await this.openAgentTab(session);
+    if (reusable) this.gotoTabs.set(params, existing);
+    const tab = reusable ? existing : await this.openAgentTab(session, { onOpened: (opened) => this.gotoTabs.set(params, opened) });
     // Ask again before loading: the user may have pressed Stop, or blocked the Site, meanwhile.
     enforce(await this.check(session, { action: "navigate", url }));
     await loadAfter(tab.id!, () => browser.tabs.update(tab.id!, { url }));
     return this.landedOn(session, tab.id!);
+  }
+
+  /**
+   * Whether a goto, ended or failed, was in a private window: by the tab it
+   * used or, if it failed before it had one, by where that tab would have been.
+   * Undefined if that is no window of the Session's: a tab opens in Firefox's current one.
+   */
+  async gotoIsPrivate(params: NavigateParams): Promise<boolean | undefined> {
+    // Stop fails a goto at once, while its tab may still be opening.
+    await this.opening;
+    const used = this.gotoTabs.get(params);
+    if (used !== undefined) return used.incognito;
+    const named = params.tabId === undefined ? undefined : await getTab(params.tabId);
+    if (named?.incognito) return true;
+    const groupId = (await this.liveGroup(params.session)) ?? (await this.adoptableGroup(params.session));
+    if (groupId === undefined) return undefined;
+    return (await browser.windows.get((await browser.tabGroups.get(groupId)).windowId)).incognito;
   }
 
   async history({ session, tabId, action }: HistoryParams): Promise<TabInfo> {
@@ -975,7 +1003,7 @@ export class AgentTabs {
     const held = known !== undefined && isAgentTab(await this.sessionFacts(session), tabFacts(known)) ? known : undefined;
     // Another origin's page loads only from a blank tab (see `loadAsLink`): a new one takes the place of the old.
     const reused = held !== undefined && isOwnOrigin(frame.url, url) ? held : undefined;
-    const tab = reused ?? (await this.openAgentTab(session, await getTab(frame.tabId)));
+    const tab = reused ?? (await this.openAgentTab(session, { opener: await getTab(frame.tabId) }));
     if (held !== undefined && reused === undefined) await browser.tabs.remove(held.id!).catch(() => {});
     if (name !== "" && name.toLowerCase() !== "_blank") this.named.set(frame.tabId, names.set(name, tab.id!));
     // Ask again before loading: the user may have pressed Stop, or blocked the Site, meanwhile.
@@ -1258,16 +1286,15 @@ export class AgentTabs {
    * A new background tab in the Session's agent tab group. A Session without one
    * adopts a group its App left behind, or else a new group is made.
    * One at a time: two Sessions of one App must not both take the same group title,
-   * and two calls of one Session must not each make a group. `opener` is the tab
-   * whose page asked for it, if one did: closing the new tab goes back to it.
+   * and two calls of one Session must not each make a group.
    */
-  private openAgentTab(session: SessionRef, opener?: browser.tabs.Tab): Promise<browser.tabs.Tab> {
-    const opened = this.opening.then(() => this.openAgentTabNow(session, opener));
+  private openAgentTab(session: SessionRef, options: OpenAgentTabOptions = {}): Promise<browser.tabs.Tab> {
+    const opened = this.opening.then(() => this.openAgentTabNow(session, options));
     this.opening = opened.catch(() => {});
     return opened;
   }
 
-  private async openAgentTabNow(session: SessionRef, opener?: browser.tabs.Tab): Promise<browser.tabs.Tab> {
+  private async openAgentTabNow(session: SessionRef, { opener, onOpened }: OpenAgentTabOptions): Promise<browser.tabs.Tab> {
     // A page may ask for a window after the step: by now the Session may have ended, or the user taken the tab.
     if (opener !== undefined && this.openerSession(await getTab(opener.id!)) !== session.id) {
       throw new RpcError(ErrorCodes.notAgentTab, "the tab that asked for it is no longer this Session's agent tab.");
@@ -1290,6 +1317,7 @@ export class AgentTabs {
       // Firefox takes an opener only from the same window: not a popup window's tab.
       ...(opener?.id !== undefined && opener.windowId === windowId ? { openerTabId: opener.id } : {}),
     });
+    onOpened?.(tab);
     if (groupId !== undefined) {
       await browser.tabs.group({ tabIds: [tab.id!], groupId });
     } else {
