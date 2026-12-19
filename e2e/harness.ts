@@ -73,6 +73,11 @@ export interface Firefox {
   ungroupTab(url: string): Promise<void>;
   /** Open `url` in a new foreground tab, as a user does, and wait for it to load. */
   openTab(url: string): Promise<void>;
+  /**
+   * Bring the tab showing `url` to the front, as a user who clicks it does. Marionette has
+   * Firefox take its window to be in front too, whatever app really is (`focusmanager.testmode`).
+   */
+  showTab(url: string): Promise<void>;
   /** Let the extension run in private windows, as a user does in about:addons. Firefox reloads the extension. */
   allowInPrivateWindows(): Promise<void>;
   /** Open a window in front of the others, normal or private, as a user does. */
@@ -243,6 +248,16 @@ export async function startHarness(): Promise<Harness> {
             if (Date.now() > deadline) throw new Error(`the tab did not load ${url}`);
             await new Promise((resolve) => setTimeout(resolve, 100));
           }
+        },
+        async showTab(url) {
+          await marionette.script<void>(
+            `const win = Services.wm.getMostRecentWindow("navigator:browser");
+             const tab = win.gBrowser.tabs.find((t) => t.linkedBrowser.currentURI.spec === arguments[0]);
+             if (!tab) throw new Error("no tab shows " + arguments[0]);
+             win.gBrowser.selectedTab = tab;
+             tab.linkedBrowser.focus();`,
+            url,
+          );
         },
         async allowPopups(url) {
           const deadline = Date.now() + 10_000;

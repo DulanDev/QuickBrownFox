@@ -172,6 +172,8 @@ export class AgentTabs {
   private readonly referrerHeaders = new ReferrerHeaders((tabId) => [...this.agentTabIds.values()].some((tabs) => tabs.has(tabId)));
   /** The tab each goto uses, by the goto's params, from the moment it has one: known even once it has failed. */
   private readonly gotoTabs = new WeakMap<NavigateParams, browser.tabs.Tab>();
+  /** The frame the last action in each tab acted in, which has the tab's focus if any has. */
+  private readonly actedIn = new Map<number, number>();
 
   /** `hooksSettled` resolves once the page events that have arrived are handled. */
   constructor(
@@ -182,6 +184,7 @@ export class AgentTabs {
     browser.tabs.onRemoved.addListener((tabId) => {
       for (const tabs of [...this.agentTabIds.values(), ...this.popupTabIds.values()]) tabs.delete(tabId);
       this.named.delete(tabId);
+      this.actedIn.delete(tabId);
       this.forgetPopups(tabId);
     });
   }
@@ -627,7 +630,9 @@ export class AgentTabs {
   async act({ session, tabId, target }: ClickParams, spec: ActionSpec): Promise<ActionResult> {
     checkTarget(target);
     return this.withSideEffects(session, tabId, spec.action !== "hover", async (watch) => {
-      await this.onTarget(session, tabId, target, (frame, t) => {
+      await this.onTarget(session, tabId, target, async (frame, t) => {
+        // Neither of these moves focus.
+        if (spec.action !== "hover" && spec.action !== "upload") await this.enterFrame(session, tabId, frame.frameId);
         watch(frame.frameId);
         return runInFrame(tabId, frame.frameId, frame.url, "act", { ...spec, target: t });
       });
@@ -694,6 +699,27 @@ export class AgentTabs {
       }),
     );
     return answered(answer, waitedMs);
+  }
+
+  /**
+   * An action is about to act in this frame of the tab, so focus leaves the
+   * frame the last one acted in: that frame's page is told first, as a field
+   * in it may be checked or saved when it loses focus. It is told nothing once
+   * the Session may no longer act there. Asks again whether the Session may
+   * act in the tab, as telling the frame takes a moment.
+   */
+  private async enterFrame(session: SessionRef, tabId: number, frameId: number): Promise<void> {
+    const left = this.actedIn.get(tabId);
+    this.actedIn.set(tabId, frameId);
+    if (left === undefined || left === frameId) return;
+    const frames = await allFrames(tabId);
+    const url = frames.get(left)?.url;
+    if (url === undefined) return;
+    for (const siteUrl of left === 0 ? [url] : (frameChain(frames, left) ?? [""])) {
+      if ((await this.frameAccess(tabId, left, siteUrl))?.interact !== true) return;
+    }
+    await runInFrame(tabId, left, url, "leaveFocus", undefined);
+    enforce(await this.check(session, { action: "interact", tab: await requireTab(tabId) }));
   }
 
   /**
@@ -855,6 +881,7 @@ export class AgentTabs {
       const answer = await runInFrame(tabId, 0, tab.url ?? "", "pressFocused", key);
       if (answer === undefined) throw pageChanged();
       answered(answer);
+      this.actedIn.set(tabId, 0);
     });
   }
 
@@ -889,7 +916,8 @@ export class AgentTabs {
     // A link to a file may ask for a new tab, which closes once the download starts.
     const { popups } = await this.watchPopups(session, tabId, true);
     try {
-      await this.onTarget(session, tabId, target, (frame, t) => {
+      await this.onTarget(session, tabId, target, async (frame, t) => {
+        await this.enterFrame(session, tabId, frame.frameId);
         popups.actsIn(frame.frameId);
         clickedIn.push(frame.url);
         watch ??= watchNewDownloads((item) => clickedIn.some((url) => fromPage(item, { url, incognito: page.incognito })));

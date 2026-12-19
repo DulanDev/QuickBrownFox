@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Form</title>
+  </head>
+  <body>
+    <h1>Form</h1>
+    <form id="form">
+      <!-- Gets focus as the page loads. Must not be left empty. Left with a number in it, shows it with two decimals. -->
+      <label>Amount <input id="amount"></label>
+      <p id="amount-error"></p>
+      <!-- Checked when it is left. -->
+      <label>Email <input id="email"></label>
+      <p id="email-error"></p>
+      <!-- Saved as frameworks do it: one focusout listener on the form. -->
+      <label>Title <input id="title"></label>
+      <p id="saves">no saves</p>
+      <button>Send</button>
+    </form>
+
+    <!-- Enter ends the edit by taking focus off the field, and losing focus saves it. -->
+    <label>Nickname <input id="nickname"></label>
+    <p id="nickname-saved">not saved</p>
+
+    <!-- Opens a search box and moves focus into it, which shows its suggestions. -->
+    <button id="find" type="button">Find</button>
+    <div id="search" hidden><label>Search <input id="query"></label></div>
+    <p id="suggestions">no suggestions</p>
+
+    <p id="status">Nothing yet</p>
+    <script>
+      const at = (id) => document.getElementById(id);
+      const amount = at("amount");
+      amount.focus();
+      amount.addEventListener("blur", () => {
+        at("amount-error").textContent = amount.value === "" ? "Amount is required" : "";
+        if (amount.value !== "") amount.value = Number(amount.value.replace(/,/g, "")).toLocaleString("en-US", { minimumFractionDigits: 2 });
+      });
+      let checks = 0;
+      at("email").addEventListener("blur", (event) => {
+        at("email-error").textContent = `${event.target.value.includes("@") ? "Email is fine" : "Email needs an @"} (check ${++checks})`;
+      });
+      let saves = 0;
+      at("form").addEventListener("focusout", (event) => {
+        if (event.target.id === "title") at("saves").textContent = `saved ${event.target.value} (save ${++saves})`;
+      });
+      at("form").addEventListener("submit", (event) => {
+        event.preventDefault();
+        at("status").textContent = `sent ${amount.value}, ${at("email-error").textContent}, ${at("saves").textContent}`;
+      });
+
+      const nickname = at("nickname");
+      nickname.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") nickname.blur();
+      });
+      nickname.addEventListener("blur", () => (at("nickname-saved").textContent = `saved ${nickname.value}`));
+
+      at("find").addEventListener("click", () => {
+        at("search").hidden = false;
+        at("query").focus();
+      });
+      at("query").addEventListener("focus", () => (at("suggestions").textContent = "suggestions: cats, dogs"));
+    </script>
+  </body>
+</html>
