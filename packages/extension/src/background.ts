@@ -41,7 +41,10 @@ const stop = new Stop(
     consent.endSteps();
   },
   // After the save, so that an open popup doesn't say "Stopped" while closing Firefox could still undo it.
-  (stopped) => notifyPopup({ type: "stop-changed", stopped }),
+  (stopped) => {
+    notifyPopup({ type: "stop-changed", stopped });
+    welcome.changed();
+  },
 );
 const consent = new Consent(
   (view: ConsentView) => notifyPopup({ type: "consent-changed", consent: view }),
@@ -61,9 +64,9 @@ const evalSetting = new EvalSetting((on) => notifyPopup({ type: "eval-changed", 
 const consoleCapture = new ConsoleCapture(hooks);
 hooks.listen(POPUP_HOOK, (frame, event) => tabs.popupBlocked(frame, event));
 const welcome = new WelcomePage(async () => {
-  const dataConsent = await hasDataConsent();
+  const [dataConsent, stopped] = await Promise.all([hasDataConsent(), stop.isStopped()]);
   const { connection, paired } = link.getStatus();
-  return { connection, paired, dataConsent };
+  return { connection, paired, dataConsent, stopped };
 });
 welcome.start();
 

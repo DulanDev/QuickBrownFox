@@ -30,6 +30,13 @@ describe("the welcome page's ways to add the server", () => {
     if (steps[0]!.text.startsWith("{")) expect(() => JSON.parse(steps[0]!.text)).not.toThrow();
   });
 
+  it("never has the user replace what a config file already holds", () => {
+    for (const { steps, note } of APP_GUIDES.filter(({ steps }) => steps[0]!.text.startsWith("{"))) {
+      expect(steps[0]!.instruction).toMatch(/file/);
+      expect(note).toMatch(/keep what it has/);
+    }
+  });
+
   it("names the README's config file for GitHub Copilot in VS Code", () => {
     const file = "~/.copilot/mcp-config.json";
     expect(byHand.at(-1)!.intro).toContain(file);

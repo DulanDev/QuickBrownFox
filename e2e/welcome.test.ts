@@ -28,6 +28,12 @@ describe("the welcome page", () => {
     await pairThroughPopup(app, firefox);
     await page.waitForText(/^Paired\. AI apps on this computer can use this Firefox profile\./m);
 
+    const popup = await firefox.openPopup();
+    await popup.click("Stop all agents");
+    await page.waitForText(/^Stopped\. /m);
+    await popup.click("Resume");
+    await page.waitForText(/^Paired\. AI apps/m);
+
     await firefox.updateExtension();
     // The update closed the old page. The new version is up once its popup opens.
     await firefox.openPopup();
@@ -83,16 +89,27 @@ describe("the welcome page", () => {
     // Every message the popup can send, the ones that only ask included.
     for (const message of [
       { type: "pair", code },
+      { type: "unpair" },
       { type: "status" },
       { type: "consent" },
       { type: "audit" },
+      { type: "data-consent" },
+      { type: "stop-state" },
+      { type: "eval-state" },
       { type: "set-port", port: "9999" },
+      { type: "reset-port" },
       { type: "allow-read", site: "qbf.test" },
       { type: "allow-interact", site: "qbf.test", duration: "always" },
+      { type: "allow-interact", site: "qbf.test", duration: "session", shown: ["s-000000"] },
+      { type: "deny", site: "qbf.test" },
+      { type: "revoke", site: "qbf.test" },
+      { type: "block", input: "qbf.test" },
+      { type: "unblock", site: "qbf.test" },
       { type: "read-any-site", mode: "always" },
       { type: "set-waits", on: false },
       { type: "set-eval", on: true },
       { type: "stop" },
+      { type: "resume" },
     ]) {
       expect(await page.send(message), message.type).toBeNull();
     }

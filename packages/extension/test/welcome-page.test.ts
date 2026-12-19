@@ -22,7 +22,7 @@ beforeEach(() => {
   };
 });
 
-const WAITING: WelcomeState = { connection: "connecting", paired: false, dataConsent: false };
+const WAITING: WelcomeState = { connection: "connecting", paired: false, dataConsent: false, stopped: false };
 
 describe("opening the welcome page", () => {
   beforeEach(() => new WelcomePage(async () => WAITING).start());
@@ -65,7 +65,7 @@ describe("what the welcome page is told", () => {
     const open = page({ id: "quickbrownfox", url: PAGE });
     await vi.waitFor(() => expect(open.sent).toEqual([WAITING]));
 
-    state = { connection: "connected", paired: true, dataConsent: true };
+    state = { connection: "connected", paired: true, dataConsent: true, stopped: false };
     welcome.changed();
     await vi.waitFor(() => expect(open.sent).toEqual([WAITING, state]));
 

@@ -132,19 +132,14 @@ export async function welcomePage(marionette: Marionette, timeoutMs = 10_000): P
          return doc.activeElement.getAttribute("aria-label") ?? doc.activeElement.textContent.trim();`,
         key,
       ),
-    async send(message) {
-      const { value } = await marionette.send<{ value: { answer?: unknown; error?: string } }>("WebDriver:ExecuteAsyncScript", {
-        script: `const done = arguments[arguments.length - 1];
-          ${WELCOME_TAB}${IN_PAGE}
-          const { browser } = win.wrappedJSObject;
-          browser.runtime.sendMessage(Cu.cloneInto(JSON.parse(arguments[0]), win))
-            .then((answer) => done({ answer: answer === undefined ? null : JSON.parse(JSON.stringify(answer)) }))
-            .catch((error) => done({ error: String(error) }));`,
-        args: [JSON.stringify(message)],
-      });
-      if (value.error !== undefined) throw new Error(value.error);
-      return value.answer;
-    },
+    send: (message) =>
+      marionette.scriptAsync(
+        `${WELCOME_TAB}${IN_PAGE}
+         const { browser } = win.wrappedJSObject;
+         const answer = await browser.runtime.sendMessage(Cu.cloneInto(JSON.parse(arguments[0]), win));
+         return answer === undefined ? null : JSON.parse(JSON.stringify(answer));`,
+        JSON.stringify(message),
+      ),
   };
 }
 

@@ -6,12 +6,17 @@
  */
 import type { LinkStatus } from "./daemon-link.ts";
 
-/** All the welcome page is told. */
+/**
+ * All the welcome page listens to. The popup's notices reach every open page of the
+ * extension, this one too, but it has no use for them.
+ */
 export interface WelcomeState {
   connection: LinkStatus["connection"];
   paired: boolean;
   /** The user has let the extension share data with Apps. */
   dataConsent: boolean;
+  /** The user pressed Stop and not Resume. */
+  stopped: boolean;
 }
 
 /** The page's file. Web pages can't open or frame it: the manifest lists no web-accessible resources. */
@@ -21,7 +26,7 @@ export const openWelcomePage = () => browser.tabs.create({ url: browser.runtime.
 
 export class WelcomePage {
   /** A port to each tab that shows the page. */
-  private readonly open = new Set<browser.runtime.Port>();
+  private readonly ports = new Set<browser.runtime.Port>();
 
   constructor(private readonly state: () => Promise<WelcomeState>) {}
 
@@ -35,15 +40,15 @@ export class WelcomePage {
     browser.runtime.onConnect.addListener((port) => {
       const { id, url } = port.sender ?? {};
       if (id !== browser.runtime.id || !url?.startsWith(browser.runtime.getURL(PAGE))) return;
-      this.open.add(port);
-      port.onDisconnect.addListener(() => void this.open.delete(port));
+      this.ports.add(port);
+      port.onDisconnect.addListener(() => void this.ports.delete(port));
       this.tell([port]);
     });
   }
 
   /** Tell every open welcome page how things stand now. */
   changed(): void {
-    this.tell([...this.open]);
+    this.tell([...this.ports]);
   }
 
   private tell(ports: browser.runtime.Port[]): void {
@@ -51,7 +56,7 @@ export class WelcomePage {
     void this.state()
       .then((state) => {
         // A page may have closed meanwhile.
-        for (const port of ports) if (this.open.has(port)) port.postMessage(state);
+        for (const port of ports) if (this.ports.has(port)) port.postMessage(state);
       })
       .catch((error) => console.warn(`QuickBrownFox could not update its welcome page: ${String(error)}`));
   }

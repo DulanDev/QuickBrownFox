@@ -119,7 +119,7 @@ export interface Firefox {
 }
 
 /**
- * Installs the extension, for `marionette.async` with its id, its folder and whether it is a lasting install.
+ * Installs the extension, for `marionette.scriptAsync` with its id, its folder and whether it is a lasting install.
  * Firefox installs an unsigned add-on only as a temporary one. For a lasting one, this has it leave
  * that word out of what it tells the extension: the rest is the same.
  */
@@ -338,7 +338,7 @@ export async function startHarness(): Promise<Harness> {
           if (failure !== null) throw new Error(`could not allow the extension in private windows: ${failure}`);
         },
         async reinstallExtension({ fromStore = false } = {}) {
-          await marionette.async(
+          await marionette.scriptAsync(
             `const { AddonManager } = ChromeUtils.importESModule("resource://gre/modules/AddonManager.sys.mjs");
              const keep = ["extensions.webextensions.keepStorageOnUninstall", "extensions.webextensions.keepUuidOnUninstall"];
              for (const pref of keep) Services.prefs.setBoolPref(pref, false);
@@ -350,7 +350,7 @@ export async function startHarness(): Promise<Harness> {
             fromStore,
           );
         },
-        updateExtension: () => marionette.async(INSTALL_EXTENSION, ADDON_ID, sourceDir, true),
+        updateExtension: () => marionette.scriptAsync(INSTALL_EXTENSION, ADDON_ID, sourceDir, true),
         welcomePage: () => welcomePage(marionette),
         copiedText: () =>
           marionette.script<string>(

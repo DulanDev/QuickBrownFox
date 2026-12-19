@@ -14,7 +14,9 @@ export interface AppGuide {
   note?: string;
 }
 
-const INTO_OTHER_SERVERS = 'If the file already lists other servers, add only the "quickbrownfox" entry, next to them inside "mcpServers".';
+/** The JSON is a whole config: it goes as it is only into a new or empty file. */
+const INTO_A_FILE_IN_USE =
+  'If the file has something in it already, keep what it has. Add only the "mcpServers" part or, if the file has that part too, only the "quickbrownfox" entry inside it.';
 
 /** The Apps whose setup the README covers, in its order. */
 export const APP_GUIDES: readonly AppGuide[] = [
@@ -42,7 +44,7 @@ export const APP_GUIDES: readonly AppGuide[] = [
 }`,
       },
     ],
-    note: INTO_OTHER_SERVERS,
+    note: INTO_A_FILE_IN_USE,
   },
   {
     app: "OpenCode",
@@ -83,6 +85,6 @@ export const APP_GUIDES: readonly AppGuide[] = [
 }`,
       },
     ],
-    note: INTO_OTHER_SERVERS,
+    note: INTO_A_FILE_IN_USE,
   },
 ];

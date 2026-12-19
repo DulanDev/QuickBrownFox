@@ -102,7 +102,7 @@ a {
   gap: 6px;
   margin: 6px 0 10px;
 }
-[role="tab"][aria-selected="true"] {
+button[role="tab"][aria-selected="true"] {
   background: var(--idle-tint);
   border-color: var(--ink);
 }

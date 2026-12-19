@@ -56,13 +56,15 @@ export class Marionette {
   }
 
   /** As `script`, for a script that uses `await`. */
-  async async(script: string, ...args: unknown[]): Promise<void> {
-    const { value: failure } = await this.send<{ value: string | null }>("WebDriver:ExecuteAsyncScript", {
+  async scriptAsync<T = unknown>(script: string, ...args: unknown[]): Promise<T> {
+    const { value } = await this.send<{ value: { result: T } | { error: string } }>("WebDriver:ExecuteAsyncScript", {
       script: `const done = arguments[arguments.length - 1];
-        (async function () { ${script} }).apply(window, [...arguments].slice(0, -1)).then(() => done(null), (error) => done(String(error)));`,
+        (async function () { ${script} }).apply(window, [...arguments].slice(0, -1))
+          .then((result) => done({ result: result ?? null }), (error) => done({ error: String(error) }));`,
       args,
     });
-    if (failure !== null) throw new Error(failure);
+    if ("error" in value) throw new Error(value.error);
+    return value.result;
   }
 
   close(): void {

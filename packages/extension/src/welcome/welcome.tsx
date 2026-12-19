@@ -24,13 +24,14 @@ function useWelcomeState(): WelcomeState | undefined {
 
 /** The state in words, with its tone. */
 function describe(state: WelcomeState | undefined): [Tone, string] {
-  if (!state) return ["idle", "Looking for the QuickBrownFox server…"];
-  const { connection, paired, dataConsent } = state;
+  if (!state) return ["idle", "Looking for the QuickBrownFox Daemon…"];
+  const { connection, paired, dataConsent, stopped } = state;
+  if (stopped) return ["warn", "Stopped. Every agent call fails until you press Resume in the QuickBrownFox popup."];
   if (connection === "refused") {
-    return ["warn", "The QuickBrownFox server refused this Firefox profile. Click the QuickBrownFox button in the Firefox toolbar to see why."];
+    return ["warn", "Refused by the QuickBrownFox Daemon. Click the QuickBrownFox button in the Firefox toolbar to see why."];
   }
   if (paired && !dataConsent) {
-    return ["warn", "Paired, but AI apps can't use this Firefox profile until you allow sharing. Click the QuickBrownFox button in the Firefox toolbar, then Allow sharing."];
+    return ["warn", "Paired, but AI apps can't use this Firefox profile until you allow sharing. Answer Firefox's prompt or, if it has closed, click the QuickBrownFox button in the Firefox toolbar, then Allow sharing."];
   }
   if (connection === "connected") {
     return paired
@@ -51,7 +52,7 @@ export function Welcome() {
       <header>
         <img src="icon.svg" alt="" width="22" height="22" />
         <h1>Set up QuickBrownFox</h1>
-        <StatusPill connection={state?.connection} />
+        <StatusPill connection={state?.connection} stopped={state?.stopped} />
       </header>
       <main>
         <p>

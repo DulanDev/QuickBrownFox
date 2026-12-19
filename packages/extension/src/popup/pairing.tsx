@@ -29,7 +29,7 @@ export function Connection({ status, dataConsent }: { status?: LinkStatus; dataC
         </State>
       )}
       {status?.notice && <p className="notice">{status.notice}</p>}
-      {status?.connection === "connecting" && <SetUpLink />}
+      {status?.connection === "connecting" && <SetUpLink paired={status.paired} />}
       <Versions status={status} />
       <Pairing status={status} dataConsent={dataConsent} />
       {status && <Port status={status} />}
@@ -37,11 +37,11 @@ export function Connection({ status, dataConsent }: { status?: LinkStatus; dataC
   );
 }
 
-/** The way to the welcome page, for a user whose AI app doesn't have the server yet. */
-function SetUpLink() {
+/** The way to the welcome page, for a user whose AI app doesn't have the server yet, or who adds it to another. */
+function SetUpLink({ paired }: { paired: boolean }) {
   return (
     <>
-      <p>New here? Your AI app needs the QuickBrownFox server first.</p>
+      {!paired && <p>New here? Your AI app needs the QuickBrownFox server first.</p>}
       <Button onClick={() => void openWelcomePage().then(() => window.close())}>How to set up</Button>
     </>
   );
