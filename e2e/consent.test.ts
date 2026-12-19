@@ -107,7 +107,7 @@ describe("Read consent", () => {
     expect(reply.isError).toBe(false);
     expect(reply.text).toMatch(/^✓ get text\nLine 0001 of the long page/);
     expect(reply.text).not.toMatch(/Line 2000/);
-    expect(reply.text).toMatch(/\n\[text cut at [\d,]+ characters: [\d,]+ more not shown\]$/);
+    expect(reply.text).toMatch(/\n\[text cut at [\d,]+ characters: [\d,]+ more not shown\. Read on with `get text --offset \d+`\]$/);
     expect(reply.text.length).toBeLessThan(21_000);
   });
 

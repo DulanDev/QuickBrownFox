@@ -177,7 +177,7 @@ describe("Ref targets", () => {
     const reply = await app.browser("get value e1");
 
     expect(reply.isError).toBe(false);
-    expect(reply.text).toMatch(/\n\[value cut at 20,000 characters: 5,000 more not shown\]$/);
+    expect(reply.text).toMatch(/\n\[value cut at 20,000 characters: 5,000 more not shown\. Read on with `get value e1 --offset 20000`\]$/);
     expect(reply.text.length).toBeLessThan(20_200);
   });
 

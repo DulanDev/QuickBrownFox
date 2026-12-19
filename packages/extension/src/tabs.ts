@@ -8,7 +8,6 @@ import {
   ErrorCodes,
   PAGE_LOAD_TIMEOUT_MS,
   RpcError,
-  redactUrl,
   type FindParams,
   type FindResult,
   type AmbiguousTargetData,
@@ -62,7 +61,8 @@ import {
   type TabListResult,
   type TabParams,
   type TextParams,
-  type TextResult,
+  type TextPart,
+  isReadOffset,
   type LinksParams,
   type LinksResult,
   type ValueParams,
@@ -97,7 +97,8 @@ import {
 import type { ActionSpec } from "./snapshot/actions.ts";
 import type { FrameMatches, PageAnswer, PageEngine } from "./snapshot/content.ts";
 import { groupTitle } from "./group-title.ts";
-import { capLinks } from "./links.ts";
+import { linksPart } from "./links.ts";
+import { capText, optionsPart, textPart } from "./parts.ts";
 import { captureWithinCap, planCapture, type Region } from "./screenshot.ts";
 import { decide, isAgentTab, siteOf, type Decision, type PolicyRequest, type PolicyState, type SessionFacts, type TabFacts } from "./policy.ts";
 import type { FrameAccess, HookedFrame } from "./page-hooks.ts";
@@ -425,27 +426,28 @@ export class AgentTabs {
     await browser.tabs.remove(tabId);
   }
 
-  /** The visible text of the page or of one element, under Read consent for its Site, cut at MAX_TEXT_CHARS. */
-  async text({ session, tabId, target }: TextParams): Promise<TextResult> {
+  /** The visible text of the page or of one element, from `offset` on, under Read consent for its Site, cut at MAX_TEXT_CHARS. */
+  async text({ session, tabId, target, offset = 0 }: TextParams): Promise<TextPart> {
     if (target !== undefined) checkTarget(target);
+    checkOffset(offset);
     const text = answered(
       target === undefined ? await this.readPage(session, tabId, "text", target) : await this.readTarget(session, tabId, target, "read", askFrame(tabId, "text")),
     );
-    return capText(text, MAX_TEXT_CHARS);
+    return textPart(text, offset, MAX_TEXT_CHARS);
   }
 
   /**
    * The links the page or one element shows, under Read consent for its Site,
-   * from the same frames as `text`: cut at MAX_LINKS_CHARS, the secrets in
-   * URLs redacted.
+   * from the same frames as `text`: from the `offset`th on, cut at
+   * MAX_LINKS_CHARS, the secrets in URLs redacted.
    */
-  async links({ session, tabId, target }: LinksParams): Promise<LinksResult> {
+  async links({ session, tabId, target, offset = 0 }: LinksParams): Promise<LinksResult> {
     if (target !== undefined) checkTarget(target);
+    checkOffset(offset);
     const read = answered(
       target === undefined ? await this.readPage(session, tabId, "links", target) : await this.readTarget(session, tabId, target, "read", askFrame(tabId, "links")),
     );
-    const links = read.links.map((link) => ({ text: redactUrl(link.text), url: redactUrl(link.url) }));
-    return { links: capLinks(links, MAX_LINKS_CHARS), total: links.length, leftOut: read.leftOut };
+    return linksPart(read, offset, MAX_LINKS_CHARS);
   }
 
   /**
@@ -521,12 +523,13 @@ export class AgentTabs {
     return { count: matched.found.reduce((sum, f) => sum + f.count, 0) };
   }
 
-  /** A form field's value, under Read consent for its Site, its text cut at MAX_VALUE_CHARS. */
-  async value({ session, tabId, target }: ValueParams): Promise<ValueResult> {
+  /** A form field's value, under Read consent for its Site, its text or chosen options from `offset` on, cut at MAX_VALUE_CHARS. */
+  async value({ session, tabId, target, offset = 0 }: ValueParams): Promise<ValueResult> {
     checkTarget(target);
+    checkOffset(offset);
     const value = answered(await this.readTarget(session, tabId, target, "read", askFrame(tabId, "value")));
-    if (value.kind === "text") return { kind: "text", ...capText(value.text, MAX_VALUE_CHARS) };
-    if (value.kind === "options") return capOptions(value.selected, MAX_VALUE_CHARS);
+    if (value.kind === "text") return { kind: "text", ...textPart(value.text, offset, MAX_VALUE_CHARS) };
+    if (value.kind === "options") return { kind: "options", ...optionsPart(value.selected, offset, MAX_VALUE_CHARS) };
     return value;
   }
 
@@ -1603,36 +1606,14 @@ async function readTabInfo(tabId: number): Promise<TabInfo> {
   return { tabId, url: tab.url ?? "", title: tab.title ?? "" };
 }
 
-/** A select's chosen options, as many as fit in `max` characters, and how many were left out. */
-function capOptions(selected: string[], max: number): ValueResult {
-  const kept: string[] = [];
-  let length = 0;
-  for (const option of selected) {
-    length += option.length + 1;
-    if (length > max) break;
-    kept.push(option);
-  }
-  return { kind: "options", selected: kept, cut: selected.length - kept.length };
-}
-
 /** Refuses a target that is not well formed, before the page is asked. */
 function checkTarget(target: unknown): void {
   if (!isTarget(target)) throw new RpcError(ErrorCodes.refused, "the target is not well formed. Run `help targets` for the ways to name an element.");
 }
 
-/** `text`, cut at `max` characters if longer, and how much was cut. */
-function capText(text: string, max: number): TextResult {
-  const kept = text.length > max ? cutText(text, max) : text;
-  return { text: kept, cut: text.length - kept.length };
-}
-
-/** The start of `text`, ending at a line break if one is near, and never inside a surrogate pair. */
-function cutText(text: string, max: number): string {
-  let end = max;
-  const lineEnd = text.lastIndexOf("\n", max);
-  if (lineEnd > max / 2) end = lineEnd;
-  if (/[\uD800-\uDBFF]/.test(text[end - 1] ?? "")) end--;
-  return text.slice(0, end);
+/** Refuses an offset that is not a whole number, 0 or more. */
+function checkOffset(offset: unknown): void {
+  if (!isReadOffset(offset)) throw new RpcError(ErrorCodes.refused, "the offset is not a whole number, 0 or more.");
 }
 
 /** The frame that holds what a target names, as `readTarget` found it. */
