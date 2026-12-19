@@ -1,4 +1,4 @@
-import type { ConsentView, InteractDuration, ReadAnySite } from "./consent.ts";
+import type { ConsentView, ReadAnySite } from "./consent.ts";
 import type { LinkStatus } from "./daemon-link.ts";
 import type { ConsentLevel } from "./policy.ts";
 
@@ -12,7 +12,9 @@ export type PopupRequest =
   | { type: "reset-port" }
   | { type: "consent" }
   | { type: "allow-read"; site: string }
-  | { type: "allow-interact"; site: string; duration: InteractDuration }
+  | { type: "allow-interact"; site: string; duration: "always" }
+  /** `shown` is the ids of the Sessions the request named: the grant covers no other. */
+  | { type: "allow-interact"; site: string; duration: "session"; shown: string[] }
   | { type: "deny"; site: string; level?: ConsentLevel }
   /** Revoking Read revokes Interact too. With `session`, only that Session's Interact grant. */
   | { type: "revoke"; site: string; level?: ConsentLevel; session?: string }

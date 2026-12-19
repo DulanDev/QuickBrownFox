@@ -147,3 +147,66 @@ describe("Read consent", () => {
     expect(await (await second.openPopup()).text()).toMatch(/Sites agents may read\n+qbf\.test/i);
   });
 });
+
+describe("Interact from a Read request", () => {
+  const COUNT = "getByRole('button', {name: 'Count'})";
+  const NOTE = "Allow Interact lets Test App read, click, type and otherwise act there, until its session ends.";
+
+  it("lets the agent read and click after one press, for its Session alone, until it ends", async () => {
+    const { app, firefox, harness } = await pairedApp();
+    const url = harness.siteUrl("qbf.test", "/click/page.html");
+    expect((await app.browser(`goto ${url}\nsnapshot`)).text).toMatch(/no Read consent for qbf\.test/);
+
+    const popup = await firefox.openPopup();
+    const request = await popup.waitForText(/Test App asks to read qbf\.test/);
+    expect(request).toContain(NOTE);
+    expect(request).toMatch(/Allow Read\nAllow Interact\nDeny/);
+    await popup.click("Allow Interact and Read this session for qbf.test");
+    const text = await popup.waitForText(/Sites agents may act on\n+qbf\.test · this session of Test App/i);
+    expect(text, "the popup shows no Requests section").not.toMatch(/^Requests$/im);
+    expect(text, "the Site is not open to every agent").toMatch(/Sites agents may read\n+None yet/i);
+    await expect.poll(() => firefox.badgeText()).toBe("");
+
+    const reply = await app.browser(`snapshot\nclick ${COUNT}`);
+    expect(reply.isError, reply.text).toBe(false);
+    expect(reply.text).toMatch(/button "Count"/);
+
+    const second = await harness.connectApp("Second App");
+    expect((await second.browser(`goto ${url}\nsnapshot`)).text).toMatch(/no Read consent for qbf\.test/);
+
+    await app.close();
+    await (await firefox.openPopup()).waitForText(/Sites agents may act on\n+None\./i);
+  });
+
+  it("answers for the Sessions its sentence names, when another App waits to interact with the same Site", async () => {
+    const { app, firefox, harness } = await pairedApp();
+    const url = harness.siteUrl("qbf.test", "/click/page.html");
+    const second = await harness.connectApp("Second App");
+    await app.browser(`goto ${url}\nsnapshot`);
+    await second.browser(`goto ${url}\nclick ${COUNT}`);
+
+    const popup = await firefox.openPopup();
+    await popup.waitForText(/Second App asks to interact with qbf\.test\. Allow Interact:/);
+    expect(await popup.text()).toContain(NOTE);
+    await popup.click("Allow Interact and Read this session for qbf.test");
+    await popup.waitForText(/qbf\.test · this session of Test App/);
+
+    expect((await app.browser(`click ${COUNT}`)).isError).toBe(false);
+    expect((await second.browser(`click ${COUNT}`)).text).toMatch(/no Interact consent for qbf\.test/);
+    await popup.click("Allow Interact this session for qbf.test");
+    await popup.waitForText(/qbf\.test · this session of Second App/);
+    expect((await second.browser(`click ${COUNT}`)).isError).toBe(false);
+  });
+
+  it("is not offered once no Session waits on the request, even in a popup already open", async () => {
+    const { app, firefox, harness } = await pairedApp();
+    await app.browser(`goto ${harness.siteUrl("qbf.test", "/click/page.html")}\nsnapshot`);
+    const popup = await firefox.openPopup();
+    await popup.waitForText(/^Allow Interact$/m);
+
+    await app.close();
+
+    const text = await popup.waitForText(/^(?![\s\S]*Allow Interact)/);
+    expect(text).toMatch(/Test App asks to read qbf\.test\nAllow Read\nDeny/);
+  });
+});

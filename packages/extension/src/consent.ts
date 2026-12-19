@@ -131,33 +131,41 @@ export class Consent {
 
   /**
    * Allow agents to act on `site`: "always", which replaces any "This
-   * session" grants for it, or only for the Sessions that asked ("session"),
-   * until each ends. Interact implies Read, so a Read
-   * request that the grant covers is dropped too.
+   * session" grants for it, or only for `shown` ("session"), until each ends.
+   * `shown` is the ids of the Sessions the popup named when the user pressed:
+   * one that asked since, or has ended, gets nothing. Interact implies Read,
+   * so a press answers the Site's Read and Interact requests alike, once no
+   * Session is left waiting on them.
    */
-  async allowInteract(site: string, duration: InteractDuration): Promise<void> {
+  async allowInteract(site: string, duration: "always"): Promise<void>;
+  async allowInteract(site: string, duration: "session", shown: readonly string[]): Promise<void>;
+  async allowInteract(site: string, duration: InteractDuration, shown: readonly string[] = []): Promise<void> {
     await this.loaded;
-    const asked = this.pending.get(pendingKey(site, "interact"));
-    this.pending.delete(pendingKey(site, "interact"));
+    const keys = [pendingKey(site, "read"), pendingKey(site, "interact")];
+    if (duration === "always" || this.blocked.includes(site)) for (const key of keys) this.pending.delete(key);
     if (this.blocked.includes(site)) return this.changed();
-    const sessions = [...(asked?.sessions ?? [])].map(([id, app]) => ({ id, app }));
-    const has = (session?: string) => this.grants.some((g) => isInteractGrant(g, site) && g.session?.id === session);
     if (duration === "always") {
       // "Always" covers every Session: it replaces the Site's "This session" grants.
       this.grants = this.grants.filter((g) => !isInteractGrant(g, site));
       this.grants.push({ site, level: "interact" });
     } else {
-      for (const session of sessions) if (!has(session.id)) this.grants.push({ site, level: "interact", session });
-    }
-    // A Read request is answered too once every Session still waiting on it can now read.
-    const read = this.pending.get(pendingKey(site, "read"));
-    if (read) {
-      let covered = false;
-      for (const { id } of sessions) covered = read.sessions.delete(id) || covered;
-      if (duration === "always" || (covered && read.sessions.size === 0)) this.pending.delete(pendingKey(site, "read"));
+      for (const id of shown) this.allowSession(site, id, keys);
     }
     await this.save();
     await this.changed();
+  }
+
+  /** Let the Session `id` act on `site`, if it waits on one of the Site's requests (`keys`), and stop it waiting. */
+  private allowSession(site: string, id: string, keys: string[]): void {
+    for (const key of keys) {
+      const request = this.pending.get(key);
+      const app = request?.sessions.get(id);
+      if (!request || app === undefined) continue;
+      request.sessions.delete(id);
+      if (request.sessions.size === 0) this.pending.delete(key);
+      if (this.grants.some((g) => isInteractGrant(g, site) && g.session?.id === id)) continue;
+      this.grants.push({ site, level: "interact", session: { id, app } });
+    }
   }
 
   /** Drop the request. The agent's next attempt asks again. */
@@ -189,27 +197,27 @@ export class Consent {
     await this.loaded;
     const before = this.grants.length;
     this.grants = this.grants.filter((g) => !(g.level === "interact" && g.session?.id === id));
-    let dropped = false;
+    let waited = false;
     for (const [key, p] of this.pending) {
       if (!p.sessions.delete(id)) continue;
-      if (p.level === "interact" && p.sessions.size === 0) {
-        this.pending.delete(key);
-        dropped = true;
-      }
+      waited = true;
+      if (p.level === "interact" && p.sessions.size === 0) this.pending.delete(key);
     }
-    if (dropped || this.grants.length !== before) await this.changed();
+    // A Read request stays, but an open popup must stop offering it "this session" for this Session.
+    if (waited || this.grants.length !== before) await this.changed();
   }
 
   /** Every Session has ended, as when the Daemon's link drops. */
   async endAllSessions(): Promise<void> {
     await this.loaded;
-    const before = this.grants.length + this.pending.size;
+    const before = this.grants.length;
+    const waited = [...this.pending.values()].some((p) => p.sessions.size > 0);
     this.grants = this.grants.filter((g) => g.level !== "interact" || g.session === undefined);
     for (const [key, p] of this.pending) {
       p.sessions.clear();
       if (p.level === "interact") this.pending.delete(key);
     }
-    if (this.grants.length + this.pending.size !== before) await this.changed();
+    if (waited || this.grants.length !== before) await this.changed();
   }
 
   /**
