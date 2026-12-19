@@ -60,7 +60,7 @@ import { consoleCommand } from "./console-messages.ts";
 export interface EngineContext {
   /**
    * The connected, paired extension, or undefined when none is connected.
-   * Throws, with what to tell the user, when it is connected but not paired.
+   * Throws, with what to tell the user, when it is connected but not paired, or was refused.
    */
   extension(): RpcPeer | undefined;
   extensionPort: number;

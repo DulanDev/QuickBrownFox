@@ -22,6 +22,15 @@ const FIRST_RETRY_MS = 250;
 const MAX_RETRY_MS = 5_000;
 const UNPAIR_TIMEOUT_MS = 2_000;
 
+/** Why a profile the Daemon let in has to pair. So that nobody replaces a Pairing by accident, it says when the code does that. */
+function pairingNotice(replaces: boolean, hadKey: boolean): string | undefined {
+  if (!replaces) return hadKey ? "The Daemon no longer knows this Firefox profile. Pair again with a new code." : undefined;
+  const other = hadKey
+    ? "Another Firefox profile was paired with QuickBrownFox in place of this one."
+    : "Another Firefox profile is paired with QuickBrownFox, or this one was before you reinstalled the add-on.";
+  return `${other} Pairing this profile replaces that Pairing. To keep the other profile, open it instead.`;
+}
+
 /** What the popup shows. */
 export interface LinkStatus {
   /** Connected and greeted, refused by the Daemon, or still trying. */
@@ -208,9 +217,7 @@ export class DaemonLink {
       this.update({
         connection: "connected",
         paired: false,
-        notice: stored.key
-          ? "The Daemon no longer knows this Firefox profile. Pair again with a new code."
-          : undefined,
+        notice: pairingNotice(message.replaces === true, stored.key !== undefined),
       });
     }
     return true;
