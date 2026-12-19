@@ -27,6 +27,8 @@ const FIXTURES = join(root, "e2e/fixtures");
 export interface BrowserReply {
   text: string;
   isError: boolean;
+  /** The images the reply carries after its text, such as screenshots. Left out when it carries none. */
+  images?: { data: string; mimeType: string }[];
 }
 
 export interface App {
@@ -69,6 +71,14 @@ export interface Firefox {
   ungroupTab(url: string): Promise<void>;
   /** Open `url` in a new foreground tab, as a user does, and wait for it to load. */
   openTab(url: string): Promise<void>;
+  /** Click the link with this text in the tab in front, with a real mouse click, as a user does. */
+  clickLink(text: string): Promise<void>;
+  /** Firefox's downloads folder: a temporary folder of the harness's own, so tests never touch the user's. */
+  downloadDir: string;
+  /** Wait for a tab to show Firefox's own dialog (alert, confirm, prompt), answer it as a user does, and return its message. */
+  answerDialog(accept: boolean): Promise<string>;
+  /** Wait for Firefox's prompt to share data with the extension, click its Allow or Cancel button as a user does, and return its text. */
+  answerDataPrompt(accept: boolean): Promise<string>;
   /** The text on the QuickBrownFox toolbar button's badge, "" when it shows none. */
   badgeText(): Promise<string>;
   exit(): Promise<void>;
@@ -97,6 +107,12 @@ export interface Harness {
   siteUrl(host: (typeof TEST_HOSTS)[number], path?: string): string;
   connectApp(name: string): Promise<App>;
   launchFirefox(options?: LaunchOptions): Promise<Firefox>;
+  /**
+   * Raise a signal for fixture pages: the next request for `/signal/<name>`
+   * answers "yes", and later ones "no" until it is raised again. A fixture
+   * page polls it to act when the test says, such as a frame reloading itself.
+   */
+  signal(name: string): void;
   /** A new empty folder, removed when the harness closes. */
   tempDir(prefix: string): Promise<string>;
   daemonInfo(): Promise<DaemonInfo>;
@@ -123,6 +139,7 @@ export async function startHarness(): Promise<Harness> {
 
     fixtureUrl: (path = "/") => new URL(path, fixtures.url).href,
     siteUrl: (host, path = "/") => new URL(path, `http://${host}:${new URL(fixtures.url).port}/`).href,
+    signal: (name) => fixtures.signals.add(name),
 
     async connectApp(name) {
       const transport = new StdioClientTransport({
@@ -142,6 +159,7 @@ export async function startHarness(): Promise<Harness> {
       // The built extension, with its default Daemon port pointed at this harness.
       const sourceDir = await harness.tempDir("qbf-ext-");
       const profileDir = options.profileDir ?? (await harness.tempDir("qbf-profile-"));
+      const downloadDir = await harness.tempDir("qbf-downloads-");
       await cp(EXTENSION_DIST, sourceDir, { recursive: true });
       await writeFile(join(sourceDir, "config.json"), JSON.stringify({ daemonPort: extensionPort }));
       const marionettePort = await freePort();
@@ -166,6 +184,10 @@ export async function startHarness(): Promise<Harness> {
             // storage, as an installed add-on keeps it, so a restarted Firefox stays paired.
             "extensions.webextensions.keepStorageOnUninstall": true,
             "extensions.webextensions.keepUuidOnUninstall": true,
+            // Downloads go to the harness's own folder, never the user's Downloads.
+            "browser.download.dir": downloadDir,
+            "browser.download.folderList": 2,
+            "browser.download.useDownloadDir": true,
           },
           noReload: true,
           noInput: true,
@@ -177,6 +199,7 @@ export async function startHarness(): Promise<Harness> {
       await marionette.send("Marionette:SetContext", { value: "chrome" });
       let exited = false;
       const firefox: Firefox = {
+        downloadDir,
         openPopup: () => openPopup(marionette),
         ungroupTab: (url) =>
           marionette.script<void>(
@@ -204,6 +227,74 @@ export async function startHarness(): Promise<Harness> {
             ))
           ) {
             if (Date.now() > deadline) throw new Error(`the tab did not load ${url}`);
+            await new Promise((resolve) => setTimeout(resolve, 100));
+          }
+        },
+        async clickLink(text) {
+          // Marionette's content context reaches the pages; its element click is trusted input.
+          await marionette.send("Marionette:SetContext", { value: "content" });
+          try {
+            const handles = await marionette.send<string[]>("WebDriver:GetWindowHandles");
+            let found = false;
+            for (const handle of handles) {
+              await marionette.send("WebDriver:SwitchToWindow", { handle, focus: false });
+              // Only the tab in front is visible.
+              const { value: inFront } = await marionette.send<{ value: boolean }>("WebDriver:ExecuteScript", {
+                script: `return document.visibilityState === "visible";`,
+                args: [],
+              });
+              if (!inFront) continue;
+              const { value: element } = await marionette.send<{ value: Record<string, string> }>("WebDriver:FindElement", {
+                using: "link text",
+                value: text,
+              });
+              await marionette.send("WebDriver:ElementClick", { id: Object.values(element)[0] });
+              found = true;
+              break;
+            }
+            if (!found) throw new Error("no tab is in front");
+          } finally {
+            await marionette.send("Marionette:SetContext", { value: "chrome" });
+          }
+        },
+        async answerDialog(accept) {
+          // Marionette's content context sees each tab's dialogs; asking for one's text leaves it open.
+          await marionette.send("Marionette:SetContext", { value: "content" });
+          try {
+            const deadline = Date.now() + 10_000;
+            for (;;) {
+              for (const handle of await marionette.send<string[]>("WebDriver:GetWindowHandles")) {
+                await marionette.send("WebDriver:SwitchToWindow", { handle, focus: false });
+                const shown = await marionette.send<{ value: string }>("WebDriver:GetAlertText").catch(() => undefined);
+                if (shown === undefined) continue;
+                await marionette.send(accept ? "WebDriver:AcceptAlert" : "WebDriver:DismissAlert");
+                return shown.value;
+              }
+              if (Date.now() > deadline) throw new Error("no tab shows a dialog");
+              await new Promise((resolve) => setTimeout(resolve, 100));
+            }
+          } finally {
+            await marionette.send("Marionette:SetContext", { value: "chrome" });
+          }
+        },
+        async answerDataPrompt(accept) {
+          const deadline = Date.now() + 10_000;
+          const find = (what: string) =>
+            marionette.script<never>(
+              `const prompt = document.getElementById("addon-webext-permissions-notification");
+               if (!prompt || document.getElementById("notification-popup").state !== "open") return null;
+               ${what}`,
+            );
+          for (;;) {
+            const text = (await find(`return prompt.innerText || prompt.textContent;`)) as string | null;
+            if (text !== null) {
+              // Firefox ignores clicks on a prompt that has only just opened.
+              await new Promise((resolve) => setTimeout(resolve, 1_000));
+              // Marionette's element click can't reach into this panel, so press the button itself.
+              await find(`prompt.${accept ? "button" : "secondaryButton"}.click();`);
+              return text;
+            }
+            if (Date.now() > deadline) throw new Error("Firefox did not ask to share data");
             await new Promise((resolve) => setTimeout(resolve, 100));
           }
         },
@@ -270,11 +361,14 @@ export async function startHarness(): Promise<Harness> {
 function mcpApp(client: Client): App {
   const browser = async (commands: string): Promise<BrowserReply> => {
     const result = await client.callTool({ name: "browser", arguments: { commands } });
-    const content = result.content as { type: string; text?: string }[];
-    return {
-      text: content.map((c) => c.text ?? "").join("\n"),
+    const content = result.content as { type: string; text?: string; data?: string; mimeType?: string }[];
+    const reply: BrowserReply = {
+      text: content.filter((c) => c.type === "text").map((c) => c.text ?? "").join("\n"),
       isError: result.isError === true,
     };
+    const images = content.filter((c) => c.type === "image").map((c) => ({ data: c.data ?? "", mimeType: c.mimeType ?? "" }));
+    if (images.length > 0) reply.images = images;
+    return reply;
   };
   return {
     browser,
@@ -297,9 +391,25 @@ function mcpApp(client: Client): App {
 export async function pairThroughPopup(app: App, firefox: Firefox): Promise<void> {
   const code = await pairingCode(app);
   const popup = await firefox.openPopup();
+  // Firefox asks once: after an un-pair it still has the user's answer.
+  const asks = /Firefox then asks/.test(await popup.text());
   await popup.fill("Pairing code", code);
   await popup.click("Pair");
-  await popup.waitForText(/^Paired\. AI apps/m);
+  if (asks) await firefox.answerDataPrompt(true);
+  await (await firefox.openPopup()).waitForText(/^Paired\. AI apps/m);
+}
+
+/**
+ * Let a restarted Firefox share data again, through Allow sharing in the popup.
+ * Firefox uninstalls the temporary add-on web-ext installs when it exits, and the
+ * user's answer goes with it; there is no pref to keep it, as there is for storage.
+ */
+export async function allowSharingAgain(firefox: Firefox): Promise<void> {
+  const popup = await firefox.openPopup();
+  await popup.waitForText(/Paired, but AI apps can't use/);
+  await popup.click("Allow sharing");
+  await firefox.answerDataPrompt(true);
+  await (await firefox.openPopup()).waitForText(/^Paired\. AI apps/m);
 }
 
 /** Call the browser tool until it fails for want of Pairing, and return the code it gives. */
@@ -331,16 +441,36 @@ const CONTENT_TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript",
   ".css": "text/css",
+  ".json": "application/json",
 };
 
-async function serveFixtures(): Promise<{ url: string; close(): Promise<void> }> {
+async function serveFixtures(): Promise<{ url: string; signals: Set<string>; close(): Promise<void> }> {
+  const signals = new Set<string>();
   const server: Server = createServer(async (req, res) => {
     const path = new URL(req.url ?? "/", "http://x").pathname;
+    if (path === "/hang") {
+      // A page that never arrives, such as a frame that hasn't loaded yet. Closing the server ends it.
+      return;
+    }
+    if (path.startsWith("/signal/")) {
+      const raised = signals.delete(path.slice("/signal/".length));
+      res.writeHead(200, { "content-type": "text/plain", "cache-control": "no-store" });
+      res.end(raised ? "yes" : "no");
+      return;
+    }
     if (path === "/slow-image") {
       // An image that takes a second, so a page using it finishes loading late.
       await new Promise((r) => setTimeout(r, 1_000));
       res.writeHead(200, { "content-type": "image/svg+xml" });
       res.end('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>');
+      return;
+    }
+    if (path === "/upload-echo" && req.method === "POST") {
+      // A form sent here gets back what it sent, as plain text: an upload's file names and content show.
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(chunk as Buffer);
+      res.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
+      res.end(Buffer.concat(chunks));
       return;
     }
     const file = normalize(join(FIXTURES, path.endsWith("/") ? `${path}index.html` : path));
@@ -360,6 +490,11 @@ async function serveFixtures(): Promise<{ url: string; close(): Promise<void> }>
   const { port } = server.address() as AddressInfo;
   return {
     url: `http://127.0.0.1:${port}/`,
-    close: () => new Promise((resolve) => server.close(() => resolve())),
+    signals,
+    close: () =>
+      new Promise((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections();
+      }),
   };
 }

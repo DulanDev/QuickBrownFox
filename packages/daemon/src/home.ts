@@ -13,7 +13,12 @@ export interface DaemonInfo {
   token: string;
   /** Loopback port the extension connects to. */
   extensionPort: number;
+  /** Set once the Daemon takes no more Apps: it exits when its running calls are done. */
+  draining?: boolean;
 }
+
+/** The longest a Daemon told to stop lets its running calls go on. */
+export const DRAIN_MS = 30_000;
 
 /** The QuickBrownFox home: `~/.quickbrownfox`, or `QUICKBROWNFOX_HOME`. */
 export function homeDir(): string {

@@ -13,31 +13,102 @@ import {
 import { AuditLog } from "./audit.ts";
 import { Consent, READ_ANY_SITE_MODES, type ConsentView, type ReadAnySite } from "./consent.ts";
 import { DaemonLink, type LinkStatus } from "./daemon-link.ts";
+import { hasDataConsent, watchDataConsent, withDataConsent } from "./data-consent.ts";
+import { NetworkCapture } from "./network.ts";
+import { Dialogs } from "./dialogs.ts";
+import { EvalSetting } from "./eval-setting.ts";
+import { ConsoleCapture } from "./console.ts";
+import { PageHooks } from "./page-hooks.ts";
+import type { ConsentLevel } from "./policy.ts";
+import { Stop } from "./stop.ts";
 import { AgentTabs } from "./tabs.ts";
 import type { PopupNotice, PopupRequest } from "./popup-messages.ts";
 
 /** Tell an open popup; with none open there is nobody to tell. */
 const notifyPopup = (notice: PopupNotice) => browser.runtime.sendMessage(notice).catch(() => {});
 
-const consent = new Consent((view: ConsentView) => notifyPopup({ type: "consent-changed", consent: view }));
+// Consent draws the badge, which shows Stop first. Each refers to the other only once both exist:
+// Stop calls back after an await or a press, and Consent asks Stop only after its own await.
+const stop = new Stop(
+  (stopped) => {
+    void consent.showBadge();
+    // Stop halts every Session: no capture goes on while it lasts.
+    if (stopped) network.stopAll();
+  },
+  // After the save, so that an open popup doesn't say "Stopped" while closing Firefox could still undo it.
+  (stopped) => notifyPopup({ type: "stop-changed", stopped }),
+);
+const consent = new Consent(
+  (view: ConsentView) => notifyPopup({ type: "consent-changed", consent: view }),
+  () => stop.isStopped(),
+);
 const tabs = new AgentTabs(consent);
+const network = new NetworkCapture();
 const audit = new AuditLog(() => notifyPopup({ type: "audit-changed" }));
+const hooks = new PageHooks((tabId, frameId, url) => tabs.frameAccess(tabId, frameId, url));
+const dialogs = new Dialogs(hooks, (params) => tabs.requireInteract(params));
+// Only the popup turns eval on or off: no agent call does.
+const evalSetting = new EvalSetting((on) => notifyPopup({ type: "eval-changed", on }));
+const consoleCapture = new ConsoleCapture(hooks);
 
-/** The agent calls, each recorded in the audit log. */
+watchDataConsent((given) => {
+  // Nothing more may be shared: what was captured goes too.
+  if (!given) network.stopAll();
+  notifyPopup({ type: "data-consent-changed", given });
+});
+
+/** With no Session left, the page hooks leave the user's pages alone. */
+const afterSessionsEnd = () => {
+  if (tabs.hasSessions()) return hooks.refresh().catch(() => {});
+  consoleCapture.forgetAll();
+  return hooks.deactivate().catch(() => {});
+};
+
+/** The agent calls: each recorded in the audit log, refused without data consent, and refused or cut short by Stop. */
 const agentCalls: RpcHandlers = {
   [ExtensionMethods.navigate]: (params) => tabs.navigate(params),
   [ExtensionMethods.history]: (params) => tabs.history(params),
   [ExtensionMethods.tabInfo]: (params) => tabs.tabInfo(params),
   [ExtensionMethods.text]: (params) => tabs.text(params),
+  [ExtensionMethods.value]: (params) => tabs.value(params),
+  [ExtensionMethods.count]: (params) => tabs.count(params),
   [ExtensionMethods.snapshot]: (params) => tabs.snapshot(params),
+  [ExtensionMethods.find]: (params) => tabs.find(params),
+  [ExtensionMethods.click]: (params) => tabs.act(params, { action: "click" }),
+  [ExtensionMethods.dblclick]: (params) => tabs.act(params, { action: "dblclick" }),
+  [ExtensionMethods.hover]: (params) => tabs.act(params, { action: "hover" }),
+  [ExtensionMethods.drag]: (params) => tabs.drag(params),
+  [ExtensionMethods.select]: (params) => tabs.select(params),
+  [ExtensionMethods.check]: (params) => tabs.setChecked(params),
+  [ExtensionMethods.scroll]: (params) => tabs.scroll(params),
+  [ExtensionMethods.wait]: (params) => tabs.wait(params),
+  [ExtensionMethods.fill]: (params) => tabs.fill(params),
+  [ExtensionMethods.type]: (params) => tabs.type(params),
+  [ExtensionMethods.press]: (params) => tabs.press(params),
+  [ExtensionMethods.download]: (params) => tabs.download(params),
+  [ExtensionMethods.upload]: (params) => tabs.upload(params),
+  [ExtensionMethods.screenshot]: (params) => tabs.screenshot(params),
   [ExtensionMethods.tabList]: (params) => tabs.list(params),
   [ExtensionMethods.tabClose]: (params) => tabs.close(params),
+  [ExtensionMethods.requests]: async (params) => {
+    const tab = await tabs.requireRead(params.session, params.tabId);
+    return network.requests(params, tab, (url) => tabs.mayReadFrame(params.session, tab, url));
+  },
+  [ExtensionMethods.dialog]: (params) => dialogs.queue(params),
+  [ExtensionMethods.evaluate]: async (params) => tabs.evaluate(params, await evalSetting.isOn()),
+  [ExtensionMethods.console]: async (params) => {
+    const tab = await tabs.requireHookedRead(params.session, params.tabId);
+    return consoleCapture.console(params, tab, (url) => tabs.mayReadFrame(params.session, tab, url));
+  },
 };
 
 const handlers: RpcHandlers = {
-  ...Object.fromEntries(Object.entries(agentCalls).map(([method, handler]) => [method, audit.audited(method, handler)])),
+  ...Object.fromEntries(Object.entries(agentCalls).map(([method, handler]) => [method, audit.audited(method, stop.guarded(withDataConsent(dialogs.reporting(method, handler))))])),
   // The Daemon's own bookkeeping: no agent makes these calls, so they are not logged.
-  [ExtensionMethods.sessionEnded]: async ({ session }: SessionEndedParams) => tabs.endSession(session),
+  [ExtensionMethods.sessionEnded]: async ({ session }: SessionEndedParams) => {
+    await tabs.endSession(session);
+    await afterSessionsEnd();
+  },
   [ExtensionMethods.ping]: async (): Promise<PingResult> => ({
     extensionVersion: browser.runtime.getManifest().version,
     browserVersion: (await browser.runtime.getBrowserInfo()).version,
@@ -59,7 +130,12 @@ async function daemonPort(): Promise<number> {
 
 const link = new DaemonLink(handlers, daemonPort, (status: LinkStatus) => {
   // Every Session lives on the Daemon's link: once it drops, they have all ended.
-  if (status.connection !== "connected") tabs.endAllSessions();
+  if (status.connection !== "connected") {
+    tabs.endAllSessions();
+    // No agent is left to ask for requests: capture of every tab ends.
+    network.stopAll();
+    void afterSessionsEnd();
+  }
   notifyPopup({ type: "status-changed", status });
 });
 
@@ -82,10 +158,19 @@ browser.runtime.onMessage.addListener((message: PopupRequest, sender) => {
       return consent.view();
     case "allow-read":
       return consent.allowRead(String(message.site)).then(() => consent.view());
+    case "allow-interact":
+      if (message.duration !== "always" && message.duration !== "session") return undefined;
+      return consent.allowInteract(String(message.site), message.duration).then(() => consent.view());
     case "deny":
-      return consent.deny(String(message.site)).then(() => consent.view());
+      return consent.deny(String(message.site), levelOf(message.level)).then(() => consent.view());
     case "revoke":
-      return consent.revoke(String(message.site)).then(() => consent.view());
+      return consent
+        .revoke(
+          String(message.site),
+          levelOf(message.level),
+          typeof message.session === "string" ? message.session : undefined,
+        )
+        .then(() => consent.view());
     case "block":
       return consent.block(String(message.input ?? ""));
     case "unblock":
@@ -95,9 +180,27 @@ browser.runtime.onMessage.addListener((message: PopupRequest, sender) => {
       return consent.setReadAnySite(message.mode).then(() => consent.view());
     case "audit":
       return audit.latest(AUDIT_SHOWN);
+    case "data-consent":
+      return hasDataConsent();
+    case "stop-state":
+      return stop.isStopped();
+    case "stop":
+      return stop.stop().then(() => stop.isStopped());
+    case "resume":
+      return stop.resume().then(() => stop.isStopped());
+    case "eval-state":
+      return evalSetting.isOn();
+    case "set-eval":
+      if (typeof message.on !== "boolean") return undefined;
+      return evalSetting.set(message.on).then(() => evalSetting.isOn());
     default:
       return undefined;
   }
 });
+
+/** The consent level a popup message names: Read unless it says Interact. */
+function levelOf(level: unknown): ConsentLevel {
+  return level === "interact" ? "interact" : "read";
+}
 
 link.start();

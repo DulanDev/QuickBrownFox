@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Locators</title>
+  </head>
+  <body>
+    <main>
+      <h1>Your drafts</h1>
+      <p id="welcome">Welcome back, <strong>Ada</strong>.</p>
+      <div class="toolbar">
+        <button type="button">Save</button>
+        <button type="button">Save draft</button>
+        <button type="button" style="display: none">Save hidden</button>
+        <button type="button" aria-hidden="true">Save unseen</button>
+        <button type="button" style="visibility: hidden">Save invisible</button>
+      </div>
+      <form aria-label="Search">
+        <label for="q">Find a draft</label>
+        <input id="q" name="q" placeholder="Search drafts" value="engines" />
+        <input name="tag" aria-label="Tag" placeholder="Add a tag" />
+        <label>Notes <textarea name="notes">Remember the gears</textarea></label>
+        <input type="submit" value="Go" />
+        <input type="hidden" name="secret" value="x" />
+      </form>
+      <ul class="drafts">
+        <li><a href="#1">Draft one</a></li>
+        <li><a href="#2">Draft two</a></li>
+        <li><a href="#3">Draft three</a></li>
+        <li><a href="#4">Draft four</a></li>
+        <li><a href="#5">Draft five</a></li>
+        <li><a href="#6">Draft six</a></li>
+        <li><a href="#7">Draft seven</a></li>
+        <li><a href="#8">Draft eight</a></li>
+        <li><a href="#9">Draft nine</a></li>
+        <li><a href="#10">Draft ten</a></li>
+        <li><a href="#11">Draft eleven</a></li>
+        <li><a href="#12">Draft twelve</a></li>
+      </ul>
+    </main>
+  </body>
+</html>

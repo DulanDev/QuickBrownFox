@@ -22,16 +22,26 @@ export interface RpcRequest {
 
 export type RpcResponse =
   | { id: number; result: unknown }
-  | { id: number; error: { code: ErrorCode; message: string } };
+  | { id: number; error: WireError };
+
+/** An error as it crosses the link. `data` holds anything the caller needs besides the message. */
+export interface WireError {
+  code: ErrorCode;
+  message: string;
+  data?: unknown;
+}
 
 export type RpcMessage = RpcRequest | RpcResponse;
 
 export class RpcError extends Error {
   readonly code: ErrorCode;
-  constructor(code: ErrorCode, message: string) {
+  /** Anything the caller needs besides the message, such as the document a list of Refs belongs to. */
+  readonly data: unknown;
+  constructor(code: ErrorCode, message: string, data?: unknown) {
     super(message);
     this.name = "RpcError";
     this.code = code;
+    this.data = data;
   }
 }
 
@@ -129,16 +139,18 @@ export class RpcPeer {
     clearTimeout(pending.timer);
     this.pending.delete(id);
     if ("error" in response) {
-      const { code, message } = response.error ?? {};
-      pending.reject(new RpcError(code ?? "INTERNAL", message ?? "unknown error"));
+      const { code, message, data } = response.error ?? {};
+      pending.reject(new RpcError(code ?? "INTERNAL", message ?? "unknown error", data));
     } else {
       pending.resolve(response.result);
     }
   }
 }
 
-function toWireError(error: unknown, fallback: ErrorCode): { code: ErrorCode; message: string } {
-  if (error instanceof RpcError) return { code: error.code, message: error.message };
+function toWireError(error: unknown, fallback: ErrorCode): WireError {
+  if (error instanceof RpcError) {
+    return { code: error.code, message: error.message, ...(error.data !== undefined ? { data: error.data } : {}) };
+  }
   return { code: fallback, message: error instanceof Error ? error.message : String(error) };
 }
 

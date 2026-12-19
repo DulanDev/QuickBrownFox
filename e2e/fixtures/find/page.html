@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Find me</title>
+  </head>
+  <body>
+    <header>
+      <nav aria-label="Main">
+        <a href="/">Home</a>
+        <a href="#account">Sign in</a>
+      </nav>
+    </header>
+    <main>
+      <section id="account" aria-labelledby="account-title">
+        <h2 id="account-title">Sign in to your account</h2>
+        <p>Already registered? Please <strong>sign in</strong> below.</p>
+        <form aria-label="Account">
+          <label>Email <input type="email" name="email" /></label>
+          <button type="submit">Sign In</button>
+        </form>
+      </section>
+      <div class="help">
+        <div>Trouble? You can SIGN IN with a code.</div>
+      </div>
+      <div hidden><button type="button">Sign in, hidden</button></div>
+      <p style="display: none">Sign in, not displayed</p>
+      <p style="visibility: hidden">Sign in, invisible</p>
+      <p aria-hidden="true">Sign in, hidden from assistive technology</p>
+      <p>Nothing else to see here.</p>
+    </main>
+  </body>
+</html>

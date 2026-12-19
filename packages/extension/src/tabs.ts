@@ -8,35 +8,133 @@ import {
   ErrorCodes,
   PAGE_LOAD_TIMEOUT_MS,
   RpcError,
+  type FindParams,
+  type FindResult,
+  type AmbiguousTargetData,
+  type ActionResult,
+  type CheckParams,
+  type ClickParams,
+  type DragParams,
+  isSelectOptions,
+  isTypedText,
+  MAX_TYPED_CHARS,
+  type FillParams,
+  type UploadParams,
+  isUploadFiles,
+  MAX_UPLOAD_BYTES,
+  MAX_UPLOAD_FILES,
+  type TypeParams,
+  type PressParams,
+  parseKey,
+  MAX_SELECT_OPTION_CHARS,
+  MAX_SELECT_OPTIONS,
+  type SelectParams,
+  DEFAULT_WAIT_MS,
+  isScrollPixels,
+  isWaitMs,
+  MAX_SCROLL_PIXELS,
+  MAX_WAIT_MS,
+  type ScrollParams,
+  type ScrollResult,
+  type ScreenshotParams,
+  type ScreenshotResult,
+  type WaitParams,
+  type WaitResult,
+  type CountParams,
+  describeTarget,
+  type LocatorTarget,
+  type CountResult,
   type HistoryParams,
+  isFindQuery,
   type ListedTab,
   type NavigateParams,
   isSnapshotDepth,
+  isTarget,
   type SessionRef,
   type SnapshotParams,
+  type SnapshotResult,
   type TabInfo,
+  type Target,
   type TabInfoParams,
   type TabListParams,
   type TabListResult,
   type TabParams,
+  type TextParams,
   type TextResult,
+  type ValueParams,
+  type ValueResult,
+  DEFAULT_DOWNLOAD_MS,
+  DOWNLOAD_START_MS,
+  isDownloadMs,
+  MAX_DOWNLOAD_MS,
+  type DownloadParams,
+  type DownloadResult,
+  type EvalParams,
+  type EvalResult,
+  isEvalScript,
+  MAX_EVAL_SCRIPT_CHARS,
+  MAX_EVAL_RESULT_CHARS,
+  MAX_EVAL_WAIT_MS,
 } from "@quickbrownfox/protocol";
+import { fromPage, startDownload, untilFinished, watchNewDownloads } from "./downloads.ts";
 import type { Consent } from "./consent.ts";
+import {
+  effectiveUrl,
+  frameChain,
+  MAX_FRAMES,
+  nestFrameSnapshots,
+  PageChanged,
+  snapshotFrames,
+  splitRef,
+  type FrameFacts,
+  type FrameIO,
+  type FrameSnapshotOptions,
+} from "./frames.ts";
+import type { ActionSpec } from "./snapshot/actions.ts";
+import type { FrameMatches, PageAnswer, PageEngine } from "./snapshot/content.ts";
 import { groupTitle } from "./group-title.ts";
-import { decide, isAgentTab, type Decision, type PolicyRequest, type SessionFacts, type TabFacts } from "./policy.ts";
+import { captureWithinCap, planCapture, type Region } from "./screenshot.ts";
+import { decide, isAgentTab, siteOf, type Decision, type PolicyRequest, type PolicyState, type SessionFacts, type TabFacts } from "./policy.ts";
+import type { FrameAccess } from "./page-hooks.ts";
+import { ABORTED, onTabOpened, watchAction, type ActionWatch, type Observed, type OpenedTab } from "./side-effects.ts";
 
 /** The most page text one `page.text` call returns. */
 export const MAX_TEXT_CHARS = 20_000;
 /** The most Snapshot text one `page.snapshot` call returns. */
 export const MAX_SNAPSHOT_CHARS = 20_000;
+/** The most matches one `page.find` call shows… */
+export const MAX_FIND_MATCHES = 100;
+/** …and the most characters of outline lines. */
+export const MAX_FIND_CHARS = 20_000;
+/** The most of a field's text one `page.value` call returns. */
+export const MAX_VALUE_CHARS = 20_000;
 
+/**
+ * How many matches a several-matches failure lists, across frames: the page
+ * engine's MAX_MATCHES_LISTED. Not imported, as importing the engine would run it here.
+ */
+const MAX_MATCHES_LISTED = 10;
+/** How long a frame other than the top one has to answer: one that is still loading is shown as its line alone. */
+const FRAME_ANSWER_MS = 3_000;
+
+/** How long an action waits for its element to become actionable, or for a locator to match, before it fails. */
+export const ACTIONABLE_WAIT_MS = 3_000;
+/** The pauses between an action's attempts, the last repeated until the wait is over. */
+const ACTIONABLE_RETRY_MS = [20, 50, 100, 250, 500];
+/** The failures an action waits out: the page may still be showing, enabling or uncovering the element. */
+const WAITED_FOR = new Set(["hidden", "disabled", "covered", "outside", "no-match"]);
 /** How long `back` and `forward` wait for a navigation to start before saying there is none. */
 const HISTORY_START_MS = 2_000;
 
 /** A policy request, with the tab as the WebExtension API gives it; `check` fills in the facts. */
 type PolicyCheck =
   | Extract<PolicyRequest, { action: "navigate" }>
-  | { action: Exclude<PolicyRequest["action"], "navigate">; tab: browser.tabs.Tab };
+  | { action: Exclude<PolicyRequest["action"], "navigate" | "read-frame" | "interact-frame" | "download">; tab: browser.tabs.Tab }
+  | { action: "download"; tab: browser.tabs.Tab; url: string }
+  | { action: "read-frame" | "interact-frame"; tab: browser.tabs.Tab; frame: { url: string } };
+
+/** What a target is used for: reading it needs Read consent, acting on it Interact consent and an agent tab. */
+type TargetUse = "read" | "interact";
 
 export class AgentTabs {
   /** Each live Session's agent tab group. Sessions live only as long as the Daemon's link. */
@@ -46,17 +144,78 @@ export class AgentTabs {
    * Only these are ever adopted: never a group the user made, whatever its title.
    */
   private readonly made = new Map<number, string>();
+  /**
+   * Each live Session's agent tabs: every open tab that has been in its group.
+   * One that has left the group was taken over by the user.
+   */
+  private readonly agentTabIds = new Map<string, Set<number>>();
+  /** Each live Session's tabs in popup windows that its agent tabs opened: they cannot join a group. */
+  private readonly popupTabIds = new Map<string, Set<number>>();
+  /** Tabs a page opened from an agent tab, until they are in their group. */
+  private readonly joining = new Map<number, Promise<void>>();
   /** Settles when the agent tab being opened, if any, is in its group. */
   private opening: Promise<unknown> = Promise.resolve();
 
-  constructor(private readonly consent: Consent) {}
+  constructor(private readonly consent: Consent) {
+    onTabOpened((opened) => this.joinOpenerGroup(opened));
+    browser.tabs.onRemoved.addListener((tabId) => {
+      for (const tabs of [...this.agentTabIds.values(), ...this.popupTabIds.values()]) tabs.delete(tabId);
+    });
+  }
+
+  /**
+   * A tab that a page opened from an agent tab (a link with a target,
+   * `window.open`, a sign-in popup) joins that tab's group, so the agent can
+   * finish what it started there. A tab opened from any other tab stays the user's.
+   * Queued like opening an agent tab, so an ending Session cannot lose it.
+   */
+  private joinOpenerGroup({ sourceTabId, tabId }: OpenedTab): void {
+    const joined = (async () => {
+      // Most tabs are opened from the user's own tabs: those need no wait in the queue.
+      if (this.openerSession(await getTab(sourceTabId)) === undefined) return;
+      const join = this.opening.then(async () => {
+        // Asked again in the queue: the Session may have ended while this waited.
+        const sessionId = this.openerSession(await getTab(sourceTabId));
+        const groupId = sessionId === undefined ? undefined : this.groups.get(sessionId);
+        const opened = await getTab(tabId);
+        if (sessionId === undefined || groupId === undefined || opened === undefined) return;
+        if ((await browser.windows.get(opened.windowId!)).type === "popup") {
+          // Moving it to the group's window would end the popup, and with it the flow it is for.
+          this.popupTabIds.set(sessionId, (this.popupTabIds.get(sessionId) ?? new Set()).add(tabId));
+        } else {
+          // Firefox moves the tab into the group's window, if it opened in another.
+          await browser.tabs.group({ tabIds: [tabId], groupId });
+        }
+        this.agentTabIds.get(sessionId)?.add(tabId);
+      });
+      this.opening = join.catch(() => {});
+      await join;
+    })().catch((error: unknown) => console.warn("QuickBrownFox could not make an opened tab an agent tab", error));
+    // Set before any action's watch hears of the tab: this listener was added first, when AgentTabs was made.
+    this.joining.set(tabId, joined);
+    void joined.then(() => this.joining.delete(tabId));
+  }
+
+  /** The live Session whose agent tab `source` is, if it is one: in its group, or a popup one of them opened. */
+  private openerSession(source: browser.tabs.Tab | undefined): string | undefined {
+    if (source === undefined) return undefined;
+    for (const [sessionId, groupId] of this.groups) {
+      if (source.groupId === groupId || this.popupTabIds.get(sessionId)?.has(source.id!)) return sessionId;
+    }
+    return undefined;
+  }
 
   /**
    * The Session has ended: a later Session of its App may adopt its group.
    * Queued after any agent tab being opened, so that opening cannot claim the group again.
    */
   endSession(session: SessionRef): Promise<void> {
-    const ended = this.opening.then(() => void this.groups.delete(session.id));
+    const ended = this.opening.then(async () => {
+      this.groups.delete(session.id);
+      this.agentTabIds.delete(session.id);
+      this.popupTabIds.delete(session.id);
+      await this.consent.endSession(session.id);
+    });
     this.opening = ended;
     return ended;
   }
@@ -64,6 +223,41 @@ export class AgentTabs {
   /** The Daemon's link dropped, and every Session with it. */
   endAllSessions(): void {
     this.groups.clear();
+    this.agentTabIds.clear();
+    this.popupTabIds.clear();
+    void this.consent.endAllSessions();
+  }
+
+  /** Whether any live Session has agent tabs. */
+  hasSessions(): boolean {
+    return this.groups.size > 0;
+  }
+
+  /** Fails unless the Session may act on the tab: one of its agent tabs, under Interact consent for its Site. */
+  async requireInteract({ session, tabId }: TabParams): Promise<void> {
+    enforce(await this.check(session, { action: "interact", tab: await requireTab(tabId) }));
+  }
+
+  /**
+   * What the policy lets the Session that owns the tab do in one of its
+   * frames, asking the user for nothing; undefined if the tab is no live
+   * Session's agent tab. For the page hooks, which see a frame by its URL.
+   */
+  async frameAccess(tabId: number, frameId: number, url: string): Promise<FrameAccess | undefined> {
+    const tab = await getTab(tabId);
+    const sessionId = this.openerSession(tab);
+    if (tab === undefined || sessionId === undefined) return undefined;
+    const state = await this.consent.state();
+    const session = await this.sessionFacts({ id: sessionId, app: "" });
+    const facts = tabFacts(tab);
+    const allowed = (request: PolicyRequest) => decide(state, request).allow;
+    const top = frameId === 0;
+    return {
+      session: sessionId,
+      read: allowed(top ? { action: "read", session, tab: { ...facts, url } } : { action: "read-frame", session, tab: facts, frame: { url } }),
+      interact: allowed(top ? { action: "interact", session, tab: { ...facts, url } } : { action: "interact-frame", session, tab: facts, frame: { url } }),
+      ...(siteOf(url) !== undefined ? { site: siteOf(url)! } : {}),
+    };
   }
 
   async navigate({ session, tabId, url }: NavigateParams): Promise<TabInfo> {
@@ -74,6 +268,8 @@ export class AgentTabs {
     const existing = tabId === undefined ? undefined : await getTab(tabId);
     const reusable = existing && isAgentTab(await this.sessionFacts(session), tabFacts(existing));
     const tab = reusable ? existing : await this.openAgentTab(session);
+    // Ask again before loading: the user may have pressed Stop, or blocked the Site, meanwhile.
+    enforce(await this.check(session, { action: "navigate", url }));
     await loadAfter(tab.id!, () => browser.tabs.update(tab.id!, { url }));
     return this.landedOn(session, tab.id!);
   }
@@ -128,24 +324,40 @@ export class AgentTabs {
     const state = await this.consent.state();
     const sessionFacts = await this.sessionFacts(session);
     const frontWindow = (await browser.windows.getLastFocused()).id;
-    const tabs: ListedTab[] = [];
-    for (const tab of candidates) {
-      const facts = tabFacts(tab);
-      const decision = decide(state, { action: "read-tab-info", session: sessionFacts, tab: facts });
-      if (decision.allow) {
-        tabs.push({
-          kind: "full",
-          tabId: tab.id!,
-          agent: isAgentTab(sessionFacts, facts),
-          inFront: tab.active && tab.windowId === frontWindow,
-          url: tab.url ?? "",
-          title: tab.title ?? "",
-        });
-      } else if (decision.site !== undefined) {
-        tabs.push({ kind: "site", tabId: tab.id!, site: decision.site });
-      }
-    }
+    const tabs = candidates.map((tab) => listedTab(state, sessionFacts, tab, frontWindow)).filter((t) => t !== undefined);
     return { tabs };
+  }
+
+  /** The tab, once the policy lets the Session read its page: under Read consent for its Site, user tabs included. */
+  async requireRead(session: SessionRef, tabId: number): Promise<browser.tabs.Tab> {
+    const tab = await requireTab(tabId);
+    enforce(await this.check(session, { action: "read", tab }));
+    return tab;
+  }
+
+  /**
+   * For `console`: the tab, once it is some live Session's agent tab, where the page hooks
+   * capture, and the policy lets this Session read its page. A user tab fails
+   * before any consent is asked for.
+   */
+  async requireHookedRead(session: SessionRef, tabId: number): Promise<browser.tabs.Tab> {
+    if (this.openerSession(await requireTab(tabId)) === undefined) {
+      throw new RpcError(
+        ErrorCodes.notAgentTab,
+        `console works only in agent tabs: QuickBrownFox never hooks the user's own pages. Run \`goto <url>\` to open the page in an agent tab.`,
+      );
+    }
+    return this.requireRead(session, tabId);
+  }
+
+  /**
+   * Whether the Session may read a frame at `url` in the tab, under its own
+   * Site's Read consent (ADR 0006). Asks the user for nothing: a frame's
+   * requests are left out rather than turned into a consent request.
+   */
+  async mayReadFrame(session: SessionRef, tab: browser.tabs.Tab, url: string): Promise<boolean> {
+    const request: PolicyRequest = { action: "read-frame", session: await this.sessionFacts(session), tab: tabFacts(tab), frame: { url } };
+    return decide(await this.consent.state(), request).allow;
   }
 
   /** Close one of the Session's agent tabs. Firefox removes the group with its last tab. */
@@ -155,62 +367,754 @@ export class AgentTabs {
     await browser.tabs.remove(tabId);
   }
 
-  /** The page's visible text, under Read consent for its Site, cut at MAX_TEXT_CHARS. */
-  async text({ session, tabId }: TabParams): Promise<TextResult> {
-    const result = await this.readPage(session, tabId, `(document.body ?? document.documentElement)?.innerText ?? ""`);
-    return capText(result, MAX_TEXT_CHARS);
+  /** The visible text of the page or of one element, under Read consent for its Site, cut at MAX_TEXT_CHARS. */
+  async text({ session, tabId, target }: TextParams): Promise<TextResult> {
+    if (target !== undefined) checkTarget(target);
+    const text = answered(
+      target === undefined ? await this.readPage(session, tabId, "text", target) : await this.readTarget(session, tabId, target, "read", askFrame(tabId, "text")),
+    );
+    return capText(text, MAX_TEXT_CHARS);
   }
 
   /**
-   * A Snapshot of the page's top frame, under Read consent for its Site, cut at
-   * MAX_SNAPSHOT_CHARS. The engine and its Ref registry live in the page.
+   * `page.eval`: runs the script in the page's own context in the tab's top
+   * frame, and gives its result. Only while the user has `eval` on, as
+   * `evalOn` says, then only in the Session's agent tabs under Interact consent.
    */
-  async snapshot({ session, tabId, interactive, depth }: SnapshotParams): Promise<TextResult> {
-    const options = { interactive: interactive === true, ...(isSnapshotDepth(depth) ? { depth } : {}) };
-    const result = await this.readPage(session, tabId, `(typeof qbfSnapshot === "function" ? qbfSnapshot(${JSON.stringify(options)}) : null)`, "/snapshot.js");
-    return capText(result, MAX_SNAPSHOT_CHARS);
+  async evaluate({ session, tabId, script }: EvalParams, evalOn: boolean): Promise<EvalResult> {
+    if (!isEvalScript(script)) {
+      throw new RpcError(ErrorCodes.refused, `eval takes a script of 1 to ${MAX_EVAL_SCRIPT_CHARS.toLocaleString("en-US")} characters.`);
+    }
+    const tab = await requireTab(tabId);
+    enforce(await this.check(session, { action: "eval", tab }, evalOn));
+    const answer = await runInFrame(tabId, 0, tab.url ?? "", "evaluate", { script, waitMs: MAX_EVAL_WAIT_MS, max: MAX_EVAL_RESULT_CHARS });
+    // The page changed since the policy allowed it: the script never ran.
+    if (answer === undefined) throw new RpcError(ErrorCodes.navigationFailed, new PageChanged().message);
+    if ("ok" in answer) return answer.ok;
+    if ("timedOut" in answer) {
+      throw new RpcError(ErrorCodes.timeout, `the script's promise did not settle within ${MAX_EVAL_WAIT_MS / 1000} s.`);
+    }
+    if (/^EvalError: .*\bCSP\b/.test(answer.threw)) {
+      throw new RpcError(ErrorCodes.scriptError, "the page's Content Security Policy forbids eval, so the script can't run on this page. Use the other commands here.");
+    }
+    throw new RpcError(ErrorCodes.scriptError, `the script threw ${answer.threw}`);
   }
 
   /**
-   * Runs `expression` in the tab's top frame under Read consent for its Site,
-   * after injecting `file` if given, and returns the string it gives.
-   * Reads only the document the policy allowed: if the tab moved on since,
-   * it refuses rather than read the new page.
+   * An image of the tab's view, its whole page, or one element, under Read
+   * consent for its Site, within the size caps. `tabs.captureTab` draws a
+   * background tab without bringing it to the front, and draws parts of the
+   * page out of view, so nothing scrolls. An element must be in the top frame.
    */
-  private async readPage(session: SessionRef, tabId: number, expression: string, file?: string): Promise<string> {
+  async screenshot({ session, tabId, target, full }: ScreenshotParams): Promise<ScreenshotResult> {
+    if (target !== undefined) checkTarget(target);
+    const inFrame = () =>
+      new RpcError(
+        ErrorCodes.wrongElement,
+        `${describeTarget(target!)} is inside a frame, and screenshot draws elements of the top frame only. Take a screenshot of the frame's iframe element instead.`,
+      );
+    // A frame's Ref is refused before its frame's consent is asked for: it could not be used.
+    if (target?.kind === "ref" && splitRef(target.ref).frame !== undefined) throw inFrame();
+    const { url } = await requireTab(tabId);
+    const answer =
+      target === undefined
+        ? await this.readPage(session, tabId, "region", { full: full === true })
+        : await this.readTarget(session, tabId, target, "read", (frame, t) => {
+            if (frame.frameId !== 0) throw inFrame();
+            return runInFrame(tabId, 0, frame.url, "region", { target: t });
+          });
+    if ("failed" in answer && answer.failed === "hidden") {
+      throw new RpcError(ErrorCodes.notVisible, `${answer.target} is not visible, so there is nothing to draw. Run \`snapshot\` to see what the page shows now.`);
+    }
+    const region: Region = answered(answer);
+    const plan = planCapture(region);
+    const image = await captureWithinCap((options) => browser.tabs.captureTab(tabId, options), plan);
+    // Never send an image of a page other than the one measured, or one the agent may not read now.
+    const after = await requireTab(tabId);
+    if (after.url !== url) throw pageChanged();
+    enforce(await this.check(session, { action: "read", tab: after }));
+    const askedHeight = Math.ceil(region.y + region.height) - plan.rect.y;
+    return { ...image, asked: { width: plan.rect.width, height: askedHeight }, ...(plan.cutAt !== undefined ? { cutAt: plan.cutAt } : {}) };
+  }
+
+  /** How many elements a target matches, under Read consent for its Site. */
+  async count({ session, tabId, target }: CountParams): Promise<CountResult> {
+    checkTarget(target);
+    if (target.kind === "ref") return { count: answered(await this.readTarget(session, tabId, target, "read", askFrame(tabId, "count"))) };
+    // A locator's matches add up across the frames.
     const tab = await requireTab(tabId);
     enforce(await this.check(session, { action: "read", tab }));
-    if (file !== undefined) await browser.tabs.executeScript(tabId, { file, runAt: "document_idle" });
-    const [result] = await browser.tabs.executeScript(tabId, {
-      code: `location.href === ${JSON.stringify(tab.url)} ? ${expression} : null`,
-      runAt: "document_idle",
+    const matched = await this.matchLocator(session, tab, target);
+    if ("failed" in matched) return { count: answered<number>(matched) };
+    return { count: matched.found.reduce((sum, f) => sum + f.count, 0) };
+  }
+
+  /** A form field's value, under Read consent for its Site, its text cut at MAX_VALUE_CHARS. */
+  async value({ session, tabId, target }: ValueParams): Promise<ValueResult> {
+    checkTarget(target);
+    const value = answered(await this.readTarget(session, tabId, target, "read", askFrame(tabId, "value")));
+    if (value.kind === "text") return { kind: "text", ...capText(value.text, MAX_VALUE_CHARS) };
+    if (value.kind === "options") return capOptions(value.selected, MAX_VALUE_CHARS);
+    return value;
+  }
+
+  /**
+   * A Snapshot of the page, under Read consent for its Site, with each
+   * readable frame's own Snapshot under its iframe's line, cut at
+   * MAX_SNAPSHOT_CHARS. The engine and its Ref registries live in the frames.
+   */
+  async snapshot({ session, tabId, interactive, depth, target }: SnapshotParams): Promise<SnapshotResult> {
+    const options = { interactive: interactive === true, ...(isSnapshotDepth(depth) ? { depth } : {}) };
+    if (target !== undefined) checkTarget(target);
+    try {
+      if (target !== undefined) return await this.scopedSnapshot(session, tabId, target, options);
+      const tab = await requireTab(tabId);
+      enforce(await this.check(session, { action: "read", tab }));
+      const topUrl = tab.url ?? "";
+      const page = await snapshotFrames(this.frameIO(session, tab), topUrl, options);
+      return { ...capText(page.text, MAX_SNAPSHOT_CHARS), document: page.document, frames: page.frames };
+    } catch (error) {
+      if (error instanceof PageChanged) throw new RpcError(ErrorCodes.navigationFailed, error.message);
+      throw error;
+    }
+  }
+
+  /**
+   * A Snapshot of the target's subtree, starting with its own line, in
+   * whichever frame holds it, with the frames inside it nested as in a full
+   * Snapshot, each under its own consent. Its Refs are the frames' own, the
+   * same as a full Snapshot's.
+   */
+  private async scopedSnapshot(
+    session: SessionRef,
+    tabId: number,
+    target: Target,
+    options: FrameSnapshotOptions,
+  ): Promise<SnapshotResult> {
+    const { frame, snapshot } = answered(
+      await this.readTarget(session, tabId, target, "read", async (frame, t) => {
+        const own = await runInFrame(tabId, frame.frameId, frame.url, "scopedSnapshot", { ...options, target: t, prefix: frame.prefix });
+        return own === undefined || !("ok" in own) ? own : { ok: { frame, snapshot: own.ok } };
+      }),
+    );
+    const { tab } = frame;
+    const topUrl = tab.url ?? "";
+    const siteUrl = frame.frameId === 0 ? topUrl : (effectiveUrl(await allFrames(tabId), frame.frameId) ?? frame.url);
+    const nested = await nestFrameSnapshots(this.frameIO(session, tab), topUrl, snapshot, siteUrl, options);
+    const document = frame.frameId === 0 ? snapshot.document : await runInFrame(tabId, 0, topUrl, "documentId", undefined);
+    if (document === undefined) throw new PageChanged();
+    const frames = frame.prefix === "" ? nested.frames : { [frame.prefix]: snapshot.document, ...nested.frames };
+    return { ...capText(nested.text, MAX_SNAPSHOT_CHARS), document, frames };
+  }
+
+  /** How `snapshotFrames` reads the tab's frames for the Session. */
+  private frameIO(session: SessionRef, tab: browser.tabs.Tab): FrameIO {
+    const tabId = tab.id!;
+    const topUrl = tab.url ?? "";
+    return {
+      // The Snapshot shows a refused frame's line, so a frame the user could allow becomes a request.
+      decide: (frameUrl) => this.check(session, { action: "read-frame", tab, frame: { url: frameUrl } }),
+      frames: () => allFrames(tabId),
+      snapshot: (frameId, url, frameOptions) => runInFrame(tabId, frameId, url, "snapshot", frameOptions),
+      prefixes: async (frameIds) => {
+        const numbers = await runInFrame(tabId, 0, topUrl, "frameNumbers", frameIds);
+        if (numbers === undefined) throw new PageChanged();
+        return numbers;
+      },
+    };
+  }
+
+  /**
+   * The visible elements whose accessible name or text holds the query, as
+   * outline lines with Refs, under Read consent for its Site. At most
+   * MAX_FIND_MATCHES lines and MAX_FIND_CHARS characters are shown.
+   */
+  async find({ session, tabId, query }: FindParams): Promise<FindResult> {
+    if (!isFindQuery(query)) throw new RpcError(ErrorCodes.refused, "find needs some text to look for, at most 1,000 characters.");
+    const tab = await requireTab(tabId);
+    enforce(await this.check(session, { action: "read", tab }));
+    const topUrl = tab.url ?? "";
+    const top = await runInFrame(tabId, 0, topUrl, "find", { query, max: MAX_FIND_MATCHES });
+    if (top === undefined) throw new RpcError(ErrorCodes.navigationFailed, new PageChanged().message);
+    // Then every frame the Snapshot would read, each with its own Refs.
+    const inFrames = await Promise.all(
+      (await this.readableFrames(session, tab)).map(async ({ frameId, url, prefix }) => {
+        const found = await runInFrame(tabId, frameId, url, "find", { query, max: MAX_FIND_MATCHES, prefix });
+        return found === undefined ? undefined : { prefix, ...found };
+      }),
+    );
+    const lines: string[] = [];
+    const frames: Record<string, string> = {};
+    let total = top.total;
+    let length = 0;
+    let full = false;
+    const show = (found: { lines: string[] }, prefix: string, document: string) => {
+      for (const line of found.lines) {
+        length += line.length + 1;
+        if (full || lines.length >= MAX_FIND_MATCHES || length > MAX_FIND_CHARS) {
+          full = true;
+          return;
+        }
+        lines.push(line);
+        if (prefix !== "") frames[prefix] = document;
+      }
+    };
+    show(top, "", top.document);
+    for (const found of inFrames) {
+      if (found === undefined) continue;
+      total += found.total;
+      show(found, found.prefix, found.document);
+    }
+    return { lines, total, document: top.document, frames };
+  }
+
+  /**
+   * Does a pointer action on what the target names, in one of the Session's
+   * agent tabs, under Interact consent for the page's Site and, in a frame,
+   * for the frame's Site and every frame it sits in (ADR 0002, ADR 0006).
+   * While the element is hidden, disabled or covered, or a locator matches
+   * nothing yet, it tries again until ACTIONABLE_WAIT_MS have passed.
+   */
+  async act({ session, tabId, target }: ClickParams, spec: ActionSpec): Promise<ActionResult> {
+    checkTarget(target);
+    return this.withSideEffects(session, tabId, async (watch) => {
+      await this.onTarget(session, tabId, target, (frame, t) => {
+        watch();
+        return runInFrame(tabId, frame.frameId, frame.url, "act", { ...spec, target: t });
+      });
     });
-    if (typeof result !== "string") {
-      throw new RpcError(ErrorCodes.navigationFailed, "the page changed while it was being read. Try again.");
+  }
+
+  /**
+   * Drags what `target` names onto what `to` names, as `act` does a click:
+   * in one of the Session's agent tabs, under Interact consent for both ends,
+   * waiting while either is hidden, disabled or covered. Both must be in one frame.
+   */
+  async drag({ session, tabId, target, to }: DragParams): Promise<ActionResult> {
+    checkTarget(target);
+    checkTarget(to);
+    return this.withSideEffects(session, tabId, async (watch) => {
+      const started = Date.now();
+      const { answer, waitedMs } = await this.untilActionable(async (): Promise<PageAnswer<true>> => {
+        const dragged = await this.readTarget(session, tabId, target, "interact", async (frame, source): Promise<PageAnswer<true> | undefined> => {
+          const found = await this.readTarget(session, tabId, to, "interact", async (dropFrame, t) => ({ ok: { frameId: dropFrame.frameId, target: t } }));
+          if ("failed" in found) return { ...found, end: "target" } as PageAnswer<true>;
+          if (found.ok.frameId !== frame.frameId) {
+            throw new RpcError(
+              ErrorCodes.badTarget,
+              `${describeTarget(target)} and ${describeTarget(to)} are in different frames: drag works only within one frame.`,
+            );
+          }
+          // Ask again right before acting, as `onTarget` does.
+          enforce(await this.check(session, { action: "interact", tab: await requireTab(tabId) }));
+          watch();
+          const acted = await runInFrame(tabId, frame.frameId, frame.url, "drag", { target: source, to: found.ok.target });
+          if (acted === undefined && frame.frameId !== 0) throw frameSilent(describeTarget(target));
+          return acted;
+        });
+        // `readTarget` names the source in a failure: one about the drop target names that.
+        const named = "end" in dragged && dragged.end === "target" ? { ...dragged, target: describeTarget(to) } : dragged;
+        // A drag that failed once begun is not tried again: the page saw it start.
+        if ("late" in named && named.late === true) answered(named, Date.now() - started);
+        return named;
+      });
+      answered(answer, waitedMs);
+    });
+  }
+
+  /**
+   * Runs `run` on what the target names, as `act` does: in one of the
+   * Session's agent tabs, under Interact consent, asked again right before
+   * `run`, and tried again while the element is hidden or a locator matches
+   * nothing yet, until ACTIONABLE_WAIT_MS have passed. Its answer, or the error for its failure.
+   */
+  private async onTarget<T>(
+    session: SessionRef,
+    tabId: number,
+    target: Target,
+    run: (frame: TargetFrame, target: Target) => Promise<PageAnswer<T> | undefined>,
+  ): Promise<T> {
+    const { answer, waitedMs } = await this.untilActionable(() =>
+      this.readTarget(session, tabId, target, "interact", async (frame, t) => {
+        // Ask again right before acting: the user may have pressed Stop, or revoked consent, while the target was found.
+        enforce(await this.check(session, { action: "interact", tab: await requireTab(tabId) }));
+        const acted = await run(frame, t);
+        // A frame that answers late may have acted: trying again could act twice.
+        if (acted === undefined && frame.frameId !== 0) throw frameSilent(describeTarget(target));
+        return acted;
+      }),
+    );
+    return answered(answer, waitedMs);
+  }
+
+  /**
+   * Scrolls the page, or inside what the target names, up or down; or brings
+   * the target into view. Scrolling acts on the page: only in the Session's
+   * agent tabs, under Interact consent, as `act`. It sets off no navigation to wait for.
+   */
+  async scroll({ session, tabId, target, direction, pixels }: ScrollParams): Promise<ScrollResult> {
+    if (target !== undefined) checkTarget(target);
+    if (direction !== undefined && direction !== "up" && direction !== "down") throw new RpcError(ErrorCodes.refused, "scroll goes up or down.");
+    if (pixels !== undefined && (direction === undefined || !isScrollPixels(pixels))) {
+      throw new RpcError(ErrorCodes.refused, `scroll takes a direction and 1 to ${MAX_SCROLL_PIXELS.toLocaleString("en-US")} pixels.`);
+    }
+    if (target === undefined && direction === undefined) throw new RpcError(ErrorCodes.refused, "scroll takes a direction, a target, or both.");
+    const arg = { ...(direction !== undefined ? { direction } : {}), ...(pixels !== undefined ? { pixels } : {}) };
+    if (target !== undefined) {
+      return this.onTarget(session, tabId, target, (frame, t) => runInFrame(tabId, frame.frameId, frame.url, "scroll", { ...arg, target: t }));
+    }
+    const tab = await requireTab(tabId);
+    enforce(await this.check(session, { action: "interact", tab }));
+    const answer = await runInFrame(tabId, 0, tab.url ?? "", "scroll", arg);
+    if (answer === undefined) throw pageChanged();
+    return answered(answer);
+  }
+
+  /**
+   * Waits `ms` milliseconds; or, under Read consent for the page's Site,
+   * until the page's visible text holds some text, or until a target names a
+   * visible element, looking again every little while, and fails with
+   * TIMEOUT after its limit. Each look asks the policy afresh, so a revoked
+   * consent ends the wait at once; so does Stop. Frames count, each under its
+   * own Site's Read consent, as for `find`.
+   */
+  async wait(params: WaitParams): Promise<WaitResult> {
+    if ("ms" in params) {
+      if (!isWaitMs(params.ms)) throw new RpcError(ErrorCodes.refused, `wait takes 0 to ${MAX_WAIT_MS.toLocaleString("en-US")} ms.`);
+      await new Promise((resolve) => setTimeout(resolve, params.ms));
+      return { waitedMs: params.ms };
+    }
+    const { session, tabId } = params;
+    const timeoutMs = params.timeoutMs ?? DEFAULT_WAIT_MS;
+    if (!isWaitMs(timeoutMs)) throw new RpcError(ErrorCodes.refused, `wait takes a limit of 0 to ${MAX_WAIT_MS.toLocaleString("en-US")} ms.`);
+    let look: () => Promise<boolean>;
+    let what: string;
+    if ("text" in params) {
+      const { text } = params;
+      if (!isFindQuery(text)) throw new RpcError(ErrorCodes.refused, "wait --text takes some text, at most 1,000 characters long.");
+      look = () => this.pageHasText(session, tabId, text);
+      what = `the text ${JSON.stringify(text)}`;
+    } else {
+      const { target } = params;
+      checkTarget(target);
+      look = () => this.targetShows(session, tabId, target);
+      what = describeTarget(target);
+    }
+    const started = Date.now();
+    const deadline = started + timeoutMs;
+    for (let tries = 0; ; tries++) {
+      if (await look()) return { waitedMs: Date.now() - started };
+      if (Date.now() >= deadline) break;
+      const pause = WAIT_RETRY_MS[Math.min(tries, WAIT_RETRY_MS.length - 1)]!;
+      await new Promise((resolve) => setTimeout(resolve, Math.min(pause, Math.max(deadline - Date.now(), 0))));
+    }
+    throw new RpcError(
+      ErrorCodes.timeout,
+      `waited ${(timeoutMs / 1000).toLocaleString("en-US", { maximumFractionDigits: 1 })} s, but ${what} did not show on the page. Run \`snapshot\` to see what it shows now. ` +
+        "A background tab loads lazy content slowly: `scroll down` first may help.",
+    );
+  }
+
+  /** Whether the visible text of the tab's page, or of a frame the agent may read, holds `text`. False while the page is changing. */
+  private async pageHasText(session: SessionRef, tabId: number, text: string): Promise<boolean> {
+    const tab = await requireTab(tabId);
+    enforce(await this.check(session, { action: "read", tab }));
+    try {
+      if ((await runInFrame(tabId, 0, tab.url ?? "", "hasText", text)) === true) return true;
+      // All at once: each frame may take up to FRAME_ANSWER_MS, and a look must stay short.
+      const frames = await this.readableFrames(session, tab);
+      const found = await Promise.all(frames.map(({ frameId, url }) => runInFrame(tabId, frameId, url, "hasText", text)));
+      return found.includes(true);
+    } catch (error) {
+      if (isPassing(error)) return false;
+      throw error;
+    }
+  }
+
+  /**
+   * Whether the target names a visible element: a Ref's element is attached and
+   * shown, or a locator matches at least one element, which it does only for
+   * shown ones. A Ref that is gone or unknown fails at once: it never comes back.
+   */
+  private async targetShows(session: SessionRef, tabId: number, target: Target): Promise<boolean> {
+    try {
+      if (target.kind === "ref") return answered(await this.readTarget(session, tabId, target, "read", askFrame(tabId, "shows")));
+      const tab = await requireTab(tabId);
+      enforce(await this.check(session, { action: "read", tab }));
+      const matched = await this.matchLocator(session, tab, target);
+      if ("failed" in matched) return answered<boolean>(matched);
+      return matched.found.length > 0;
+    } catch (error) {
+      if (isPassing(error)) return false;
+      throw error;
+    }
+  }
+
+  /** Chooses options in a `<select>`: `act` with the options, once they are checked to be well formed. */
+  async select(params: SelectParams): Promise<ActionResult> {
+    if (!isSelectOptions(params.options)) {
+      throw new RpcError(
+        ErrorCodes.refused,
+        `select takes 1 to ${MAX_SELECT_OPTIONS} options, each at most ${MAX_SELECT_OPTION_CHARS.toLocaleString("en-US")} characters long.`,
+      );
+    }
+    return this.act(params, { action: "select", options: params.options });
+  }
+
+  /** Replaces a field's text: `act` with the text, once it is checked to be well formed. The text is never echoed. */
+  async fill(params: FillParams): Promise<ActionResult> {
+    if (!isTypedText(params.text)) {
+      throw new RpcError(ErrorCodes.refused, `fill takes text of at most ${MAX_TYPED_CHARS.toLocaleString("en-US")} characters.`);
+    }
+    if (params.submit !== undefined && typeof params.submit !== "boolean") throw new RpcError(ErrorCodes.refused, "fill takes submit: true or false.");
+    return this.act(params, { action: "fill", text: params.text, submit: params.submit === true });
+  }
+
+  /** Attaches files to a file input: `act` with the files, once they are checked to be well formed, names with no leading dot. */
+  async upload(params: UploadParams): Promise<ActionResult> {
+    if (!isUploadFiles(params.files)) {
+      throw new RpcError(
+        ErrorCodes.refused,
+        `upload takes 1 to ${MAX_UPLOAD_FILES} files, at most ${MAX_UPLOAD_BYTES / 1024 / 1024} MB in all, each with a plain name that doesn't start with a dot.`,
+      );
+    }
+    return this.act(params, { action: "upload", files: params.files });
+  }
+
+  /** Types text into a field key by key: `act` with the text, once it is checked to be well formed. Never echoed. */
+  async type(params: TypeParams): Promise<ActionResult> {
+    if (!isTypedText(params.text)) {
+      throw new RpcError(ErrorCodes.refused, `type takes text of at most ${MAX_TYPED_CHARS.toLocaleString("en-US")} characters.`);
+    }
+    return this.act(params, { action: "type", text: params.text });
+  }
+
+  /**
+   * Presses a key on what the target names, as `act` does, or with no target
+   * on the element that has focus in the top frame, under the same policy.
+   */
+  async press(params: PressParams): Promise<ActionResult> {
+    if (typeof params.key !== "string" || parseKey(params.key) === undefined) {
+      throw new RpcError(ErrorCodes.refused, "that is not a key name. Run `help press` for the key names.");
+    }
+    if (params.target !== undefined) return this.act({ ...params, target: params.target }, { action: "press", key: params.key });
+    const { session, tabId, key } = params;
+    return this.withSideEffects(session, tabId, async (watch) => {
+      const tab = await requireTab(tabId);
+      enforce(await this.check(session, { action: "interact", tab }));
+      watch();
+      const answer = await runInFrame(tabId, 0, tab.url ?? "", "pressFocused", key);
+      if (answer === undefined) throw pageChanged();
+      answered(answer);
+    });
+  }
+
+  /**
+   * Downloads a URL, or clicks what a target names and catches the download
+   * the click starts, from one of the Session's agent tabs, and waits for it
+   * to finish. A URL needs Interact consent for its own Site; a click needs
+   * it for the page's, as `act`. The click has DOWNLOAD_START_MS to start
+   * one; then the download has until its limit to finish.
+   */
+  async download(params: DownloadParams): Promise<DownloadResult> {
+    const { session, tabId } = params;
+    const timeoutMs = params.timeoutMs ?? DEFAULT_DOWNLOAD_MS;
+    if (!isDownloadMs(timeoutMs)) throw new RpcError(ErrorCodes.refused, `download takes a limit of 1 to ${MAX_DOWNLOAD_MS.toLocaleString("en-US")} ms.`);
+    const stopped = async () => (await this.consent.state()).stopped === true;
+    if ("url" in params) {
+      const { url } = params;
+      if (typeof url !== "string" || "target" in params) throw new RpcError(ErrorCodes.refused, "download takes a URL or a target, not both.");
+      const tab = await requireTab(tabId);
+      enforce(await this.check(session, { action: "download", tab, url }));
+      const deadline = Date.now() + timeoutMs;
+      return untilFinished(await startDownload(url, tab, deadline), deadline, stopped);
+    }
+    checkTarget(params.target);
+    const page = await requireTab(tabId);
+    // The page the click is in: the top page's, or a frame's, which a download's referrer may name instead.
+    const clickedIn = [page.url ?? ""];
+    // Firefox does not say which tab a download came from: watching starts right before the click, so a
+    // download the user starts meanwhile is unlikely to be taken for the click's.
+    let watch: ReturnType<typeof watchNewDownloads> | undefined;
+    try {
+      await this.onTarget(session, tabId, params.target, (frame, t) => {
+        clickedIn.push(frame.url);
+        watch ??= watchNewDownloads((item) => clickedIn.some((url) => fromPage(item, { url, incognito: page.incognito })));
+        return runInFrame(tabId, frame.frameId, frame.url, "act", { action: "click", target: t });
+      });
+      const deadline = Date.now() + timeoutMs;
+      const startMs = Math.min(DOWNLOAD_START_MS, timeoutMs);
+      const item = await watch?.next(startMs);
+      if (item === undefined) {
+        throw new RpcError(
+          ErrorCodes.timeout,
+          `clicked ${describeTarget(params.target)}, but it started no download within ${(startMs / 1000).toLocaleString("en-US", { maximumFractionDigits: 1 })} s. ` +
+            "Run `snapshot` to see what the click did: a link to a page opens the page instead.",
+        );
+      }
+      return await untilFinished(item.id, deadline, stopped);
+    } finally {
+      watch?.stop();
+    }
+  }
+
+  /** Checks or unchecks a checkbox, radio or switch: `act` with the state wanted. */
+  async setChecked(params: CheckParams): Promise<ActionResult> {
+    if (typeof params.checked !== "boolean") throw new RpcError(ErrorCodes.refused, "check takes checked: true or false.");
+    return this.act(params, { action: "check", checked: params.checked });
+  }
+
+  /**
+   * Asks with `attempt` until its answer is not a failure that time may cure:
+   * the element hidden, disabled or covered, or nothing matching yet. Gives up
+   * with the last answer after ACTIONABLE_WAIT_MS. Each attempt checks the
+   * policy afresh, so Stop or a revoked consent ends the wait at once.
+   */
+  private async untilActionable<T>(attempt: () => Promise<PageAnswer<T>>): Promise<{ answer: PageAnswer<T>; waitedMs: number }> {
+    const started = Date.now();
+    const deadline = started + ACTIONABLE_WAIT_MS;
+    for (let tries = 0; ; tries++) {
+      const answer = await attempt();
+      if (!("failed" in answer) || !WAITED_FOR.has(answer.failed) || Date.now() >= deadline) return { answer, waitedMs: Date.now() - started };
+      const pause = ACTIONABLE_RETRY_MS[Math.min(tries, ACTIONABLE_RETRY_MS.length - 1)]!;
+      await new Promise((resolve) => setTimeout(resolve, Math.min(pause, Math.max(deadline - Date.now(), 0))));
+    }
+  }
+
+  /**
+   * Runs an action on the tab's page, and reports what it set off: a
+   * navigation, which it waits for (see `watchAction`), and tabs the page
+   * opened. `act` calls `watch` right before it acts, so that nothing
+   * before the action counts as its doing.
+   */
+  private async withSideEffects(session: SessionRef, tabId: number, act: (watch: () => void) => Promise<unknown>): Promise<ActionResult> {
+    let watching: ActionWatch | undefined;
+    try {
+      await act(() => (watching ??= watchAction(tabId)));
+    } catch (error) {
+      watching?.cancel();
+      throw error;
+    }
+    if (watching === undefined) return { opened: [] };
+    return this.describeObserved(session, tabId, await watching.settle());
+  }
+
+  /**
+   * What an action set off, as far as the policy lets the agent know it:
+   * the new page's URL unless its Site is blocked, and each opened tab as
+   * `tab list` would show it. Asks the user for nothing.
+   */
+  private async describeObserved(session: SessionRef, tabId: number, observed: Observed): Promise<ActionResult> {
+    // Opened tabs first join their group, so that they show as agent tabs.
+    await Promise.all(observed.opened.map(({ tabId: openedId }) => this.joining.get(openedId)));
+    const state = await this.consent.state();
+    const sessionFacts = await this.sessionFacts(session);
+    const result: ActionResult = { opened: [] };
+    const tab = await getTab(tabId);
+    if (observed.navigation !== undefined && tab !== undefined) {
+      const { navigation } = observed;
+      const decision = decide(state, { action: "read-tab-info", session: sessionFacts, tab: { ...tabFacts(tab), url: navigation.url } });
+      // A redirect may land on a Site the user blocked, or a page QuickBrownFox never reads: only its Site, if any, is told.
+      result.navigation = decision.allow ? navigation : { state: "hidden", ...(decision.site !== undefined ? { site: decision.site } : {}) };
+    }
+    const frontWindow = (await browser.windows.getLastFocused()).id;
+    for (const { tabId: openedId, url } of observed.opened) {
+      const opened = await getTab(openedId);
+      if (opened === undefined) continue;
+      // Until it commits, a new tab shows about:blank: the page it set out for is what it is about.
+      const listed = listedTab(state, sessionFacts, opened.url === "about:blank" ? { ...opened, url } : opened, frontWindow);
+      if (listed !== undefined) result.opened.push(listed);
     }
     return result;
+  }
+
+  /**
+   * Calls the page engine's `method` with `arg` in the tab's top frame, under
+   * Read consent for its Site, and returns its answer. Reads only the document
+   * the policy allowed: if the tab moved on since, it refuses rather than read the new page.
+   */
+  private async readPage<M extends keyof PageEngine>(
+    session: SessionRef,
+    tabId: number,
+    method: M,
+    arg: Parameters<PageEngine[M]>[0],
+  ): Promise<Awaited<ReturnType<PageEngine[M]>>> {
+    const tab = await requireTab(tabId);
+    enforce(await this.check(session, { action: "read", tab }));
+    const answer = await runInFrame(tabId, 0, tab.url ?? "", method, arg);
+    if (answer === undefined) throw new RpcError(ErrorCodes.navigationFailed, new PageChanged().message);
+    return answer;
+  }
+
+  /**
+   * Finds the frame that holds what a target names, under the consent `use`
+   * needs for the page's Site, and asks that frame with `ask`, passing the target as
+   * that frame knows it. A Ref is looked up in whichever frame gave it out: a
+   * frame's Ref is gone once its frame is gone or has loaded another
+   * document, and fails for want of consent if the user no longer lets the
+   * agent read that frame or one it sits in. A locator is matched in the top
+   * frame and in every frame the Snapshot would read, and must match exactly
+   * one element; with several, the failure lists the first few, each with a
+   * Ref from its own frame. To act on an element in a frame, that frame and
+   * every frame it sits in need Interact consent for their own Sites.
+   */
+  private async readTarget<T>(
+    session: SessionRef,
+    tabId: number,
+    target: Target,
+    use: TargetUse,
+    ask: (frame: TargetFrame, target: Target) => Promise<PageAnswer<T> | undefined>,
+  ): Promise<PageAnswer<T>> {
+    const tab = await requireTab(tabId);
+    enforce(await this.check(session, { action: use, tab }));
+    const topUrl = tab.url ?? "";
+    if (target.kind !== "ref") return this.readLocator(session, tab, target, use, ask);
+
+    const { frame, ref } = splitRef(target.ref);
+    if (frame === undefined) {
+      const answer = await ask({ frameId: 0, url: topUrl, prefix: "", tab }, target);
+      if (answer === undefined) throw pageChanged();
+      return answer;
+    }
+    const failed = (why: "gone" | "unknown"): PageAnswer<T> => ({ failed: why, target: target.ref });
+    if (target.document === undefined) return failed("unknown");
+    const frameId = await runInFrame(tabId, 0, topUrl, "frameId", frame);
+    if (frameId === undefined) throw pageChanged();
+    if (frameId === null) return failed("gone");
+    const frames = await allFrames(tabId);
+    const url = frames.get(frameId)?.url;
+    const chain = frameChain(frames, frameId);
+    if (url === undefined || chain === undefined) return failed("gone");
+    // Reading a frame needs its own Site's consent, and that of every frame it sits in (ADR 0006).
+    await this.enforceFrameChain(session, tab, chain, use);
+    const answer = await ask({ frameId, url, prefix: frame, tab }, { ...target, ref });
+    if (answer === undefined) return failed("gone");
+    // The frame's engine knows only its own Ref: errors name the Ref the agent used.
+    return "failed" in answer ? { ...answer, target: target.ref } : answer;
+  }
+
+  /**
+   * The consent a frame needs for `use`, checked for each frame in its
+   * `chain`; a refusal for want of consent becomes a request.
+   */
+  private async enforceFrameChain(session: SessionRef, tab: browser.tabs.Tab, chain: string[], use: TargetUse): Promise<void> {
+    const action = use === "read" ? "read-frame" : "interact-frame";
+    for (const frameUrl of chain) enforce(await this.check(session, { action, tab, frame: { url: frameUrl } }));
+  }
+
+  /** `readTarget` for a locator: it must match exactly one element, in the top frame or a frame the agent may read. */
+  private async readLocator<T>(
+    session: SessionRef,
+    tab: browser.tabs.Tab,
+    target: LocatorTarget,
+    use: TargetUse,
+    ask: (frame: TargetFrame, target: Target) => Promise<PageAnswer<T> | undefined>,
+  ): Promise<PageAnswer<T>> {
+    const matched = await this.matchLocator(session, tab, target);
+    if ("failed" in matched) return matched;
+    const { found, document } = matched;
+    const count = found.reduce((sum, f) => sum + f.count, 0);
+    const written = describeTarget(target);
+    if (count === 0) return { failed: "no-match", target: written };
+    if (count > 1) {
+      const frameDocuments = Object.fromEntries(found.filter((f) => f.prefix !== "").map((f) => [f.prefix, f.document]));
+      return {
+        failed: "several",
+        target: written,
+        count,
+        matches: found.flatMap((f) => f.matches).slice(0, MAX_MATCHES_LISTED),
+        document,
+        frames: frameDocuments,
+      };
+    }
+    const [only] = found;
+    if (use === "interact" && only!.frameId !== 0) {
+      // Found under Read consent: acting there needs the frame's own Interact consent.
+      const chain = frameChain(await allFrames(tab.id!), only!.frameId);
+      if (chain === undefined) return { failed: "no-match", target: written };
+      await this.enforceFrameChain(session, tab, chain, use);
+    }
+    const answer = await ask({ frameId: only!.frameId, url: only!.url, prefix: only!.prefix, tab }, target);
+    return answer ?? { failed: "no-match", target: written };
+  }
+
+  /**
+   * A locator's matches in the top frame and in every frame the agent may
+   * read: each frame with at least one, and the top frame's document. Throws
+   * if the top frame no longer shows the tab's URL.
+   */
+  private async matchLocator(
+    session: SessionRef,
+    tab: browser.tabs.Tab,
+    target: LocatorTarget,
+  ): Promise<LocatorMatches | { failed: "bad-selector"; target: string }> {
+    const tabId = tab.id!;
+    const topUrl = tab.url ?? "";
+    const top = await runInFrame(tabId, 0, topUrl, "matchAll", { target, prefix: "" });
+    if (top === undefined) throw pageChanged();
+    if ("failed" in top) return top;
+    const inFrames = await Promise.all(
+      (await this.readableFrames(session, tab)).map(async ({ frameId, url, prefix }) => {
+        const answer = await runInFrame(tabId, frameId, url, "matchAll", { target, prefix });
+        return answer !== undefined && "ok" in answer ? { frameId, url, prefix, ...answer.ok } : undefined;
+      }),
+    );
+    const found = [{ frameId: 0, url: topUrl, prefix: "", ...top.ok }, ...inFrames.filter((f) => f !== undefined)].filter((f) => f.count > 0);
+    return { found, document: top.ok.document };
+  }
+
+  /**
+   * The frames other than the top one that the policy lets the agent read in
+   * `tab`'s page, at most MAX_FRAMES, each with its number from the top frame.
+   * A frame it refuses is skipped without a request: unlike the Snapshot,
+   * `find` and locators show nothing of it. Throws if the top frame no longer
+   * shows the tab's URL.
+   */
+  private async readableFrames(session: SessionRef, tab: browser.tabs.Tab): Promise<{ frameId: number; url: string; prefix: string }[]> {
+    const tabId = tab.id!;
+    const topUrl = tab.url ?? "";
+    const frames = await allFrames(tabId);
+    // Asks `decide` directly, not through `check`: a refusal here must not become a consent request.
+    const state = await this.consent.state();
+    const top = tabFacts(tab);
+    const facts = await this.sessionFacts(session);
+    const readable = [...frames]
+      .filter(([frameId]) => {
+        // As in the Snapshot, a frame inside a frame the agent may not read is not read either.
+        const chain = frameId === 0 ? undefined : frameChain(frames, frameId);
+        return chain !== undefined && chain.every((url) => decide(state, { action: "read-frame", session: facts, tab: top, frame: { url } }).allow);
+      })
+      .slice(0, MAX_FRAMES);
+    if (readable.length === 0) return [];
+    const prefixes = await runInFrame(tabId, 0, topUrl, "frameNumbers", readable.map(([id]) => id));
+    if (prefixes === undefined) throw new RpcError(ErrorCodes.navigationFailed, new PageChanged().message);
+    return readable.map(([frameId, { url }], i) => ({ frameId, url, prefix: prefixes[i]! }));
   }
 
   /**
    * Ask the policy, from the current consent and the Session's agent tab group.
    * A refusal for want of consent is shown to the user as a request.
    */
-  private async check(session: SessionRef, request: PolicyCheck): Promise<Decision> {
+  private async check(session: SessionRef, request: PolicyCheck, evalOn?: boolean): Promise<Decision> {
     const facts = await this.sessionFacts(session);
-    const decision = decide(
-      await this.consent.state(),
-      "tab" in request ? { ...request, session: facts, tab: tabFacts(request.tab) } : request,
-    );
+    const tab = "tab" in request ? tabFacts(request.tab) : undefined;
+    // A tab the user dragged into the group is an agent tab too: once it leaves, it was taken over.
+    if (tab?.id !== undefined && isAgentTab(facts, tab)) this.agentTabIds.get(session.id)?.add(tab.id);
+    // `eval` is the user's setting, which only `evaluate` passes on: no other request needs it.
+    const state: PolicyState = { ...(await this.consent.state()), ...(evalOn !== undefined ? { evalOn } : {}) };
+    const decision = decide(state, "tab" in request ? ({ ...request, session: facts, tab } as PolicyRequest) : request);
     // Only a Site the user could allow becomes a request: never a Blocked one.
     if (!decision.allow && decision.code === ErrorCodes.noConsent && decision.site !== undefined) {
-      await this.consent.request(decision.site, session.app);
+      await this.consent.request(decision.site, decision.level ?? "read", session);
     }
     return decision;
   }
 
   private async sessionFacts(session: SessionRef): Promise<SessionFacts> {
     const groupId = await this.liveGroup(session);
-    return groupId === undefined ? {} : { groupId };
+    const agentTabIds = [...(this.agentTabIds.get(session.id) ?? [])];
+    const popupTabIds = [...(this.popupTabIds.get(session.id) ?? [])];
+    return { ...(groupId !== undefined ? { groupId } : {}), id: session.id, agentTabIds, popupTabIds };
   }
 
   /** The Session's group, if the user hasn't closed it. */
@@ -261,7 +1165,12 @@ export class AgentTabs {
     let groupId = await this.liveGroup(session);
     if (groupId === undefined) {
       groupId = await this.adoptableGroup(session);
-      if (groupId !== undefined) this.groups.set(session.id, groupId);
+      if (groupId !== undefined) {
+        this.groups.set(session.id, groupId);
+        // The adopted group's tabs are the Session's agent tabs now.
+        const inGroup = (await browser.tabs.query({})).filter((t) => t.groupId === groupId).map((t) => t.id!);
+        this.agentTabIds.set(session.id, new Set([...(this.agentTabIds.get(session.id) ?? []), ...inGroup]));
+      }
     }
     const windowId = groupId === undefined ? undefined : (await browser.tabGroups.get(groupId)).windowId;
     const tab = await browser.tabs.create({ url: "about:blank", active: false, ...(windowId ? { windowId } : {}) });
@@ -274,8 +1183,195 @@ export class AgentTabs {
       this.groups.set(session.id, created);
       this.made.set(created, session.app);
     }
+    const tabs = this.agentTabIds.get(session.id) ?? new Set<number>();
+    this.agentTabIds.set(session.id, tabs.add(tab.id!));
     return browser.tabs.get(tab.id!);
   }
+}
+
+/** How long `wait` pauses between looks: soon at first, then every quarter second. */
+const WAIT_RETRY_MS = [50, 100, 250];
+
+/**
+ * Whether an error while waiting is the page changing under the wait, as when
+ * it loads a new page or a frame is not ready: the next look may succeed.
+ * executeScript fails, too, while the tab is between pages.
+ */
+function isPassing(error: unknown): boolean {
+  if (error instanceof RpcError) return error.code === ErrorCodes.navigationFailed;
+  return !(error instanceof RpcError);
+}
+/** What a formatted input holds, by its type, for the error when it rejects a text. */
+const FORMATS: Record<string, { what: string; example: string }> = {
+  number: { what: "number", example: "a number, such as 42 or -1.5" },
+  date: { what: "date", example: "a date as 2024-12-31" },
+  time: { what: "time", example: "a time as 13:45" },
+  "datetime-local": { what: "date and time", example: "a date and time as 2024-12-31T13:45" },
+  month: { what: "month", example: "a month as 2024-12" },
+  week: { what: "week", example: "a week as 2024-W52" },
+};
+
+/** A wait as an error message says it, in whole seconds: an action's wait is ACTIONABLE_WAIT_MS or a little more. */
+function seconds(ms: number): string {
+  return `${Math.max(1, Math.round(ms / 1000))} s`;
+}
+
+/** The error for a frame that didn't answer an action in time: it may or may not have acted. */
+function frameSilent(target: string): RpcError {
+  return new RpcError(
+    ErrorCodes.timeout,
+    `the frame holding ${target} did not answer in time, so the action may or may not have happened. ` +
+      "Run `snapshot` to check before trying again.",
+  );
+}
+
+/**
+ * The page engine's answer, or the error for a target it could not use.
+ * `waitedMs` is how long an action waited for its element, for the errors that say so.
+ */
+function answered<T>(answer: PageAnswer<T>, waitedMs = ACTIONABLE_WAIT_MS): T {
+  if ("ok" in answer) return answer.ok;
+  const { target } = answer;
+  switch (answer.failed) {
+    case "gone":
+      throw new RpcError(ErrorCodes.staleRef, `${target} is gone; take a new snapshot.`);
+    case "unknown":
+      throw new RpcError(ErrorCodes.unknownRef, `${target} is not a Ref on this page. Run \`snapshot\` to see the elements and their Refs.`);
+    case "no-match":
+      throw new RpcError(ErrorCodes.noMatch, `nothing matches ${target}. Run \`snapshot\` to see the elements on the page.`);
+    case "bad-selector":
+      throw new RpcError(ErrorCodes.badTarget, `Firefox rejects ${target} as a CSS selector. Run \`help targets\` for the ways to name an element.`);
+    case "several": {
+      const left = answer.count - answer.matches.length;
+      const lines = [
+        `${target} matches ${answer.count.toLocaleString("en-US")} elements. Name the one you mean by its Ref, or make the target more precise:`,
+        ...answer.matches,
+        ...(left > 0 ? [`[${left.toLocaleString("en-US")} more not shown]`] : []),
+      ];
+      const data: AmbiguousTargetData = { document: answer.document, ...(answer.frames ? { frames: answer.frames } : {}) };
+      throw new RpcError(ErrorCodes.ambiguousTarget, lines.join("\n"), data);
+    }
+    case "hidden":
+      throw new RpcError(ErrorCodes.notVisible, `${target} is not visible: waited ${seconds(waitedMs)} for it to show. Run \`snapshot\` to see what the page shows now.`);
+    case "disabled":
+      throw new RpcError(
+        ErrorCodes.disabled,
+        `${target} is disabled: waited ${seconds(waitedMs)} for it to be enabled. The page may want something done first, such as a required field filled.`,
+      );
+    case "outside":
+      throw new RpcError(
+        ErrorCodes.notVisible,
+        `${target} is outside the visible area, even scrolled into view: waited ${seconds(waitedMs)}. It may sit in a box ` +
+          "scrolled away from it, such as a carousel: bring it into view with the page's own controls first.",
+      );
+    case "covered":
+      throw new RpcError(
+        ErrorCodes.covered,
+        `${target} is covered by ${answer.by}, which would get the pointer instead. Close or dismiss it first ` +
+          "(run `find` or `snapshot` for its button), then try again.",
+      );
+    case "not-select":
+      throw new RpcError(
+        ErrorCodes.wrongElement,
+        `${target} is not a <select>. For a custom dropdown, \`click\` it to open it, then \`click\` the option.`,
+      );
+    case "single-select":
+      throw new RpcError(ErrorCodes.wrongElement, `${target} takes only one option: it is not a multi-select.`);
+    case "no-option": {
+      const left = answer.count - answer.options.length;
+      const lines = [
+        `${target} has no option ${answer.missing.map((m) => JSON.stringify(m)).join(", ")}. Name options by value or label. Its options:`,
+        ...answer.options.map((o) => `  ${JSON.stringify(o)}`),
+        ...(left > 0 ? [`  [${left.toLocaleString("en-US")} more not shown]`] : []),
+      ];
+      throw new RpcError(ErrorCodes.wrongElement, lines.join("\n"));
+    }
+    case "not-checkable":
+      throw new RpcError(
+        ErrorCodes.wrongElement,
+        `${target} is not a checkbox, radio or switch. check and uncheck set those; use \`click\` for anything else.`,
+      );
+    case "radio-uncheck":
+      throw new RpcError(ErrorCodes.wrongElement, `${target} is a radio button: it can't be unchecked by clicking it. Check another option in its group.`);
+    case "unchanged":
+      throw new RpcError(
+        ErrorCodes.wrongElement,
+        `${target} was clicked but is still ${answer.checked ? "checked" : "unchecked"}: the page ignored or undid the click. ` +
+          "Run `snapshot` to see why, such as a field it needs first.",
+      );
+    case "not-scrollable":
+      throw new RpcError(
+        ErrorCodes.wrongElement,
+        `${target} can't be scrolled, and nor can any box around it: its content fits. Use \`scroll down\` or \`scroll up\` for the page.`,
+      );
+    case "not-editable":
+      throw new RpcError(
+        ErrorCodes.wrongElement,
+        `${target} is not a field you can type into: fill works on text inputs, textareas and contenteditable editors. ` +
+          "Use `select` for a <select>, and `check` for a checkbox or radio.",
+      );
+    case "read-only":
+      throw new RpcError(ErrorCodes.wrongElement, `${target} is read-only: the page doesn't let a user type into it.`);
+    case "rejected":
+      // Says what the field takes, never what it was given.
+      throw new RpcError(ErrorCodes.wrongElement, `${target} is a ${FORMATS[answer.type]?.what ?? answer.type} field, and does not take that text. Give it ${FORMATS[answer.type]?.example ?? "a value it holds"}.`);
+    case "not-submitted": {
+      const head = answer.filled ? `${target} was filled, but` : `${target}:`;
+      throw new RpcError(
+        ErrorCodes.wrongElement,
+        answer.why === "no-button"
+          ? `${head} its form has no submit button and more than one field, so pressing Enter in it submits nothing. Click the form's own control to send it.`
+          : `${head} its form's submit button is disabled, so pressing Enter in it submits nothing. The page may want another field filled first.`,
+      );
+    }
+    case "type-formatted":
+      throw new RpcError(
+        ErrorCodes.wrongElement,
+        `${target} is a ${FORMATS[answer.type]?.what ?? answer.type} field, which takes its value whole: use \`fill\` to set it.`,
+      );
+    case "focus-in-frame":
+      throw new RpcError(
+        ErrorCodes.wrongElement,
+        "focus is inside a frame, which press can't follow without a target: name the element, such as `press f1e3 Enter`.",
+      );
+    case "bad-key":
+      throw new RpcError(ErrorCodes.refused, `that is not a key name. Run \`help press\` for the key names.`);
+    case "not-file-input":
+      throw new RpcError(
+        ErrorCodes.wrongElement,
+        `${target} is not a file input: upload sets an <input type=file>, or the one a label is for. Run \`find\` or \`snapshot\` for it; a styled upload button often hides one.`,
+      );
+    case "single-file":
+      throw new RpcError(ErrorCodes.wrongElement, `${target} takes only one file: it is not a multiple file input.`);
+    case "secret":
+      throw new RpcError(ErrorCodes.refused, `${target} is ${answer.what}: QuickBrownFox never reads its value. Don't ask the user for it.`);
+    case "no-value":
+      throw new RpcError(
+        ErrorCodes.noValue,
+        `${target} holds no value: get value reads textboxes, textareas, selects, checkboxes and radios. Use \`get text ${target}\` for its text.`,
+      );
+  }
+}
+
+/**
+ * A tab as `tab list` shows it to the Session: in full if the policy lets the
+ * agent read its URL and title, else only its Site, or nothing at all on a
+ * page QuickBrownFox never reads.
+ */
+function listedTab(state: PolicyState, session: SessionFacts, tab: browser.tabs.Tab, frontWindow: number | undefined): ListedTab | undefined {
+  const facts = tabFacts(tab);
+  const decision = decide(state, { action: "read-tab-info", session, tab: facts });
+  if (decision.allow) {
+    return {
+      kind: "full",
+      tabId: tab.id!,
+      agent: isAgentTab(session, facts),
+      inFront: tab.active && tab.windowId === frontWindow,
+      url: tab.url ?? "",
+      title: tab.title ?? "",
+    };
+  }
+  return decision.site === undefined ? undefined : { kind: "site", tabId: tab.id!, site: decision.site };
 }
 
 function enforce(decision: Decision): void {
@@ -283,7 +1379,11 @@ function enforce(decision: Decision): void {
 }
 
 function tabFacts(tab: browser.tabs.Tab): TabFacts {
-  return { url: tab.url ?? "about:blank", ...(tab.groupId !== undefined && tab.groupId !== -1 ? { groupId: tab.groupId } : {}) };
+  return {
+    ...(tab.id !== undefined ? { id: tab.id } : {}),
+    url: tab.url ?? "about:blank",
+    ...(tab.groupId !== undefined && tab.groupId !== -1 ? { groupId: tab.groupId } : {}),
+  };
 }
 
 async function getTab(tabId: number): Promise<browser.tabs.Tab | undefined> {
@@ -305,6 +1405,23 @@ async function readTabInfo(tabId: number): Promise<TabInfo> {
   return { tabId, url: tab.url ?? "", title: tab.title ?? "" };
 }
 
+/** A select's chosen options, as many as fit in `max` characters, and how many were left out. */
+function capOptions(selected: string[], max: number): ValueResult {
+  const kept: string[] = [];
+  let length = 0;
+  for (const option of selected) {
+    length += option.length + 1;
+    if (length > max) break;
+    kept.push(option);
+  }
+  return { kind: "options", selected: kept, cut: selected.length - kept.length };
+}
+
+/** Refuses a target that is not well formed, before the page is asked. */
+function checkTarget(target: unknown): void {
+  if (!isTarget(target)) throw new RpcError(ErrorCodes.refused, "the target is not well formed. Run `help targets` for the ways to name an element.");
+}
+
 /** `text`, cut at `max` characters if longer, and how much was cut. */
 function capText(text: string, max: number): TextResult {
   const kept = text.length > max ? cutText(text, max) : text;
@@ -320,6 +1437,77 @@ function cutText(text: string, max: number): string {
   return text.slice(0, end);
 }
 
+/** The frame that holds what a target names, as `readTarget` found it. */
+interface TargetFrame {
+  frameId: number;
+  /** The frame's URL: it is asked only while it still shows it. */
+  url: string;
+  /** The frame's number before its Refs, such as `f1`, or "" in the top frame. */
+  prefix: string;
+  /** The tab, as the policy allowed it. */
+  tab: browser.tabs.Tab;
+}
+
+/** A locator's matches: each frame with at least one, top frame first, and the top frame's document. */
+interface LocatorMatches {
+  found: (Omit<TargetFrame, "tab"> & FrameMatches)[];
+  document: string;
+}
+
+/** `readTarget`'s `ask` for a page-engine method that takes the target alone. */
+function askFrame<M extends "text" | "value" | "count" | "shows">(tabId: number, method: M) {
+  return (frame: TargetFrame, target: Target) => runInFrame(tabId, frame.frameId, frame.url, method, target as Parameters<PageEngine[M]>[0]);
+}
+
+/** The error for a tab whose top frame moved on since the policy allowed it. */
+function pageChanged(): RpcError {
+  return new RpcError(ErrorCodes.navigationFailed, new PageChanged().message);
+}
+
+/** Every frame in the tab, by frame id. */
+async function allFrames(tabId: number): Promise<Map<number, FrameFacts>> {
+  const frames = (await browser.webNavigation.getAllFrames({ tabId })) ?? [];
+  return new Map(frames.map((f) => [f.frameId, { url: f.url, parentFrameId: f.parentFrameId }]));
+}
+
+/**
+ * Calls the page engine's `method` with `arg` in one frame, injecting the
+ * engine first if the frame has none, and returns its answer. Undefined if
+ * the frame no longer shows `url`, so a document the caller did not check is
+ * never read. A frame other than the top one is also undefined if it is gone
+ * or doesn't answer within FRAME_ANSWER_MS, as one still loading may not.
+ */
+async function runInFrame<M extends keyof PageEngine>(
+  tabId: number,
+  frameId: number,
+  url: string,
+  method: M,
+  arg: Parameters<PageEngine[M]>[0],
+): Promise<Awaited<ReturnType<PageEngine[M]>> | undefined> {
+  const where = frameId === 0 ? { frameId } : { frameId, matchAboutBlank: true };
+  const run = async (): Promise<Awaited<ReturnType<PageEngine[M]>> | undefined> => {
+    await browser.tabs.executeScript(tabId, { file: "/snapshot.js", runAt: "document_idle", ...where });
+    const [result] = await browser.tabs.executeScript(tabId, {
+      // An answer may be a promise, as an action's is: executeScript waits for it.
+      code:
+        `location.href === ${JSON.stringify(url)} && typeof qbfPage === "object" ` +
+        `? Promise.resolve(qbfPage[${JSON.stringify(method)}](${arg === undefined ? "" : JSON.stringify(arg)})).then((answer) => ({ answer })) : null`,
+      runAt: "document_idle",
+      ...where,
+    });
+    if (typeof result !== "object" || result === null) return undefined;
+    return (result as { answer: Awaited<ReturnType<PageEngine[M]>> }).answer;
+  };
+  if (frameId === 0) return run();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<undefined>((resolve) => (timer = setTimeout(() => resolve(undefined), FRAME_ANSWER_MS)));
+  try {
+    return await Promise.race([run().catch(() => undefined), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 class NotStarted extends Error {}
 
 /** Start a navigation with `start` and wait for the page it loads. */
@@ -333,9 +1521,6 @@ async function loadAfter(tabId: number, start: () => Promise<unknown>, startWith
   }
   await loaded.done;
 }
-
-/** NS_BINDING_ABORTED, as webNavigation reports it. */
-const ABORTED = ["Error code 2152398850", "NS_BINDING_ABORTED"];
 
 /**
  * Waits for the next page load in a tab's top frame: a full load, or a

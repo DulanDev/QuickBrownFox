@@ -8,7 +8,8 @@
       "id": "quickbrownfox@dulan.me",
       "strict_min_version": "142.0",
       "data_collection_permissions": {
-        "required": ["none"]
+        "required": ["none"],
+        "optional": ["browsingActivity", "websiteContent"]
       }
     }
   },
@@ -33,6 +34,9 @@
     "tabs",
     "tabGroups",
     "webNavigation",
-    "<all_urls>"
+    "downloads",
+    "webRequest",
+    "<all_urls>",
+    "webRequestBlocking"
   ]
 }

@@ -25,24 +25,38 @@ _Avoid_: bot tab, automation tab
 **User tab**:
 Any tab the user opened themselves. An agent may read it (with Read consent) but never interact with it.
 
+**Taken over**:
+What an agent tab is once the user moves it out of the agent tab group: a user tab again, at once. Acting on it fails with `TAKEN_OVER`, "taken over by the user".
+
 **Agent tab group**:
 The tab group holding one Session's agent tabs, titled "QBF - " and its App's name, as in "QBF - claude-code". While a group already has that title, a new Session's group is numbered, as in "QBF - claude-code (2)". A new Session of the same App adopts a group that no live Session owns, if the extension made that group since it started: never a group the user made. Orphaned groups stay open until the user closes them.
 
 ## Pages
 
 **Snapshot**:
-A compact, indented outline of a page's accessible elements (role, name, value), each actionable element tagged with its Ref.
+A compact, indented outline of a page's accessible elements (role, name, value), each actionable element tagged with its Ref. A scoped Snapshot (`snapshot <target>`) outlines one element's subtree only, starting with that element's own line, with the same Refs.
 _Avoid_: DOM dump, page tree, aria tree
 
 **Ref**:
-A short name (such as `e12`) for one element in one loaded document. The same element keeps the same Ref across snapshots, and navigating away ends every Ref of that document.
+A short name (such as `e12`) for one element in one loaded document. The same element keeps the same Ref across snapshots, and navigating away ends every Ref of that document. Each frame is a document of its own, so a Ref from an iframe starts with the frame's number, as in `f1e3`, and a frame that navigates or reloads ends only its own Refs.
 _Avoid_: id, handle, element id
+
+**Target**:
+How a command names an element: by Ref, by locator, or by CSS selector. A target that must name one element fails when it matches none or several.
+_Avoid_: selector (when a Ref or locator is meant)
+
+**Locator**:
+A target that names elements the way a person would: by ARIA role and accessible name, label, text or placeholder, as in `getByRole('button', {name: 'Go'})`. Roles and names are the Snapshot's own.
 
 ## Control
 
 **Site**:
 A registrable domain (such as `github.com`) together with all its subdomains. Consent is given per Site.
 _Avoid_: domain, host, origin
+
+**Data consent**:
+The user's agreement, in Firefox's own prompt when they pair, that the extension may share browsing activity and website content with Apps. Without it every agent call is refused. Read and Interact consent come on top of it. Firefox keeps it, and the user can take it back in `about:addons`.
+_Avoid_: data permission, telemetry consent
 
 **Read consent**:
 The user's per-Site permission for agents to read pages on that Site: text, snapshots, screenshots, and the titles and URLs of user tabs. It lasts until revoked.

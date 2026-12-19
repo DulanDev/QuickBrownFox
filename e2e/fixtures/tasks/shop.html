@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Shop</title>
+  </head>
+  <body>
+    <!--
+      A shop search. The form sends the query in the URL; the results come in
+      a moment after the page loads, as from the shop's server, five to a
+      page, with links to the other pages.
+    -->
+    <h1>Shop</h1>
+    <form id="search" role="search" action="shop.html">
+      <label>Search products <input name="q" type="search"></label>
+      <button>Search</button>
+    </form>
+    <main id="results" aria-busy="true"><p>Loading…</p></main>
+
+    <script>
+      const PRODUCTS = [
+        "Desk lamp", "Floor lamp", "Reading lamp", "Lamp shade", "Bedside lamp",
+        "Clip-on lamp", "Lava lamp", "Salt lamp", "Wall lamp", "Pendant lamp",
+        "Garden lamp", "Camping lamp", "Lamp bulb pack", "Arc lamp", "Tripod lamp",
+        "Brass lamp", "Paper lamp", "Night lamp", "Solar lamp", "Banker's lamp",
+        "Oak table", "Pine chair", "Wool rug",
+      ];
+      const PER_PAGE = 5;
+      const params = new URLSearchParams(location.search);
+      const query = (params.get("q") ?? "").trim().toLowerCase();
+      const page = Math.max(1, Number(params.get("page")) || 1);
+      document.querySelector("input[name=q]").value = params.get("q") ?? "";
+
+      const link = (text, toPage, current) => {
+        const a = document.createElement("a");
+        a.textContent = text;
+        a.href = `shop.html?${new URLSearchParams({ q: params.get("q") ?? "", page: String(toPage) })}`;
+        if (current) a.setAttribute("aria-current", "page");
+        return a;
+      };
+
+      setTimeout(() => {
+        const main = document.getElementById("results");
+        main.removeAttribute("aria-busy");
+        if (!query) {
+          main.replaceChildren(Object.assign(document.createElement("p"), { textContent: "Search for something." }));
+          return;
+        }
+        const found = PRODUCTS.map((name, i) => ({ id: i + 1, name })).filter((p) => p.name.toLowerCase().includes(query));
+        const pages = Math.max(1, Math.ceil(found.length / PER_PAGE));
+        const shown = found.slice((page - 1) * PER_PAGE, page * PER_PAGE);
+        const heading = Object.assign(document.createElement("h2"), {
+          textContent: `${found.length} results, page ${page} of ${pages}`,
+        });
+        const list = document.createElement("ol");
+        list.setAttribute("aria-label", "Results");
+        for (const product of shown) {
+          const li = document.createElement("li");
+          li.append(Object.assign(document.createElement("a"), { textContent: product.name, href: `product.html?id=${product.id}` }));
+          list.append(li);
+        }
+        const nav = document.createElement("nav");
+        nav.setAttribute("aria-label", "Pages");
+        if (page > 1) nav.append(link("Previous", page - 1), " ");
+        for (let n = 1; n <= pages; n++) nav.append(link(String(n), n, n === page), " ");
+        if (page < pages) nav.append(link("Next", page + 1));
+        main.replaceChildren(heading, list, nav);
+      }, 300);
+    </script>
+  </body>
+</html>

@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+  <head><meta charset="utf-8"><title>Checkout</title></head>
+  <body>
+    <h1>Checkout</h1>
+    <p>Order total: £24.00</p>
+    <p id="result">Not paid</p>
+    <!-- The card form comes from the payment provider's own Site, as on real shops. -->
+    <iframe id="pay" title="Secure payment" width="420" height="260"></iframe>
+    <script>
+      const frame = document.getElementById("pay");
+      const provider = `http://other.test:${location.port}`;
+      frame.src = `${provider}/hard/card.html`;
+      window.addEventListener("message", (event) => {
+        if (event.origin !== provider) return;
+        document.getElementById("result").textContent = `Paid ${event.data.amount} with the card ending ${event.data.last4}, expiring ${event.data.expiry}`;
+        frame.remove();
+      });
+    </script>
+  </body>
+</html>

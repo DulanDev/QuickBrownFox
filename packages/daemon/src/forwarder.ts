@@ -3,7 +3,7 @@
  * over stdio, makes sure a Daemon is running, and forwards `tools/list` and
  * `tools/call` to it. It holds no state of its own.
  */
-import { DaemonMethods, type RpcPeer } from "@quickbrownfox/protocol";
+import { DAEMON_METHOD_TIMEOUTS, DaemonMethods, type RpcPeer } from "@quickbrownfox/protocol";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
@@ -12,11 +12,13 @@ import { mkdirSync, openSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { WebSocket } from "ws";
 import { APP_HEADER, encodeAppName, PROBE_HEADER } from "./app-header.ts";
-import { daemonLogPath, homeDir, readDaemonInfo, type DaemonInfo } from "./home.ts";
+import { daemonLogPath, DRAIN_MS, homeDir, readDaemonInfo, type DaemonInfo } from "./home.ts";
 import { peerOver } from "./link.ts";
-import { VERSION } from "./version.ts";
+import { isNewer, VERSION } from "./version.ts";
 
 const DAEMON_START_TIMEOUT_MS = 10_000;
+/** How long to wait for a Daemon to exit: a little more than it may drain. */
+const DAEMON_EXIT_TIMEOUT_MS = DRAIN_MS + 5_000;
 
 export async function runForwarder(): Promise<void> {
   // Start the Daemon before answering the App, so it is ready for the first call.
@@ -52,12 +54,27 @@ export async function runForwarder(): Promise<void> {
   );
 
   await server.connect(new StdioServerTransport());
+  // An App quits by closing our stdin. The open link to the Daemon would keep this
+  // process alive after that, so leave: the Daemon ends the Session when the link drops.
+  process.stdin.once("end", () => process.exit(0));
 }
 
-/** Return a running Daemon's info, starting a Daemon if none answers. */
+/**
+ * Return a running Daemon's info, starting a Daemon if none answers. One older
+ * than this forwarder is replaced: it would go on serving the old version's
+ * commands after an update.
+ */
 async function ensureDaemon(): Promise<DaemonInfo> {
   const existing = await readDaemonInfo();
-  if (existing && (await isDaemonUp(existing))) return existing;
+  if (existing?.draining) {
+    // Already told to stop. It holds the extension's port until it exits.
+    await waitForExit(existing.pid);
+  } else if (existing && (await isDaemonUp(existing))) {
+    if (!isNewer(VERSION, existing.version)) return existing;
+    // It answered with the token from daemon.json, so the pid there is its own.
+    stopDaemon(existing.pid);
+    await waitForExit(existing.pid);
+  }
 
   startDaemon();
   const deadline = Date.now() + DAEMON_START_TIMEOUT_MS;
@@ -68,6 +85,29 @@ async function ensureDaemon(): Promise<DaemonInfo> {
     if (info && info.pid !== existing?.pid && (await isDaemonUp(info))) return info;
   }
   throw new Error(`QuickBrownFox could not start its Daemon. See ${daemonLogPath()}.`);
+}
+
+function stopDaemon(pid: number): void {
+  try {
+    process.kill(pid, "SIGTERM");
+  } catch {
+    // It has just gone, as when another App's forwarder replaced it first.
+  }
+}
+
+/** Wait for a Daemon to exit, or until it has had long enough. */
+async function waitForExit(pid: number): Promise<void> {
+  const deadline = Date.now() + DAEMON_EXIT_TIMEOUT_MS;
+  while (isAlive(pid) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
+}
+
+function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function startDaemon(): void {
@@ -95,7 +135,10 @@ async function isDaemonUp(info: DaemonInfo): Promise<boolean> {
 async function connect(info: DaemonInfo, app: string, onClose: () => void): Promise<RpcPeer> {
   const ws = await openSocket(info, { [APP_HEADER]: encodeAppName(app) });
   ws.on("close", onClose);
-  return peerOver(ws, {}, { closedMessage: "lost the link to the QuickBrownFox Daemon" });
+  return peerOver(ws, {}, {
+    timeouts: DAEMON_METHOD_TIMEOUTS,
+    closedMessage: "lost the link to the QuickBrownFox Daemon",
+  });
 }
 
 function openSocket(info: DaemonInfo, headers: Record<string, string>): Promise<WebSocket> {

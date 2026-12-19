@@ -6,10 +6,17 @@
  * - Steps run in order. The first error stops the call, and the output names
  *   the failed step and says how many later steps did not run.
  * - Each finished step is reported as `✓ <command>`, followed by its output.
- *   Secret arguments (typed text) are never echoed.
+ *   Secret arguments (typed text) are never echoed, not even in an error.
  * - The whole output is capped, and the cap is reported when it applies.
+ * - A step may also give an image, such as a screenshot. Images follow the
+ *   text in the reply, at most MAX_CALL_IMAGES of them; each is capped by its maker.
+ * - The Daemon owns every time limit: each step has its own, and the call as a
+ *   whole has `MAX_CALL_MS`, checked between steps. The thin forwarder waits
+ *   longer than both, and gives up only on a Daemon that hangs.
+ * - When the App disconnects, the call stops before its next step.
  */
-import { COMMANDS, describeStep, type EngineContext, type Registry } from "./commands.ts";
+import { MAX_CALL_MS, redact } from "@quickbrownfox/protocol";
+import { COMMANDS, describeStep, MAX_CALL_IMAGES, secretsOf, type EngineContext, type Registry, type StepImage } from "./commands.ts";
 import { parseCommandLine, type ParsedCommand } from "./parse.ts";
 
 export type { EngineContext } from "./commands.ts";
@@ -35,14 +42,22 @@ const MAX_ERROR_CHARS = 2_000;
 /** A step's `✓` line is cut to this length. */
 const MAX_LABEL_CHARS = 100;
 
+export { MAX_CALL_IMAGES } from "./commands.ts";
+
+export type TextContent = { type: "text"; text: string };
+/** An image in the reply. It has no `text`, so a reader can join every block's `text`. */
+export type ImageContent = StepImage & { type: "image"; text?: undefined };
+
+/** The reply: the steps' text first, then their images. */
 export interface ToolResult {
-  content: { type: "text"; text: string }[];
+  content: [TextContent, ...ImageContent[]];
   isError?: boolean;
 }
 
 export interface EngineOptions {
   commands?: Registry;
   maxOutputChars?: number;
+  maxCallMs?: number;
 }
 
 export async function callTool(
@@ -53,9 +68,11 @@ export async function callTool(
 ): Promise<ToolResult> {
   if (name !== BROWSER_TOOL.name) return result(`unknown tool ${name}`, true);
   const text = typeof args?.commands === "string" ? args.commands : "";
-  const { commands = COMMANDS, maxOutputChars = MAX_OUTPUT_CHARS } = options;
-  const { output, failure } = await runSteps(context, commands, text);
-  return result(capOutput(output, failure, maxOutputChars), failure !== undefined);
+  const { commands = COMMANDS, maxOutputChars = MAX_OUTPUT_CHARS, maxCallMs = MAX_CALL_MS } = options;
+  const { output, failure, images } = await runSteps(context, commands, text, maxCallMs);
+  const reply = result(capOutput(output, failure, maxOutputChars), failure !== undefined);
+  reply.content.push(...images.map((image): ImageContent => ({ type: "image", ...image })));
+  return reply;
 }
 
 interface Step {
@@ -67,10 +84,12 @@ async function runSteps(
   engine: EngineContext,
   commands: Registry,
   text: string,
-): Promise<{ output: string[]; failure?: string }> {
+  maxCallMs: number,
+): Promise<{ output: string[]; failure?: string; images: StepImage[] }> {
+  const deadline = Date.now() + maxCallMs;
   const lines = text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l !== "");
   if (lines.length === 0) {
-    return { output: [], failure: "no command given. Pass `commands`, e.g. `help`." };
+    return { output: [], failure: "no command given. Pass `commands`, e.g. `help`.", images: [] };
   }
 
   const steps: Step[] = [];
@@ -82,26 +101,43 @@ async function runSteps(
       const name = ellipsize(line.split(/\s/, 1)[0]!, MAX_LABEL_CHARS);
       const failure = `✗ line ${index + 1} of ${lines.length} is malformed: ${name}\n` +
         `${ellipsize(message(error), MAX_ERROR_CHARS)}\nNo steps ran.`;
-      return { output: [], failure };
+      return { output: [], failure, images: [] };
     }
   }
 
   const output: string[] = [];
+  const images: StepImage[] = [];
   for (const [index, step] of steps.entries()) {
+    const notRun = steps.length - index;
+    const notRunNote = `${notRun} step${notRun === 1 ? "" : "s"} did not run.`;
+    // No one is waiting for the answer: don't act for an App that has gone.
+    if (engine.session.ended) return { output, failure: `✗ the App disconnected. ${notRunNote}`, images };
+    if (index > 0 && Date.now() >= deadline) {
+      const failure = `✗ the call ran for its limit of ${maxCallMs / 1000} s. ${notRunNote}
+` +
+        "Send the rest in another call.";
+      return { output, failure, images };
+    }
     const spec = commands.get(step.command.name)!;
     const label = ellipsize(describeStep(step.command, spec), MAX_LABEL_CHARS);
-    let stepOutput: string | void;
+    let stepOutput: Awaited<ReturnType<typeof spec.run>>;
     try {
       stepOutput = await spec.run({ engine, commands }, step.command);
     } catch (error) {
       const notRun = steps.length - index - 1;
       const tail = notRun > 0 ? `\n${notRun} later step${notRun === 1 ? "" : "s"} did not run.` : "";
-      return { output, failure: failedStep(index, steps.length, label, message(error)) + tail };
+      // The error is written never to repeat the step's typed text; this makes sure.
+      const reason = redact(message(error), secretsOf(step.command, spec));
+      return { output, failure: failedStep(index, steps.length, label, reason) + tail, images };
     }
     output.push(`✓ ${label}`);
-    if (stepOutput) output.push(stepOutput);
+    const { text: stepText, image } = typeof stepOutput === "object" ? stepOutput : { text: stepOutput };
+    // A form sent with GET puts the text in the URL the step reports: it shows as *** there too.
+    if (stepText) output.push(redact(stepText, secretsOf(step.command, spec)));
+    if (image && images.length < MAX_CALL_IMAGES) images.push(image);
+    else if (image) output.push(`[image not sent: one call sends at most ${MAX_CALL_IMAGES} images]`);
   }
-  return { output };
+  return { output, images };
 }
 
 function failedStep(index: number, total: number, label: string, error: string): string {

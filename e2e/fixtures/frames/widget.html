@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en">
+  <head><meta charset="utf-8"><title>Widget</title></head>
+  <body>
+    <button>Widget button</button>
+    <script>
+      const inner = document.createElement("iframe");
+      inner.title = "Inside widget";
+      inner.src = `${location.protocol}//qbf.test:${location.port}/frames/inside-widget.html`;
+      document.body.append(inner);
+    </script>
+  </body>
+</html>

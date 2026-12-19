@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { RpcError, RpcPeer, type RpcHandlers } from "../src/index.ts";
+import { DAEMON_METHOD_TIMEOUTS, DaemonMethods, MAX_CALL_MS, METHOD_TIMEOUTS, RpcError, RpcPeer, type RpcHandlers } from "../src/index.ts";
 
 /** Two peers joined by an in-memory link, as a WebSocket would join them. */
 function link(
@@ -50,6 +50,18 @@ describe("RpcPeer", () => {
     });
   });
 
+  it("carries an error's data across, when the handler gave some", async () => {
+    const { a } = link(
+      {},
+      {
+        fail: () => {
+          throw new RpcError("AMBIGUOUS", "several match", { document: "d1" });
+        },
+      },
+    );
+    await expect(a.call("fail", {})).rejects.toMatchObject({ code: "AMBIGUOUS", data: { document: "d1" } });
+  });
+
   it("rejects with UNKNOWN_METHOD when the other side has no handler", async () => {
     const { a } = link();
     await expect(a.call("nope", {})).rejects.toMatchObject({ code: "UNKNOWN_METHOD" });
@@ -84,6 +96,35 @@ describe("RpcPeer", () => {
       expect(settled).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(1);
       await expect(result).rejects.toMatchObject({ code: "TIMEOUT" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("lets the forwarder wait as long as the Daemon may run a browser call", async () => {
+    const longestStep = Math.max(...Object.values(METHOD_TIMEOUTS));
+    expect(DAEMON_METHOD_TIMEOUTS[DaemonMethods.callTool]).toBeGreaterThan(MAX_CALL_MS + longestStep);
+  });
+
+  it("lets the forwarder wait past 30 s for a long browser call", async () => {
+    vi.useFakeTimers();
+    try {
+      const { a } = link(
+        {},
+        {
+          [DaemonMethods.callTool]: () => new Promise((r) => setTimeout(() => r("done"), 90_000)),
+          [DaemonMethods.listTools]: () => new Promise(() => {}),
+        },
+        { timeouts: DAEMON_METHOD_TIMEOUTS },
+      );
+      const result = a.call(DaemonMethods.callTool, {});
+      await vi.advanceTimersByTimeAsync(90_000);
+      await expect(result).resolves.toBe("done");
+      // Listing tools still has the default limit.
+      const listing = a.call(DaemonMethods.listTools, {});
+      listing.catch(() => {});
+      await vi.advanceTimersByTimeAsync(30_000);
+      await expect(listing).rejects.toMatchObject({ code: "TIMEOUT" });
     } finally {
       vi.useRealTimers();
     }

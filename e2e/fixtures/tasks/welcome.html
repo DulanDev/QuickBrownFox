@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Welcome</title>
+  </head>
+  <body>
+    <h1>Welcome aboard</h1>
+    <!-- What the sign-up app sent: its state, one line per field. -->
+    <dl id="summary"></dl>
+    <script>
+      const sent = JSON.parse(sessionStorage.getItem("signup") ?? "{}");
+      const summary = document.getElementById("summary");
+      for (const [key, value] of Object.entries(sent)) {
+        const term = document.createElement("dt");
+        term.textContent = key;
+        const detail = document.createElement("dd");
+        detail.textContent = Array.isArray(value) ? value.join(",") : String(value);
+        summary.append(term, detail);
+      }
+    </script>
+  </body>
+</html>

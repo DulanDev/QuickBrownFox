@@ -1,14 +1,15 @@
 /**
- * The consent sections: agents' requests to read a Site, the Read any site
- * switch, the Sites agents may read, and the Blocked sites. Only the user
- * widens consent, here.
+ * The consent sections: agents' requests to read or act on a Site, the Read
+ * any site switch, the Sites agents may read, the Sites agents may act on,
+ * and the Blocked sites. Only the user widens consent, here.
  */
 import { useEffect, useRef, useState } from "react";
-import { Check, Clock, Infinity as Always, Power } from "lucide-react";
+import { Check, Clock, Infinity as Always, MousePointerClick, Power } from "lucide-react";
 import type { BlockResult, ConsentView, ReadAnySite as ReadAnyMode } from "../consent.ts";
+import type { SessionOwner } from "../policy.ts";
 import type { PopupRequest } from "../popup-messages.ts";
 import { ask } from "./background.ts";
-import { Button, Item, Section, State } from "./ui.tsx";
+import { Button, Item, Section, State, shortSession } from "./ui.tsx";
 
 type Show = (view: ConsentView) => void;
 
@@ -20,19 +21,47 @@ export function Requests({ view, show }: { view: ConsentView; show: Show }) {
   return (
     <Section id="requests" title="Requests" urgent>
       <ul className="list">
-        {view.pending.map(({ site, apps }) => (
-          <Item
-            key={site}
-            text={`${apps.join(", ")} asks to read ${site}`}
-            actions={[
-              { icon: Check, label: "Allow Read", name: `Allow Read for ${site}`, onClick: () => change({ type: "allow-read", site }, show), primary: true },
-              { label: "Deny", name: `Deny ${site}`, onClick: () => change({ type: "deny", site }, show) },
-            ]}
-          />
-        ))}
+        {view.pending.map(({ site, level, apps, sessions }) =>
+          level === "read" ? (
+            <Item
+              key={`read ${site}`}
+              text={`${apps.join(", ")} asks to read ${site}`}
+              actions={[
+                { icon: Check, label: "Allow Read", name: `Allow Read for ${site}`, onClick: () => change({ type: "allow-read", site }, show), primary: true },
+                { label: "Deny", name: `Deny ${site}`, onClick: () => change({ type: "deny", site }, show) },
+              ]}
+            />
+          ) : (
+            <Item
+              key={`interact ${site}`}
+              text={`${askers(sessions, apps)} asks to interact with ${site}. Allow Interact:`}
+              actions={[
+                {
+                  icon: MousePointerClick,
+                  label: "This session",
+                  name: `Allow Interact this session for ${site}`,
+                  onClick: () => change({ type: "allow-interact", site, duration: "session" }, show),
+                  primary: true,
+                },
+                { label: "Always", name: `Allow Interact always for ${site}`, onClick: () => change({ type: "allow-interact", site, duration: "always" }, show) },
+                { label: "Deny", name: `Deny Interact for ${site}`, onClick: () => change({ type: "deny", site, level: "interact" }, show) },
+              ]}
+            />
+          ),
+        )}
       </ul>
     </Section>
   );
+}
+
+/**
+ * Who waits on an Interact request: each App, and each Session's short id
+ * where one App has several, so the user sees every Session "This session" covers.
+ */
+function askers(sessions: SessionOwner[], apps: string[]): string {
+  if (sessions.length === 0) return apps.join(", ");
+  const several = (app: string) => sessions.filter((s) => s.app === app).length > 1;
+  return sessions.map(({ id, app }) => (several(app) ? `${app} (${shortSession(id)})` : app)).filter((t, i, all) => all.indexOf(t) === i).join(", ");
 }
 
 const READ_ANY_TEXT: Record<ReadAnyMode, string> = {
@@ -72,10 +101,11 @@ export function ReadAnySite({ view, show }: { view: ConsentView; show: Show }) {
 }
 
 export function Grants({ view, show }: { view: ConsentView; show: Show }) {
+  const read = view.grants.filter((g) => g.level === "read");
   return (
     <Section id="sites" title="Sites agents may read">
       <ul className="list">
-        {view.grants.map(({ site }) => (
+        {read.map(({ site }) => (
           <Item
             key={site}
             text={site}
@@ -83,8 +113,35 @@ export function Grants({ view, show }: { view: ConsentView; show: Show }) {
           />
         ))}
       </ul>
-      {view.grants.length === 0 && (
+      {read.length === 0 && (
         <p className="muted">None yet. When an agent asks to read a site, it shows up here for you to allow.</p>
+      )}
+    </Section>
+  );
+}
+
+/** The Interact grants, each with how long it lasts. Agents may also read these Sites. */
+export function InteractGrants({ view, show }: { view: ConsentView; show: Show }) {
+  const grants = view.grants.flatMap((g) => (g.level === "interact" ? [g] : []));
+  return (
+    <Section id="interact" title="Sites agents may act on">
+      <ul className="list">
+        {grants.map(({ site, session }) => (
+          <Item
+            key={`${site} ${session?.id ?? ""}`}
+            text={session ? `${site} · this session of ${session.app} (${shortSession(session.id)})` : `${site} · always`}
+            actions={[
+              {
+                label: "Revoke",
+                name: session ? `Revoke Interact for ${site}, session ${shortSession(session.id)}` : `Revoke Interact for ${site}`,
+                onClick: () => change({ type: "revoke", site, level: "interact", ...(session ? { session: session.id } : {}) }, show),
+              },
+            ]}
+          />
+        ))}
+      </ul>
+      {grants.length === 0 && (
+        <p className="muted">None. When an agent asks to click or type on a site, you can allow it for that session or always.</p>
       )}
     </Section>
   );

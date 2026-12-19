@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Many items</title>
+  </head>
+  <body>
+    <main id="items"></main>
+    <script>
+      // 150 buttons, Item 1 to Item 150: more than find shows at once.
+      const items = document.getElementById("items");
+      for (let n = 1; n <= 150; n++) {
+        const button = document.createElement("button");
+        button.textContent = `Item ${n}`;
+        items.append(button);
+      }
+    </script>
+  </body>
+</html>

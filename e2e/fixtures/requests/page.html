@@ -1,0 +1,55 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Requests</title>
+  </head>
+  <body>
+    <h1>Requests</h1>
+    <p id="state">waiting</p>
+    <script>
+      // A cookie the page's requests carry: it must never show in their headers.
+      document.cookie = "sid=c00kie-s3cret; path=/";
+      // Made as the page loads, before any agent asks for its requests.
+      fetch("/requests/data.json?early");
+
+      function xhr(url) {
+        return new Promise((resolve) => {
+          const request = new XMLHttpRequest();
+          request.open("GET", url);
+          request.onloadend = resolve;
+          request.send();
+        });
+      }
+
+      // The test raises a signal; the page then makes its requests.
+      async function poll() {
+        if ((await (await fetch("/signal/requests-go")).text()) === "yes") {
+          await fetch("/requests/data.json?late", { headers: { Authorization: "Bearer t0ken-s3cret", "X-Test": "visible" } });
+          await xhr("/requests/missing.json");
+          document.getElementById("state").textContent = "done";
+        }
+        if ((await (await fetch("/signal/requests-body")).text()) === "yes") {
+          // A JSON body, a text body far longer than the cap, and a binary one: the page shows what it got.
+          const json = await (await fetch("/requests/data.json?body")).text();
+          const long = await (await fetch("/upload-echo", { method: "POST", body: "0123456789".repeat(10_000) })).text();
+          const binary = await (await fetch("/requests/blob.bin")).arrayBuffer();
+          document.getElementById("state").textContent = `got ${json} and ${long.length} characters and ${binary.byteLength} bytes`;
+        }
+        if ((await (await fetch("/signal/requests-many")).text()) === "yes") {
+          await Promise.all(Array.from({ length: 700 }, (_, i) => fetch(`/requests/data.json?many=${i}`)));
+          document.getElementById("state").textContent = "many done";
+        }
+        setTimeout(poll, 100);
+      }
+      poll();
+
+      // With ?frame, a frame from another Site that makes requests of its own.
+      if (location.search === "?frame") {
+        const frame = document.createElement("iframe");
+        frame.src = `http://other.test:${location.port}/requests/frame.html`;
+        document.body.append(frame);
+      }
+    </script>
+  </body>
+</html>

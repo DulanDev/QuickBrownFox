@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Long field</title>
+  </head>
+  <body>
+    <label>Notes <textarea id="notes"></textarea></label>
+    <script>
+      // 25,000 characters with no line break, so the cut lands at exactly 20,000.
+      document.getElementById("notes").value = "x".repeat(25000);
+    </script>
+  </body>
+</html>

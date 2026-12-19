@@ -1,11 +1,15 @@
-/** The Connection group: how the link to the Daemon stands, then Pairing: the code, or Un-pair. */
+/**
+ * The Connection group: how the link to the Daemon stands, then Pairing: the
+ * code, or Un-pair, and the user's OK to share data with AI apps.
+ */
 import { useRef, useState } from "react";
-import { Link, Unplug } from "lucide-react";
+import { Link, Share2, Unplug } from "lucide-react";
 import type { LinkStatus, PairResult } from "../daemon-link.ts";
+import { requestDataConsent } from "../data-consent.ts";
 import { ask } from "./background.ts";
 import { Button, Section, State } from "./ui.tsx";
 
-export function Connection({ status }: { status?: LinkStatus }) {
+export function Connection({ status, dataConsent }: { status?: LinkStatus; dataConsent: boolean }) {
   return (
     <Section id="connection" title="Connection">
       {!status ? (
@@ -21,12 +25,21 @@ export function Connection({ status }: { status?: LinkStatus }) {
         </State>
       )}
       {status?.notice && <p className="notice">{status.notice}</p>}
-      <Pairing status={status} />
+      <Pairing status={status} dataConsent={dataConsent} />
     </Section>
   );
 }
 
-function Pairing({ status }: { status?: LinkStatus }) {
+/** How long Firefox gets to open its prompt. It drops a request whose popup closes before that. */
+const PROMPT_OPENS_MS = 700;
+
+/** Has Firefox ask for data consent. After a refusal, the popup shows Allow sharing. */
+const askToShare = () => void requestDataConsent().catch((error) => console.warn(`QuickBrownFox could not ask to share data: ${String(error)}`));
+
+/** Firefox's prompt opens where the popup is: closing the popup leaves it in clear view, and the prompt stays. */
+const makeWayForPrompt = () => void setTimeout(() => window.close(), PROMPT_OPENS_MS);
+
+function Pairing({ status, dataConsent }: { status?: LinkStatus; dataConsent: boolean }) {
   const [code, setCode] = useState("");
   const [message, setMessage] = useState("");
   const [unpairing, setUnpairing] = useState(false);
@@ -34,9 +47,13 @@ function Pairing({ status }: { status?: LinkStatus }) {
 
   async function pair(event: React.FormEvent) {
     event.preventDefault();
+    // At once, while Firefox still counts it as the user's press. Pairing doesn't wait for the
+    // answer: until the user agrees, every agent call is refused.
+    if (!dataConsent) askToShare();
     setMessage("Checking…");
     const result = await ask<PairResult>({ type: "pair", code });
     setMessage(result.ok ? "Paired." : result.reason);
+    if (result.ok && !dataConsent) makeWayForPrompt();
     if (result.ok) setCode("");
     else codeInput.current?.select();
   }
@@ -53,16 +70,44 @@ function Pairing({ status }: { status?: LinkStatus }) {
       <h3 id="pairing-heading">Pairing</h3>
       {status?.paired && (
         <div className="paired">
-          <State tone="ok">Paired. AI apps on this computer can use this Firefox profile.</State>
+          {dataConsent ? (
+            <State tone="ok">Paired. AI apps on this computer can use this Firefox profile.</State>
+          ) : (
+            <State tone="warn">Paired, but AI apps can't use this Firefox profile until you allow sharing.</State>
+          )}
           <Button icon={Unplug} disabled={unpairing} onClick={unpair}>
             Un-pair
           </Button>
         </div>
       )}
+      {status?.paired && !dataConsent && (
+        <>
+          <p>
+            QuickBrownFox shares browsing activity and website content with the AI apps you use it with, not with its
+            developer. They still need your OK for each site.
+          </p>
+          <Button
+            icon={Share2}
+            primary
+            onClick={() => {
+              askToShare();
+              makeWayForPrompt();
+            }}
+          >
+            Allow sharing
+          </Button>
+        </>
+      )}
       {/* The code can only be checked by a Daemon that is there to check it. */}
       {status && !status.paired && status.connection === "connected" && (
         <form onSubmit={pair}>
           <p>Not paired. When your AI app first uses the browser, it shows a 6-digit code. Type it here.</p>
+          {!dataConsent && (
+            <p>
+              Firefox then asks if QuickBrownFox may collect browsing activity and website content. It shares them with the AI
+              apps you use it with, not with its developer.
+            </p>
+          )}
           <label htmlFor="code">Pairing code</label>
           <div className="row">
             <input

@@ -5,15 +5,28 @@
  * The caller gathers the facts (the tab's URL and group, the Session's agent
  * tab group) and acts only on an `allow`.
  */
-import { ErrorCodes } from "@quickbrownfox/protocol";
+import { ErrorCodes, STOPPED_MESSAGE } from "@quickbrownfox/protocol";
 import { getDomain, parse } from "tldts";
 
-/** A consent the user gave. Interact consent comes in a later phase. */
-export interface Grant {
-  /** The Site, as `siteOf` gives it. */
-  site: string;
-  level: "read";
+/** A Session, as a "This session" grant or a consent request names it. */
+export interface SessionOwner {
+  /** The Session's id. */
+  id: string;
+  /** Its App's name. */
+  app: string;
 }
+
+/** A consent the user gave for a Site, as `siteOf` gives it. */
+export type Grant =
+  | { site: string; level: "read" }
+  /**
+   * Interact consent, which implies Read consent. Given "Always" it has no
+   * `session`; given "This session" it covers only that Session, and ends with it.
+   */
+  | { site: string; level: "interact"; session?: SessionOwner };
+
+/** A consent level: Interact implies Read. */
+export type ConsentLevel = Grant["level"];
 
 /** What the user has decided, as the policy needs it. */
 export interface PolicyState {
@@ -22,10 +35,16 @@ export interface PolicyState {
   blocked: readonly string[];
   /** Read any site (ADR 0005): Read consent for every Site that is not Blocked. Off if unset. */
   readAnySite?: boolean;
+  /** The user pressed Stop and has not pressed Resume: every request is refused. Off if unset. */
+  stopped?: boolean;
+  /** The user turned on `eval` in the popup, past its warning. Off if unset. */
+  evalOn?: boolean;
 }
 
 /** A tab as the policy sees it. */
 export interface TabFacts {
+  /** The tab's id, which `SessionFacts.agentTabIds` names. */
+  id?: number;
   url: string;
   /** The tab group it is in, if any. */
   groupId?: number;
@@ -35,6 +54,18 @@ export interface TabFacts {
 export interface SessionFacts {
   /** The Session's agent tab group, if it has one yet. */
   groupId?: number;
+  /** The Session's id, which "This session" grants name. */
+  id?: string;
+  /**
+   * Every tab that has been in the Session's agent tab group and is still
+   * open. One of them no longer in the group was taken over by the user.
+   */
+  agentTabIds?: readonly number[];
+  /**
+   * Tabs in popup windows that the Session's agent tabs opened, such as a
+   * sign-in popup. A popup window's tab cannot join a group, so these are its agent tabs too.
+   */
+  popupTabIds?: readonly number[];
 }
 
 export type PolicyRequest =
@@ -46,8 +77,25 @@ export type PolicyRequest =
   | { action: "close"; session: SessionFacts; tab: TabFacts }
   /** Read a tab's URL and title. */
   | { action: "read-tab-info"; session: SessionFacts; tab: TabFacts }
-  /** Read the page's content: its text, for now. */
-  | { action: "read"; tab: TabFacts };
+  /**
+   * Read the page's content: its text, its Snapshot, what a target names.
+   * `session` lets a "This session" Interact grant count as Read consent.
+   */
+  | { action: "read"; session?: SessionFacts; tab: TabFacts }
+  /**
+   * Read the content of a frame in the tab's page. `frame.url` is the URL its
+   * content belongs to (its parent's, for an `about:blank` frame). The top
+   * page's consent never covers a frame from another Site (ADR 0006).
+   */
+  | { action: "read-frame"; session?: SessionFacts; tab: TabFacts; frame: { url: string } }
+  /** Act on the page's content (click, type, fill): only in the Session's agent tabs, under Interact consent. */
+  | { action: "interact"; session: SessionFacts; tab: TabFacts }
+  /** Act on the content of a frame in the page, which needs its own Site's Interact consent (ADR 0006). */
+  | { action: "interact-frame"; session: SessionFacts; tab: TabFacts; frame: { url: string } }
+  /** Download `url` from an agent tab: under Interact consent for the URL's own Site, whatever page the tab shows. */
+  | { action: "download"; session: SessionFacts; tab: TabFacts; url: string }
+  /** Run a script in the page (`eval`): only while the user has it on, then as `interact`. */
+  | { action: "eval"; session: SessionFacts; tab: TabFacts };
 
 export type ErrorCode = (typeof ErrorCodes)[keyof typeof ErrorCodes];
 
@@ -55,9 +103,10 @@ export type Decision =
   | { allow: true }
   /**
    * `site` is set when the refusal is about the page's Site: NO_CONSENT, which
-   * the user could allow, and BLOCKED, which they never will.
+   * the user could allow, and BLOCKED, which they never will. A NO_CONSENT
+   * refusal also says which `level` of consent the user could allow.
    */
-  | { allow: false; code: ErrorCode; message: string; site?: string };
+  | { allow: false; code: ErrorCode; message: string; site?: string; level?: ConsentLevel };
 
 const ALLOW: Decision = { allow: true };
 
@@ -125,6 +174,8 @@ function hostOf(url: URL): string {
 }
 
 export function decide(state: PolicyState, request: PolicyRequest): Decision {
+  // Stop comes before every other rule: while stopped, nothing is allowed.
+  if (state.stopped === true) return refuse(ErrorCodes.stopped, STOPPED_MESSAGE);
   switch (request.action) {
     case "navigate":
       return refusePage(state, request.url) ?? ALLOW;
@@ -143,26 +194,70 @@ export function decide(state: PolicyState, request: PolicyRequest): Decision {
       if (requireAgentTab(request.session, request.tab).allow) {
         return request.tab.url === "about:blank" ? ALLOW : (refuseBlocked(state, request.tab.url) ?? ALLOW);
       }
-      return requireReadConsent(state, request.tab.url);
+      return requireConsent(state, "read", request.session, request.tab.url);
     case "read":
-      return requireReadConsent(state, request.tab.url);
+      return requireConsent(state, "read", request.session, request.tab.url);
+    case "read-frame": {
+      const top = requireConsent(state, "read", request.session, request.tab.url);
+      if (!top.allow) return top;
+      return requireConsent(state, "read", request.session, request.frame.url, "frame");
+    }
+    case "interact":
+    case "interact-frame": {
+      const notAgent = requireAgentTab(request.session, request.tab);
+      if (!notAgent.allow) return notAgent;
+      const top = requireConsent(state, "interact", request.session, request.tab.url);
+      if (!top.allow || request.action === "interact") return top;
+      return requireConsent(state, "interact", request.session, request.frame.url, "frame");
+    }
+    case "download": {
+      const notAgent = requireAgentTab(request.session, request.tab);
+      if (!notAgent.allow) return notAgent;
+      return requireConsent(state, "interact", request.session, request.url);
+    }
+    case "eval":
+      // Before consent: a call that can't run must not ask the user for any.
+      if (state.evalOn !== true) return refuse(ErrorCodes.evalOff, EVAL_OFF_MESSAGE);
+      return decide(state, { action: "interact", session: request.session, tab: request.tab });
   }
 }
 
-/** Reading needs the user's Read consent for the page's Site, or Read any site. */
-function requireReadConsent(state: PolicyState, url: string): Decision {
+/** How `eval` fails while it is off: the agent can't turn it on, only the user can. */
+export const EVAL_OFF_MESSAGE =
+  "eval is off. Ask the user to turn on eval in the QuickBrownFox popup (they click the QuickBrownFox button " +
+  "in the Firefox toolbar), if they want this agent to run scripts in pages. Until then, use the other commands.";
+
+/**
+ * Reading needs the user's Read consent for the page's (or the frame's) Site,
+ * or Read any site; acting needs Interact consent, which Read any site never
+ * gives. An Interact grant counts as Read consent too, and a "This session"
+ * grant counts only for its own Session.
+ */
+function requireConsent(
+  state: PolicyState,
+  level: ConsentLevel,
+  session: SessionFacts | undefined,
+  url: string,
+  what: "page" | "frame" = "page",
+): Decision {
   const refusal = refusePage(state, url);
   if (refusal) return refusal;
-  if (state.readAnySite === true) return ALLOW;
+  if (level === "read" && state.readAnySite === true) return ALLOW;
   const site = siteOf(url)!;
-  if (state.grants.some((g) => g.site === site && g.level === "read")) return ALLOW;
+  const covers = (g: Grant) =>
+    g.site === site &&
+    (g.level === "interact" ? g.session === undefined || (session?.id !== undefined && g.session.id === session.id) : level === "read");
+  if (state.grants.some(covers)) return ALLOW;
+  const name = level === "read" ? "Read" : "Interact";
   return {
     allow: false,
     code: ErrorCodes.noConsent,
     site,
+    level,
     message:
-      `no Read consent for ${site}. Ask the user to allow it: they click the QuickBrownFox button ` +
-      `in the Firefox toolbar and choose Allow Read for ${site}. Then try again.`,
+      `no ${name} consent for ${site}${what === "frame" ? ", which a frame on this page shows" : ""}. ` +
+      `Ask the user to allow it: they click the QuickBrownFox button ` +
+      `in the Firefox toolbar and choose Allow ${name} for ${site}. Then try again.`,
   };
 }
 
@@ -211,14 +306,25 @@ function refuseUrl(url: string): Decision | undefined {
   return undefined;
 }
 
-/** Whether `tab` is one of the Session's agent tabs: it is in the Session's agent tab group. */
+/** Whether `tab` is one of the Session's agent tabs: it is in the Session's agent tab group, or a popup one of them opened. */
 export function isAgentTab(session: SessionFacts, tab: TabFacts): boolean {
+  if (tab.id !== undefined && session.popupTabIds?.includes(tab.id)) return true;
   return session.groupId !== undefined && tab.groupId === session.groupId;
 }
 
-/** Agents act only in their own Session's agent tabs (ADR 0002). */
+/**
+ * Agents act only in their own Session's agent tabs (ADR 0002). A tab the
+ * user moved out of the group is theirs again at once.
+ */
 function requireAgentTab(session: SessionFacts, tab: TabFacts): Decision {
   if (isAgentTab(session, tab)) return ALLOW;
+  if (tab.id !== undefined && session.agentTabIds?.includes(tab.id)) {
+    return refuse(
+      ErrorCodes.takenOver,
+      "this tab was taken over by the user: they moved it out of this Session's agent tab group, so QuickBrownFox " +
+        "will not act on it. It can still be read with Read consent. Run `goto <url>` to open a new agent tab.",
+    );
+  }
   return refuse(
     ErrorCodes.notAgentTab,
     "this tab is not one of this Session's agent tabs, so QuickBrownFox will not act on it. Run `goto <url>` to open a new agent tab.",

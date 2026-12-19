@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head><meta charset="utf-8"><title>Projects</title></head>
+  <body>
+    <h1>Projects</h1>
+    <ul id="projects" aria-label="Projects">
+      <li>Apollo <button data-name="Apollo">Delete Apollo</button></li>
+      <li>Gemini <button data-name="Gemini">Delete Gemini</button></li>
+      <li>Mercury <button data-name="Mercury">Delete Mercury</button></li>
+    </ul>
+    <p id="log" role="status">Nothing deleted</p>
+    <script>
+      // Each delete asks first, with the browser's own confirm().
+      for (const button of document.querySelectorAll("button[data-name]")) {
+        button.addEventListener("click", () => {
+          const name = button.dataset.name;
+          const log = document.getElementById("log");
+          if (!confirm(`Delete project ${name}? This cannot be undone.`)) {
+            log.textContent = `Kept ${name}`;
+            return;
+          }
+          button.closest("li").remove();
+          log.textContent = `Deleted ${name}`;
+        });
+      }
+    </script>
+  </body>
+</html>

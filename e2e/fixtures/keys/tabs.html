@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Tab order</title>
+  </head>
+  <body>
+    <p id="status">Nothing yet</p>
+    <label>A <input id="a" tabindex="2"></label>
+    <label>B <input id="b" tabindex="1"></label>
+    <label>C <input id="c"></label>
+    <label>D <input id="d" disabled></label>
+    <label>E <input id="e" tabindex="-1"></label>
+    <label style="display: none">F <input id="f"></label>
+    <!-- A field inside a closed shadow root is in the tab order where the page renders it. -->
+    <shadow-field></shadow-field>
+    <a href="#g" id="g">G</a>
+    <script>
+      customElements.define("shadow-field", class extends HTMLElement {
+        constructor() {
+          super();
+          this.attachShadow({ mode: "closed" }).innerHTML = '<label>H <input id="h"></label>';
+          this.id = "host";
+        }
+      });
+      // A background tab gets no focus events: the page reads where focus is when a key is released.
+      document.addEventListener("keyup", () => (document.getElementById("status").textContent = `focus: ${document.activeElement.id}${document.activeElement.localName === "shadow-field" ? " (h)" : ""}`));
+    </script>
+  </body>
+</html>
