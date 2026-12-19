@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head><meta charset="utf-8"><title>Login</title></head>
+  <body style="margin: 0">
+    <form onsubmit="return false">
+      <label>User name <input id="user"></label>
+      <label>Password <input id="password" type="password"></label>
+      <!-- The test add-on's menu covers this button. -->
+      <button style="position: absolute; left: 20px; top: 240px">Sign in</button>
+    </form>
+    <!-- The page's own closed shadow root. -->
+    <help-card></help-card>
+    <script>
+      customElements.define(
+        "help-card",
+        class extends HTMLElement {
+          constructor() {
+            super();
+            this.attachShadow({ mode: "closed" }).innerHTML = "<button>Forgot password</button>";
+          }
+        },
+      );
+    </script>
+  </body>
+</html>

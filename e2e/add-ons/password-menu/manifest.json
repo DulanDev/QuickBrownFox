@@ -1,0 +1,9 @@
+{
+  "manifest_version": 2,
+  "name": "Password menu (QuickBrownFox test add-on)",
+  "description": "Stands in for a password manager: puts an in-page menu of account names beside a login form.",
+  "version": "1.0.0",
+  "browser_specific_settings": { "gecko": { "id": "password-menu@qbf.test" } },
+  "content_scripts": [{ "matches": ["*://*.qbf.test/*"], "js": ["menu.js"], "run_at": "document_end" }],
+  "web_accessible_resources": ["menu.html"]
+}
