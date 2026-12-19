@@ -22,9 +22,8 @@ function firefox({ allowedInPrivate = true, stored = [] as AuditEntry[] } = {}) 
     tabs,
     /** Firefox's current window. */
     current: { incognito: false, type: "normal" },
-    /** Where a goto that failed had its tab, or would have opened it, if anywhere yet. */
-    gotoWindow: undefined as { incognito: boolean } | undefined,
-    gotoWindowFails: false,
+    /** Whether the tab a goto used, or would have used, is in a private window; undefined if it had none. */
+    gotoIsPrivate: async (): Promise<boolean | undefined> => undefined,
   };
   Object.assign((globalThis as { browser?: object }).browser!, {
     tabs: {
@@ -37,10 +36,7 @@ function firefox({ allowedInPrivate = true, stored = [] as AuditEntry[] } = {}) 
     windows: { getLastFocused: async () => state.current },
     extension: { isAllowedIncognitoAccess: async () => allowedInPrivate },
   });
-  const log = new AuditLog(() => {}, async () => {
-    if (state.gotoWindowFails) throw new Error("no such window");
-    return state.gotoWindow;
-  });
+  const log = new AuditLog(() => {}, () => state.gotoIsPrivate());
   let now = Date.UTC(2026, 11, 10, 12);
   return {
     state,
@@ -73,31 +69,22 @@ describe("AuditLog: private windows", () => {
     expect(storage.writes.join()).not.toMatch(/private/);
   });
 
-  it("goes by the tab a goto ended in, whichever tab it named", async () => {
-    const { call, shown, saved, storage } = firefox();
-    await call("tab.navigate", { url: "https://one.test/" }, async () => ({ tabId: PRIVATE }));
-    await call("tab.navigate", { url: "https://two.test/", tabId: NORMAL }, async () => ({ tabId: PRIVATE }));
-    await call("tab.navigate", { url: "https://three.test/", tabId: PRIVATE }, async () => ({ tabId: NORMAL }));
-
-    expect(await shown()).toEqual(["goto https://three.test/", "goto https://two.test/", "goto https://one.test/"]);
-    await vi.waitFor(() => expect(saved()).toEqual(["goto https://three.test/"]));
-    expect(storage.writes.join()).not.toMatch(/one|two/);
-  });
-
   const fails = async () => {
     throw new RpcError(ErrorCodes.timeout, "the page did not finish loading.");
   };
 
-  it("goes by the window a goto that failed was in, whichever is in front", async () => {
+  it("goes by the tab a goto used, whether it loaded or failed, whichever tab it named and window is in front", async () => {
     const { call, shown, saved, storage, state } = firefox();
-    state.gotoWindow = { incognito: true };
-    await call("tab.navigate", { url: "https://secret.test/" }, fails);
-    state.gotoWindow = { incognito: false };
+    state.gotoIsPrivate = async () => true;
+    await call("tab.navigate", { url: "https://secret-loaded.test/", tabId: NORMAL });
+    await call("tab.navigate", { url: "https://secret-failed.test/" }, fails);
+    state.gotoIsPrivate = async () => false;
     state.current = { incognito: true, type: "normal" };
-    await call("tab.navigate", { url: "https://open.test/" }, fails);
+    await call("tab.navigate", { url: "https://loaded.test/", tabId: PRIVATE });
+    await call("tab.navigate", { url: "https://failed.test/" }, fails);
 
-    expect(await shown()).toEqual(["goto https://open.test/", "goto https://secret.test/"]);
-    await vi.waitFor(() => expect(saved()).toEqual(["goto https://open.test/"]));
+    expect(await shown()).toHaveLength(4);
+    await vi.waitFor(() => expect(saved()).toEqual(["goto https://loaded.test/", "goto https://failed.test/"]));
     expect(storage.writes.join()).not.toMatch(/secret/);
   });
 
@@ -119,17 +106,15 @@ describe("AuditLog: private windows", () => {
     const { call, shown, storage, state } = firefox();
     await call("page.find", { tabId: GONE, query: "words" });
     await call("page.find", { query: "no tab" });
-    await call("tab.navigate", { url: "https://closed-since.test/" }, async () => ({ tabId: GONE }));
     // A new agent tab opens in a normal window, which may be another than a popup window in front.
     state.current = { incognito: false, type: "popup" };
     await call("tab.navigate", { url: "https://behind-a-popup.test/" }, fails);
-    state.gotoWindowFails = true;
+    state.gotoIsPrivate = () => Promise.reject(new Error("no such window"));
     await call("tab.navigate", { url: "https://window-gone.test/" }, fails);
 
     expect(await shown()).toEqual([
       "goto https://window-gone.test/",
       "goto https://behind-a-popup.test/",
-      "goto https://closed-since.test/",
       'find "no tab"',
       'find "words"',
     ]);
@@ -146,8 +131,7 @@ describe("AuditLog: private windows", () => {
   it("saves every call while the extension may not run in private windows", async () => {
     const { call, saved } = firefox({ allowedInPrivate: false });
     await call("page.text", { tabId: GONE });
-    await call("tab.navigate", { url: "https://open.test/" }, async () => ({ tabId: GONE }));
-    await vi.waitFor(() => expect(saved()).toEqual(["get text", "goto https://open.test/"]));
+    await vi.waitFor(() => expect(saved()).toEqual(["get text"]));
   });
 
   it("keeps only the saved calls across a restart", async () => {

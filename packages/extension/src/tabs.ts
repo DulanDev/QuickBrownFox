@@ -155,7 +155,7 @@ export class AgentTabs {
   private readonly joining = new Map<number, Promise<void>>();
   /** Settles when the agent tab being opened, if any, is in its group. */
   private opening: Promise<unknown> = Promise.resolve();
-  /** The tab each goto loads its page in, by the goto's params: known even once it has failed. */
+  /** The tab each goto uses, by the goto's params, from the moment it has one: known even once it has failed. */
   private readonly gotoTabs = new WeakMap<NavigateParams, browser.tabs.Tab>();
 
   constructor(private readonly consent: Consent) {
@@ -270,8 +270,8 @@ export class AgentTabs {
     // Leaving a page is not acting on it, so an agent tab on a Blocked site is reused too.
     const existing = tabId === undefined ? undefined : await getTab(tabId);
     const reusable = existing && isAgentTab(await this.sessionFacts(session), tabFacts(existing));
-    const tab = reusable ? existing : await this.openAgentTab(session);
-    this.gotoTabs.set(params, tab);
+    if (reusable) this.gotoTabs.set(params, existing);
+    const tab = reusable ? existing : await this.openAgentTab(session, (opened) => this.gotoTabs.set(params, opened));
     // Ask again before loading: the user may have pressed Stop, or blocked the Site, meanwhile.
     enforce(await this.check(session, { action: "navigate", url }));
     await loadAfter(tab.id!, () => browser.tabs.update(tab.id!, { url }));
@@ -279,15 +279,20 @@ export class AgentTabs {
   }
 
   /**
-   * Where a goto's tab is, even if the goto failed, or where its agent tab
-   * would have opened: its tab, or the window of the Session's group.
-   * Undefined without either: it would have opened in Firefox's current window.
+   * Whether a goto, ended or failed, was in a private window: by the tab it
+   * used or, if it failed before it had one, by where that tab would have been.
+   * Undefined if that is no window of the Session's: a tab opens in Firefox's current one.
    */
-  async gotoWindow(params: NavigateParams): Promise<{ incognito: boolean } | undefined> {
-    const tab = this.gotoTabs.get(params);
-    if (tab !== undefined) return tab;
+  async gotoIsPrivate(params: NavigateParams): Promise<boolean | undefined> {
+    // Stop fails a goto at once, while its tab may still be opening.
+    await this.opening;
+    const used = this.gotoTabs.get(params);
+    if (used !== undefined) return used.incognito;
+    const named = params.tabId === undefined ? undefined : await getTab(params.tabId);
+    if (named?.incognito) return true;
     const groupId = (await this.liveGroup(params.session)) ?? (await this.adoptableGroup(params.session));
-    return groupId === undefined ? undefined : browser.windows.get((await browser.tabGroups.get(groupId)).windowId);
+    if (groupId === undefined) return undefined;
+    return (await browser.windows.get((await browser.tabGroups.get(groupId)).windowId)).incognito;
   }
 
   async history({ session, tabId, action }: HistoryParams): Promise<TabInfo> {
@@ -1170,14 +1175,15 @@ export class AgentTabs {
    * adopts a group its App left behind, or else a new group is made.
    * One at a time: two Sessions of one App must not both take the same group title,
    * and two calls of one Session must not each make a group.
+   * `onOpened` gets the tab as soon as it is open, before it is in the group: that may still fail.
    */
-  private openAgentTab(session: SessionRef): Promise<browser.tabs.Tab> {
-    const opened = this.opening.then(() => this.openAgentTabNow(session));
+  private openAgentTab(session: SessionRef, onOpened: (tab: browser.tabs.Tab) => void): Promise<browser.tabs.Tab> {
+    const opened = this.opening.then(() => this.openAgentTabNow(session, onOpened));
     this.opening = opened.catch(() => {});
     return opened;
   }
 
-  private async openAgentTabNow(session: SessionRef): Promise<browser.tabs.Tab> {
+  private async openAgentTabNow(session: SessionRef, onOpened: (tab: browser.tabs.Tab) => void): Promise<browser.tabs.Tab> {
     let groupId = await this.liveGroup(session);
     if (groupId === undefined) {
       groupId = await this.adoptableGroup(session);
@@ -1190,6 +1196,7 @@ export class AgentTabs {
     }
     const windowId = groupId === undefined ? undefined : (await browser.tabGroups.get(groupId)).windowId;
     const tab = await browser.tabs.create({ url: "about:blank", active: false, ...(windowId ? { windowId } : {}) });
+    onOpened(tab);
     if (groupId !== undefined) {
       await browser.tabs.group({ tabIds: [tab.id!], groupId });
     } else {

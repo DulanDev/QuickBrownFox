@@ -22,6 +22,7 @@ import {
   type NavigateParams,
   type RpcHandler,
   type SessionRef,
+  type TabListParams,
 } from "@quickbrownfox/protocol";
 import type { AuditEntry, AuditView } from "./audit-view.ts";
 import { siteOf } from "./policy.ts";
@@ -280,8 +281,8 @@ export class AuditLog {
 
   constructor(
     private readonly onChange: () => void,
-    /** The window a goto that failed had its tab in, or would have opened it in; undefined for Firefox's current one. */
-    private readonly gotoWindow: (params: NavigateParams) => Promise<{ incognito: boolean } | undefined>,
+    /** Whether a goto that ended or failed was in a private window; undefined if it goes by Firefox's current one. */
+    private readonly gotoIsPrivate: (params: NavigateParams) => Promise<boolean | undefined>,
   ) {
     this.loaded = this.load();
   }
@@ -302,43 +303,32 @@ export class AuditLog {
       };
       try {
         const result = await handler(params);
-        this.add(entryFor(call, undefined, result), this.mayBePrivate(method, params, tab, { result }));
+        this.add(entryFor(call, undefined, result), this.mayBePrivate(call, tab));
         return result;
       } catch (error) {
-        this.add(entryFor(call, error), this.mayBePrivate(method, params, tab));
+        this.add(entryFor(call, error), this.mayBePrivate(call, tab));
         throw error;
       }
     };
   }
 
   /**
-   * Whether a call was in a private window, or may have been. `tab` is the
-   * one it named, as it arrived. A goto may use another, so it goes by the tab
-   * in its result or, once it has failed, by the window it was in.
+   * Whether a call that has ended was in a private window, or may have been.
+   * `tab` is the one it named, as it arrived: a goto may have used another.
    */
-  private async mayBePrivate(method: string, params: unknown, tab: browser.tabs.Tab | undefined, done?: { result: unknown }): Promise<boolean> {
+  private async mayBePrivate({ method, params }: AuditedCall, tab: browser.tabs.Tab | undefined): Promise<boolean> {
     try {
       // Without the user's leave to run in private windows, the extension can't reach one.
       if (!(await browser.extension.isAllowedIncognitoAccess())) return false;
       if (method === ExtensionMethods.navigate) {
-        if (done === undefined) return await this.failedGotoMayBePrivate(params as NavigateParams);
-        tab = await tabOfCall(done.result as { tabId?: unknown } | undefined);
-      } else if (method === ExtensionMethods.tabList && (params as { tabId?: unknown }).tabId === undefined) {
-        // It is about no tab, and its entry names none.
-        return false;
+        return (await this.gotoIsPrivate(params as NavigateParams)) ?? (await currentWindowMayBePrivate());
       }
+      // A list of every tab is about no window, and its entry names no tab.
+      if (method === ExtensionMethods.tabList && (params as TabListParams).tabId === undefined) return false;
       return tab?.incognito !== false;
     } catch {
       return true;
     }
-  }
-
-  private async failedGotoMayBePrivate(params: NavigateParams): Promise<boolean> {
-    const known = await this.gotoWindow(params);
-    if (known !== undefined) return known.incognito;
-    // With a popup window in front, the tab would have opened in a window behind it, which may be private.
-    const current = await browser.windows.getLastFocused();
-    return current.incognito || current.type !== "normal";
   }
 
   /** The newest `limit` entries, newest first, and how many the log holds. */
@@ -352,8 +342,8 @@ export class AuditLog {
   }
 
   /** Add the entry, once it is known whether its call was in a private window. */
-  private add(entry: AuditEntry, isPrivate: Promise<boolean>): void {
-    void Promise.all([isPrivate, this.loaded]).then(([isPrivate]) => {
+  private add(entry: AuditEntry, mayBePrivate: Promise<boolean>): void {
+    void Promise.all([mayBePrivate, this.loaded]).then(([isPrivate]) => {
       if (isPrivate) {
         this.privateEntries = trim(insert(this.privateEntries, entry), Date.now());
         this.onChange();
@@ -399,6 +389,13 @@ async function tabOfCall(params: { tabId?: unknown } | undefined): Promise<brows
   } catch {
     return undefined;
   }
+}
+
+/** Whether a tab opened now, in no window by name, may open in a private one. */
+async function currentWindowMayBePrivate(): Promise<boolean> {
+  const current = await browser.windows.getLastFocused();
+  // With a popup window in front, it would open in a window behind it, which may be private.
+  return current.incognito || current.type !== "normal";
 }
 
 /** The Site a call is about: its URL's, or its tab's page's. */

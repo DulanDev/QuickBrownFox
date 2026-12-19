@@ -46,7 +46,7 @@ const tabs = new AgentTabs(consent);
 const network = new NetworkCapture();
 const audit = new AuditLog(
   () => notifyPopup({ type: "audit-changed" }),
-  (params) => tabs.gotoWindow(params),
+  (params) => tabs.gotoIsPrivate(params),
 );
 const hooks = new PageHooks((tabId, frameId, url) => tabs.frameAccess(tabId, frameId, url));
 const dialogs = new Dialogs(hooks, (params) => tabs.requireInteract(params));
