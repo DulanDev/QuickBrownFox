@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<meta charset="utf-8" />
+<title>Article</title>
+<!-- A page with a menu and a footer around its one main part, which has each thing `get markdown` writes. -->
+<nav><a href="/home">Home</a> <a href="/jobs">Jobs</a></nav>
+<main>
+  <h1>Keeping <em>foxes</em></h1>
+  <p>
+    Foxes are <strong>quick</strong>. Read
+    <a href="/foxes?page=2">the guide</a>, the <a href="https://example.com/Fox_(animal)">other one</a>
+    or <a href="#food">what they eat</a>, and run <code>fox --help</code>.
+  </p>
+  <img src="data:," alt="A brown fox" />
+  <img src="data:," alt="" />
+  <h2 id="food">Food</h2>
+  <ul>
+    <li>Fruit
+      <ul>
+        <li>Apples</li>
+        <li><a href="/pears">Pears</a>
+          <ol start="3"><li>Wash</li><li>Cut</li></ol>
+        </li>
+      </ul>
+    </li>
+    <li><p>Eggs</p><p>Not too many.</p></li>
+    <li hidden>Chocolate</li>
+  </ul>
+  <table>
+    <caption>Weights</caption>
+    <thead><tr><th>Fox</th><th>Weight</th><th>Notes</th></tr></thead>
+    <tbody>
+      <tr><td rowspan="2">Red | grey</td><td>6 kg</td><td>One<br>two</td></tr>
+      <tr><td>7 kg</td><td><code>a | b</code></td></tr>
+      <tr><td colspan="2">Arctic</td><td><ul><li>small</li><li>white</li></ul></td></tr>
+    </tbody>
+  </table>
+  <pre><code class="language-js">const fox = "quick";
+if (fox &lt; 1) {
+
+  jump(`*high*`);
+}
+</code></pre>
+  <blockquote><p>The quick brown fox</p><p>jumps over the lazy dog.</p></blockquote>
+  <dl><dt>Vixen</dt><dd>A female fox.</dd><dt>Kit</dt><dt>Cub</dt><dd>A young one.</dd></dl>
+  <p>12 Den Road<br>Foxton</p>
+  <a class="card" href="/card" style="display: block"><h3>A card</h3><p>All of it is one link.</p></a>
+  <a href="/icon"><svg width="10" height="10"><title>Print</title><path d="M0 0h9v9z" /></svg></a>
+</main>
+<footer>© Fox Ltd</footer>

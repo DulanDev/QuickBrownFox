@@ -74,6 +74,9 @@ export function describeCall(method: string, params: unknown, result?: unknown):
     case ExtensionMethods.links:
       // Never the URLs: only whose links were read.
       return (p.target === undefined ? "get links" : `get links ${describeTarget(p.target)}`) + describeOffset(p.offset);
+    case ExtensionMethods.markdown:
+      // Never the text: only whose it is, and from where on.
+      return (p.target === undefined ? "get markdown" : `get markdown ${describeTarget(p.target)}`) + describeOffset(p.offset);
     case ExtensionMethods.value:
       return `get value ${describeTarget(p.target)}${describeOffset(p.offset)}`;
     case ExtensionMethods.count:

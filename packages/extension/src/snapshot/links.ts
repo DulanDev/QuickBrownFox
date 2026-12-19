@@ -31,6 +31,12 @@ export function readLinks(root: Element): PageLinks {
   return { links, leftOut };
 }
 
+/** The URL a link shown opens, or undefined if it isn't one, isn't shown, or `get links` would leave it out. */
+export function shownLinkUrl(element: Element): string | undefined {
+  const href = hrefOf(element);
+  return href === undefined || !isLinkShown(element) ? undefined : pageUrl(href, element.ownerDocument.URL);
+}
+
 /**
  * The link's name, as the Snapshot gives it, or else the text it shows: names
  * leave out what a web component inside the link renders.

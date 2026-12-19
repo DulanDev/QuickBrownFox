@@ -65,6 +65,8 @@ import {
   isReadOffset,
   type LinksParams,
   type LinksResult,
+  type MarkdownParams,
+  type MarkdownResult,
   type ValueParams,
   type ValueResult,
   DEFAULT_DOWNLOAD_MS,
@@ -99,6 +101,7 @@ import type { ActionSpec } from "./snapshot/actions.ts";
 import type { FrameMatches, PageAnswer, PageEngine } from "./snapshot/content.ts";
 import { groupTitle } from "./group-title.ts";
 import { linksPart } from "./links.ts";
+import { markdownPart } from "./markdown.ts";
 import { capText, optionsPart, textPart } from "./parts.ts";
 import { captureWithinCap, planCapture, type Region } from "./screenshot.ts";
 import { decide, isAgentTab, siteOf, type Decision, type PolicyRequest, type PolicyState, type SessionFacts, type TabFacts } from "./policy.ts";
@@ -111,6 +114,8 @@ import { ABORTED, onTabOpened, watchAction, type ActionWatch, type Observed, typ
 export const MAX_TEXT_CHARS = 20_000;
 /** The most characters of links one `page.links` call returns, each written on its line. */
 export const MAX_LINKS_CHARS = 20_000;
+/** The most Markdown one `page.markdown` call returns. */
+export const MAX_MARKDOWN_CHARS = 20_000;
 /** The most Snapshot text one `page.snapshot` call returns. */
 export const MAX_SNAPSHOT_CHARS = 20_000;
 /** The most matches one `page.find` call shows… */
@@ -452,6 +457,20 @@ export class AgentTabs {
       target === undefined ? await this.readPage(session, tabId, "links", target) : await this.readTarget(session, tabId, target, "read", askFrame(tabId, "links")),
     );
     return linksPart(read, offset, MAX_LINKS_CHARS);
+  }
+
+  /**
+   * One element as Markdown, or the page's main part, or else the whole page,
+   * under Read consent for its Site, from the same frames as `text`: from
+   * `offset` on, cut at MAX_MARKDOWN_CHARS.
+   */
+  async markdown({ session, tabId, target, offset = 0 }: MarkdownParams): Promise<MarkdownResult> {
+    if (target !== undefined) checkTarget(target);
+    checkOffset(offset);
+    const { text, ...about } = answered(
+      target === undefined ? await this.readPage(session, tabId, "markdown", target) : await this.readTarget(session, tabId, target, "read", askFrame(tabId, "markdown")),
+    );
+    return { ...markdownPart(text, offset, MAX_MARKDOWN_CHARS), ...about };
   }
 
   /**
@@ -1642,7 +1661,7 @@ interface LocatorMatches {
 }
 
 /** `readTarget`'s `ask` for a page-engine method that takes the target alone. */
-function askFrame<M extends "text" | "links" | "value" | "count" | "shows">(tabId: number, method: M) {
+function askFrame<M extends "text" | "links" | "markdown" | "value" | "count" | "shows">(tabId: number, method: M) {
   return (frame: TargetFrame, target: Target) => runInFrame(tabId, frame.frameId, frame.url, method, target as Parameters<PageEngine[M]>[0]);
 }
 

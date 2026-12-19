@@ -29,6 +29,8 @@ describe("describeCall", () => {
     ["page.value", { session, tabId: 3, target: { kind: "ref", ref: "e5" } }, "get value e5"],
     ["page.value", { session, tabId: 3 }, "get value ?"],
     ["page.links", { session, tabId: 3 }, "get links"],
+    ["page.markdown", { session, tabId: 3 }, "get markdown"],
+    ["page.markdown", { session, tabId: 3, target: { kind: "css", selector: "#post" }, offset: 20000 }, "get markdown #post --offset 20000"],
     ["page.text", { session, tabId: 3, offset: 20000 }, "get text --offset 20000"],
     ["page.links", { session, tabId: 3, target: { kind: "css", selector: "#results" }, offset: 512 }, "get links #results --offset 512"],
     ["page.value", { session, tabId: 3, target: { kind: "ref", ref: "e5" }, offset: 20000 }, "get value e5 --offset 20000"],

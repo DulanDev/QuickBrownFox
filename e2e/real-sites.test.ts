@@ -213,3 +213,47 @@ describe("a page with cross-Site iframes in shadow roots (MDN)", () => {
     expect(find.text).toContain(`- link "Learn more" [ref=${learnMore}]`);
   });
 });
+
+describe("get markdown on saved real pages", () => {
+  it("reads MDN's and Wikipedia's articles with their structure and without the site's own menus, and Hacker News whole", async () => {
+    const app = await onRealPage("mdn/iframe.html");
+    const site = harness!.siteUrl("qbf.test", "");
+    /** The whole page's Markdown, every part read. */
+    const read = async (): Promise<string> => {
+      let whole = "";
+      for (let next: string | undefined = "get markdown"; next !== undefined; ) {
+        const reply = await app.browser(next);
+        expect(reply.isError).toBe(false);
+        const note = /\n\[markdown cut at .*Read on with `(.*)`\]$/.exec(reply.text);
+        whole += reply.text.slice(`✓ ${next}\n`.length, note?.index);
+        next = note?.[1];
+        expect(whole.length).toBeLessThan(100_000);
+      }
+      return whole;
+    };
+
+    const mdn = await read();
+    expect(mdn).toMatch(/^\[only the page's main part was read: .*\]\n# `<iframe>` HTML inline frame element\n/);
+    expect(mdn).toContain("\n- `allow`\n\n  Specifies a [Permissions Policy](");
+    expect(mdn).toContain('\n\n```html\n<iframe\n  src="https://example.org"\n  title="iframe Example 1"\n');
+    expect(mdn).toContain("\n## Technical summary\n\n|  |  |\n| --- | --- |\n");
+    expect(mdn).toContain("\n| Permitted content | None. |\n");
+    expect(mdn).toContain('\n[iframe "Output"]\n');
+    expect(mdn).not.toContain("Skip to main content");
+
+    await app.browser(`goto ${site}/snapshot/wikipedia.html`);
+    const wikipedia = await read();
+    expect(wikipedia).toMatch(/^\[only the page's main part was read: .*\]\n# The quick brown fox jumps over the lazy dog\n/);
+    expect(wikipedia).toContain('is an [English](https://en.wikipedia.org/wiki/English_language)-language [pangram](https://en.wikipedia.org/wiki/Pangram); it');
+    expect(wikipedia).toMatch(/\n## History\n/);
+    expect(wikipedia).toMatch(/\n\| Components \| - \[Keyboard layout\]\(/);
+    expect(wikipedia).not.toContain("Jump to content");
+
+    // Laid out in tables, with no main part marked: a story is a line, not a table's row.
+    await app.browser(`goto ${site}/real/hn.html`);
+    const hn = await read();
+    expect(hn).toMatch(/^\[this page marks no main part that has content: the whole page was read\]\n/);
+    expect(hn).toMatch(/\n1\\\. \[upvote\]\(.*\) \[Ask HN: What are you optimistic about\?\]\(.*\)\n\n189 points by /);
+    expect(hn).not.toContain("| --- |");
+  });
+});

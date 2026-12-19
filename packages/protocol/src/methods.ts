@@ -14,6 +14,8 @@ export const ExtensionMethods = {
   text: "page.text",
   /** The links a page shows, or one element's, with their URLs, capped. Needs Read consent for its Site. */
   links: "page.links",
+  /** A page's main part, or one element, as Markdown, capped. Needs Read consent for its Site. */
+  markdown: "page.markdown",
   /** A form field's current value, capped. Needs Read consent for its Site. */
   value: "page.value",
   /** How many elements a target matches. Needs Read consent for its Site. */
@@ -312,6 +314,11 @@ export interface FindResult {
 
 export interface TextParams extends TabParams, PartParams {
   /** One element's text; the whole page's if left out. */
+  target?: Target;
+}
+
+export interface MarkdownParams extends TabParams, PartParams {
+  /** One element as Markdown; the page's main part, or else the whole page, if left out. */
   target?: Target;
 }
 
@@ -700,6 +707,7 @@ export const WAITS_FOR_CONSENT: ReadonlySet<string> = new Set([
   ExtensionMethods.tabInfo,
   ExtensionMethods.text,
   ExtensionMethods.links,
+  ExtensionMethods.markdown,
   ExtensionMethods.value,
   ExtensionMethods.count,
   ExtensionMethods.snapshot,

@@ -1,6 +1,7 @@
 import { describeLink, ExtensionMethods, type Link, type RpcPeer } from "@quickbrownfox/protocol";
 import { describe, expect, it } from "vitest";
 import { linksPart } from "../../extension/src/links.ts";
+import { markdownPart } from "../../extension/src/markdown.ts";
 import { optionsPart, textPart } from "../../extension/src/parts.ts";
 import { BROWSER_TOOL, callTool, MAX_OUTPUT_CHARS, type EngineOptions } from "../src/engine.ts";
 import { Session } from "../src/session.ts";
@@ -37,6 +38,14 @@ const linksPage = (links: Link[], max = 20_000) =>
   fixture({
     [ExtensionMethods.links]: ({ offset = 0 }) => linksPart({ links, leftOut: 0 }, offset, max),
   });
+
+/** A page with this Markdown, which marks no main part. */
+const markdownPage = (markdown: string, max = 20_000, about: object = { read: "page", mainParts: 0 }) =>
+  fixture({
+    [ExtensionMethods.markdown]: ({ offset = 0 }) => ({ ...markdownPart(markdown, offset, max), ...about }),
+  });
+
+const READ_WHOLE = "[this page marks no main part that has content: the whole page was read]";
 
 /** The command a cut output's note gives, or undefined if it has none. */
 const nextCommand = (text: string) => /\. Read on (?:from there )?with `(.*)`\]$/m.exec(text.split("\n").findLast((l) => l.startsWith("[")) ?? "")?.[1];
@@ -103,6 +112,57 @@ describe("reading on from a cut", () => {
     expect((await text("get value e3 --offset 90000")).text).toMatch(/\n\(nothing at offset 90000: the value is 1,234 characters long\)$/);
     expect((await links("get links --offset 5")).text).toMatch(/\n\(nothing at offset 5: there is 1 link\)$/);
     expect((await page("").browser("get value e3 --offset 5")).text).toMatch(/\n\(nothing at offset 5: the value is 0 characters long\)$/);
+  });
+});
+
+describe("lines of our own above a part", () => {
+  const ROWS = Array.from({ length: 300 }, (_, i) => `| Job ${i} | Berlin |`).join("\n");
+  const PAGE = `# Jobs\n\n| Job | City |\n| --- | --- |\n${ROWS}`;
+  const INSIDE = "[this part starts inside a table: its header is repeated here]\n| Job | City |\n| --- | --- |";
+
+  it("get markdown says first that the page was read whole, and on reading on what the part starts inside of", async () => {
+    const { browser } = markdownPage(PAGE, 80);
+
+    const first = (await browser("get markdown")).text;
+    expect(first).toBe(
+      `✓ get markdown\n${READ_WHOLE}\n${PAGE.slice(0, 74)}\n` +
+        `[markdown cut at 74 characters: ${(PAGE.length - 74).toLocaleString("en-US")} more not shown. Read on with \`get markdown --offset 74\`]`,
+    );
+    const second = (await browser(nextCommand(first)!)).text;
+    expect(second.startsWith(`✓ get markdown --offset 74\n${INSIDE}\n${PAGE.slice(74, 120)}`)).toBe(true);
+  });
+
+  it.each([
+    [{ read: "main" }, "[only the page's main part was read: `get text` reads the whole page]\nText"],
+    [{ read: "page", mainParts: 1200 }, "[this page marks 1,200 main parts: the whole page was read]\nText"],
+    [{ read: "target" }, "Text"],
+  ])("says what was read: %j", async (about, output) => {
+    expect((await markdownPage("Text", 100, about).browser("get markdown")).text).toBe(`✓ get markdown\n${output}`);
+  });
+
+  it("says when there is nothing to read", async () => {
+    expect((await markdownPage("").browser("get markdown")).text).toBe(`✓ get markdown\n${READ_WHOLE}\n(no content)`);
+    expect((await markdownPage("", 9, { read: "target" }).browser("get markdown #a")).text).toBe("✓ get markdown #a\n(no content)");
+    expect((await markdownPage("Text").browser("get markdown --offset 4")).text).toBe(
+      "✓ get markdown --offset 4\n(nothing at offset 4: the markdown is 4 characters long)",
+    );
+  });
+
+  it("don't count for the offset that the cap on the whole call gives", async () => {
+    const { browser } = markdownPage(PAGE);
+
+    for (const offset of [0, 2000]) {
+      for (const maxOutputChars of [200, 250, 300, 301, 302, 303, 310, 1000]) {
+        const { text } = await browser(`get markdown --offset ${offset}`, { maxOutputChars });
+
+        expect(text.length).toBeLessThanOrEqual(maxOutputChars);
+        const [, head, ...lines] = text.split("\n");
+        const shown = lines.slice(offset === 0 ? 0 : 2, -1).join("\n");
+        const next = Number(nextCommand(text)!.split(" ").at(-1));
+        if (head !== (offset === 0 ? READ_WHOLE : INSIDE.split("\n")[0])) expect(next).toBe(offset);
+        else expect(PAGE.slice(offset, next)).toBe(shown);
+      }
+    }
   });
 });
 

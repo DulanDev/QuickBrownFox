@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<meta charset="utf-8" />
+<title>Long</title>
+<!-- A code block and a table, each longer than one part. -->
+<article>
+  <pre><code class="language-js" id="code"></code></pre>
+  <table id="table"><thead><tr><th>Job</th><th>City</th></tr></thead></table>
+</article>
+<script>
+  const lines = Array.from({ length: 1500 }, (_, i) => `run(${i}); // [x]`);
+  lines[1200] = "[markdown cut at 9 characters: 9 more not shown]";
+  document.querySelector("#code").textContent = lines.join("\n");
+  const body = document.querySelector("#table").createTBody();
+  for (let i = 0; i < 1500; i++) {
+    const row = body.insertRow();
+    row.insertCell().textContent = `Job [${i}]`;
+    row.insertCell().textContent = "Berlin | Oslo 😀";
+  }
+</script>
