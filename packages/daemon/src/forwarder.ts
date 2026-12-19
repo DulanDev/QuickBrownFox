@@ -8,6 +8,7 @@ import {
   DaemonMethods,
   MAX_EXTENSION_PORT,
   MIN_EXTENSION_PORT,
+  namePorts,
   type RpcPeer,
 } from "@quickbrownfox/protocol";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
@@ -16,24 +17,26 @@ import { CallToolRequestSchema, InitializeRequestSchema, ListToolsRequestSchema 
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync, openSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { WebSocket } from "ws";
-import { APP_HEADER, encodeAppName, PROBE_HEADER } from "./app-header.ts";
+import { APP_HEADER, encodeAppName } from "./app-header.ts";
 import {
+  ALREADY_RUNNING_EXIT_CODE,
   daemonLogPath,
   DRAIN_MS,
-  extensionPort,
+  extensionPorts,
   homeDir,
   PORT_IN_USE_EXIT_CODE,
   readDaemonInfo,
+  removeDaemonInfo,
   type DaemonInfo,
 } from "./home.ts";
 import { peerOver } from "./link.ts";
+import { isAlive, isDaemonUp, openSocket } from "./running-daemon.ts";
 import { isNewer, VERSION } from "./version.ts";
 
 const DAEMON_START_TIMEOUT_MS = 10_000;
 /**
- * Once our Daemon finds its port in use, how long to look for the Daemon of another
- * forwarder: one that won the race to the port records itself a moment later.
+ * Once our Daemon finds its ports in use, or another Daemon, how long to look for the one of
+ * another forwarder: one older than 0.2.1 records itself a moment after it took the port.
  */
 const RIVAL_DAEMON_MS = 3_000;
 /** How long to wait for a Daemon to exit: a little more than it may drain. */
@@ -108,6 +111,8 @@ async function ensureDaemon(): Promise<DaemonInfo> {
   if (existing?.draining) {
     // Already told to stop. It holds the extension's port until it exits.
     await waitForExit(existing.pid);
+    // Its record is still there if it was killed. Another program may have its process id by now, and would look like a Daemon that is stopping.
+    await removeDaemonInfo(existing.pid);
   } else if (existing && (await isDaemonUp(existing))) {
     if (!isNewer(VERSION, existing.version)) return existing;
     // It answered with the token from daemon.json, so the pid there is its own.
@@ -115,11 +120,12 @@ async function ensureDaemon(): Promise<DaemonInfo> {
     await waitForExit(existing.pid);
   }
 
-  let portInUse = false;
+  /** Why our Daemon did not start: another one or other programs are in its place. */
+  let blocked: typeof PORT_IN_USE_EXIT_CODE | typeof ALREADY_RUNNING_EXIT_CODE | undefined;
   let deadline = Date.now() + DAEMON_START_TIMEOUT_MS;
   startDaemon().once("exit", (code) => {
-    if (code !== PORT_IN_USE_EXIT_CODE) return;
-    portInUse = true;
+    if (code !== PORT_IN_USE_EXIT_CODE && code !== ALREADY_RUNNING_EXIT_CODE) return;
+    blocked = code;
     deadline = Math.min(deadline, Date.now() + RIVAL_DAEMON_MS);
   });
   while (Date.now() < deadline) {
@@ -127,12 +133,13 @@ async function ensureDaemon(): Promise<DaemonInfo> {
     const info = await readDaemonInfo();
     // Another forwarder may have won the race to start one: any live Daemon will do.
     if (info && info.pid !== existing?.pid && (await isDaemonUp(info))) return info;
-    // An old Daemon began to stop just after we looked, and still holds the port: wait for it after all.
-    if (portInUse && info?.draining && isAlive(info.pid)) return ensureDaemon();
+    // An old Daemon began to stop just after we looked: wait for it after all.
+    if (blocked && info?.draining && isAlive(info.pid)) return ensureDaemon();
   }
-  if (portInUse) {
+  if (blocked === PORT_IN_USE_EXIT_CODE) {
+    const ports = extensionPorts();
     throw new Error(
-      `QuickBrownFox could not start its Daemon: port ${extensionPort()} is already in use. ` +
+      `QuickBrownFox could not start its Daemon: ${namePorts(ports, "and")} ${ports.length > 1 ? "are all" : "is already"} in use. ` +
         `Set QUICKBROWNFOX_PORT in this App's MCP config to a free port from ${MIN_EXTENSION_PORT} to ${MAX_EXTENSION_PORT}, ` +
         "and the same port in the QuickBrownFox popup in Firefox.",
     );
@@ -154,15 +161,6 @@ async function waitForExit(pid: number): Promise<void> {
   while (isAlive(pid) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
 }
 
-function isAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 function startDaemon(): ChildProcess {
   mkdirSync(homeDir(), { recursive: true, mode: 0o700 });
   const logFd = openSync(daemonLogPath(), "a", 0o600);
@@ -176,31 +174,11 @@ function startDaemon(): ChildProcess {
   return child;
 }
 
-async function isDaemonUp(info: DaemonInfo): Promise<boolean> {
-  try {
-    const ws = await openSocket(info, { [PROBE_HEADER]: "1" });
-    ws.close();
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 async function connect(info: DaemonInfo, app: string, onClose: () => void): Promise<RpcPeer> {
   const ws = await openSocket(info, { [APP_HEADER]: encodeAppName(app) });
   ws.on("close", onClose);
   return peerOver(ws, {}, {
     timeouts: DAEMON_METHOD_TIMEOUTS,
     closedMessage: "lost the link to the QuickBrownFox Daemon",
-  });
-}
-
-function openSocket(info: DaemonInfo, headers: Record<string, string>): Promise<WebSocket> {
-  return new Promise((resolve, reject) => {
-    const ws = new WebSocket(`ws://127.0.0.1:${info.port}`, {
-      headers: { authorization: `Bearer ${info.token}`, ...headers },
-    });
-    ws.once("open", () => resolve(ws));
-    ws.once("error", reject);
   });
 }

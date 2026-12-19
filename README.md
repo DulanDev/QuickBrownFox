@@ -177,14 +177,20 @@ The Daemon adds two more:
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `QUICKBROWNFOX_HOME` | `~/.quickbrownfox` | Where the Daemon keeps its state, Pairing and log |
-| `QUICKBROWNFOX_PORT` | `8089` | Loopback port the extension connects to. Must match the port in the popup |
+| `QUICKBROWNFOX_PORT` | the first free one of `8089`, `14089` and `24089` | Loopback port the extension connects to. If you set it, save the same port in the popup |
 
 ### Change the port
 
-The Daemon and the extension meet on one port, 8089 unless you change it, so the two settings must match. Change both if another program already uses that port:
+You normally don't need to. The Daemon takes the first free port of 8089, 14089 and 24089, and the extension looks on all three. So another program on one of them, such as Browser Control MCP on 8089, is not in the way. `status` and the popup show the port in use.
+
+To find the Daemon, the extension has to try those ports. Browser Control MCP takes any visitor for its own add-on, and may lose touch with it. Restart the AI app that runs it if that happens.
+
+Choose a port yourself if all three are taken, or if the popup says that more than one program answers as the Daemon. Both sides then use only that port, so the two settings must match:
 
 1. Set `QUICKBROWNFOX_PORT` to a free port from 1024 to 65535 in the MCP config of every AI app that uses QuickBrownFox, then restart those apps.
-2. Click the QuickBrownFox button in the Firefox toolbar, type the same number under **Daemon port** and click **Save port**. The popup refuses the few ports that Firefox itself blocks, such as 6000. The extension connects there at once and remembers the port. **Use default port** goes back to 8089.
+2. Click the QuickBrownFox button in the Firefox toolbar, type the same number under **Daemon port** and click **Save port**. The popup refuses the few ports that Firefox itself blocks, such as 6000. The extension connects there at once and remembers the port. **Use default ports** goes back to all three.
+
+If more than one program answers, the second step is enough: type the port your AI app names. Once you have paired, you can go back to the default ports, as the extension then recognizes its own Daemon.
 
 All your AI apps share one Daemon, and a running Daemon keeps its port. If one is still running on the old port, stop it first: its process id is the `pid` in `daemon.json`, in the `QUICKBROWNFOX_HOME` folder.
 

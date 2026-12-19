@@ -5,6 +5,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { Link, Share2, Unplug } from "lucide-react";
+import { namePorts } from "@quickbrownfox/protocol";
 import type { LinkStatus, PairResult } from "../daemon-link.ts";
 import type { PortResult } from "../daemon-port.ts";
 import { requestDataConsent } from "../data-consent.ts";
@@ -20,11 +21,11 @@ export function Connection({ status, dataConsent }: { status?: LinkStatus; dataC
       ) : status.connection === "connected" ? (
         <State tone="ok">Connected to the QuickBrownFox Daemon on port {status.port}.</State>
       ) : status.connection === "refused" ? (
-        <State tone="warn">Refused by the QuickBrownFox Daemon.</State>
+        <State tone="warn">Refused by the QuickBrownFox Daemon on port {status.port}.</State>
       ) : (
         <State tone="idle">
-          Not connected. Waiting for the QuickBrownFox Daemon on port {status.port}. It starts when an AI app uses
-          QuickBrownFox.
+          Not connected. Waiting for the QuickBrownFox Daemon on {namePorts(status.ports)}. It starts when an AI app
+          uses QuickBrownFox.
         </State>
       )}
       {status?.notice && <p className="notice">{status.notice}</p>}
@@ -152,31 +153,32 @@ function Pairing({ status, dataConsent }: { status?: LinkStatus; dataConsent: bo
 }
 
 /** The port field. The background page checks what the user typed, saves it and moves the link there. */
-function Port({ status: { port, defaultPort } }: { status: LinkStatus }) {
+function Port({ status: { ports, portChosen } }: { status: LinkStatus }) {
+  const port = portChosen ? String(ports[0]) : "";
   const [input, setInput] = useState("");
   const [message, setMessage] = useState("");
   const field = useRef<HTMLInputElement>(null);
-  // The port in use shows as soon as the link follows a change.
-  useEffect(() => setInput(port ? String(port) : ""), [port]);
+  // Empty until the user chooses a port: the default ones need no choice, and it finds the right one by itself.
+  useEffect(() => setInput(port), [port]);
 
   async function change(request: PopupRequest, done: string) {
     const result = await ask<PortResult>(request);
-    setMessage(result.ok ? `${done} ${result.port}.` : result.reason);
-    if (result.ok) setInput(String(result.port));
-    else field.current?.select();
+    setMessage(result.ok ? `${done} ${namePorts(result.ports)}.` : result.reason);
+    if (!result.ok) field.current?.select();
   }
 
   function save(event: React.FormEvent) {
     event.preventDefault();
-    void change({ type: "set-port", port: input }, "Saved port");
+    void change({ type: "set-port", port: input }, "Saved. Looking on");
   }
 
   return (
     <>
       <h3>Daemon port</h3>
       <p>
-        Leave this as it is, unless your AI app says the port is in use. Then give both the same new port: here, and as
-        QUICKBROWNFOX_PORT in the app's MCP config.
+        {portChosen
+          ? "QuickBrownFox looks for the Daemon only on the port you saved. If your AI app names another one, go back to the default ports."
+          : "Leave this empty: QuickBrownFox finds the Daemon by itself on its default ports. Save a port only if a message above asks for it, or if you set QUICKBROWNFOX_PORT in the app's MCP config. Then save the same one."}
       </p>
       <form onSubmit={save}>
         <label htmlFor="port">Port</label>
@@ -188,11 +190,12 @@ function Port({ status: { port, defaultPort } }: { status: LinkStatus }) {
             name="port"
             inputMode="numeric"
             autoComplete="off"
+            placeholder="Auto"
             value={input}
             onChange={(event) => setInput(event.target.value)}
           />
           <Button type="submit">Save port</Button>
-          {port !== defaultPort && <Button onClick={() => change({ type: "reset-port" }, "Back to the default port,")}>Use default port ({defaultPort})</Button>}
+          {portChosen && <Button onClick={() => change({ type: "reset-port" }, "Looking on")}>Use default ports</Button>}
         </div>
       </form>
       <p role="status">{message}</p>

@@ -29,6 +29,11 @@ export interface Hello {
   nonce: string;
   /** The extension holds a Pairing key and wants to sign with it. */
   hasKey: boolean;
+  /**
+   * Nothing, for a program that isn't the Daemon: Browser Control MCP's server,
+   * on the same first port, crashes on a message without a payload.
+   */
+  payload?: null;
 }
 
 export interface Welcome {
@@ -91,4 +96,14 @@ export function randomHex(bytes: number): string {
 export const LinkMethods = {
   /** The user un-paired in the popup: forget the Pairing key. */
   unpair: "link.unpair",
+  /**
+   * Which port the Daemon listens on, as a DaemonPort. An extension that looks on a list of
+   * ports asks it: only the Daemon it is paired with can sign an answer, and the port in it
+   * shows whether a program in between passed it on. A Daemon older than 0.2.1 doesn't know it.
+   */
+  port: "link.port",
 } as const;
+
+export interface DaemonPort {
+  port: number;
+}
