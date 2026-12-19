@@ -56,9 +56,11 @@ describe("tabs opened from an agent tab", () => {
     expect((await firefox.tabs()).filter((t) => t.group === GROUP)).toHaveLength(2);
   });
 
-  it("puts a tab window.open opens in the Session's group too", async () => {
-    const { app, firefox, harness } = await onPage();
+  it("puts a tab window.open opens in the Session's group too, once the user allows pop-ups", async () => {
+    const { app, firefox, harness, url } = await onPage();
     const a = harness.siteUrl("qbf.test", "/nav/a.html");
+    await app.browser(`click ${OPEN_WINDOW}`);
+    await firefox.allowPopups(url);
 
     const reply = await app.browser(`click ${OPEN_WINDOW}`);
 
@@ -67,8 +69,10 @@ describe("tabs opened from an agent tab", () => {
   });
 
   it("makes the tab of a sign-in popup window an agent tab, and leaves it in its window", async () => {
-    const { app, firefox, harness } = await onPage();
+    const { app, firefox, harness, url } = await onPage();
     const popup = harness.siteUrl("qbf.test", "/nav/b.html?signin");
+    await app.browser(`click ${OPEN_WINDOW}`);
+    await firefox.allowPopups(url);
 
     const reply = await app.browser(`click getByRole('button', {name: 'Sign in with a popup'})`);
 

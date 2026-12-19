@@ -19,6 +19,7 @@ import { Dialogs } from "./dialogs.ts";
 import { EvalSetting } from "./eval-setting.ts";
 import { ConsoleCapture } from "./console.ts";
 import { PageHooks } from "./page-hooks.ts";
+import { POPUP_HOOK } from "./page-hooks/popups.ts";
 import type { ConsentLevel } from "./policy.ts";
 import { Stop } from "./stop.ts";
 import { AgentTabs } from "./tabs.ts";
@@ -42,7 +43,8 @@ const consent = new Consent(
   (view: ConsentView) => notifyPopup({ type: "consent-changed", consent: view }),
   () => stop.isStopped(),
 );
-const tabs = new AgentTabs(consent);
+// The hooks ask the tabs for each frame's access, so they come after: `tabs` calls back only during an action.
+const tabs = new AgentTabs(consent, () => hooks.settled());
 const network = new NetworkCapture();
 const audit = new AuditLog(
   () => notifyPopup({ type: "audit-changed" }),
@@ -53,6 +55,7 @@ const dialogs = new Dialogs(hooks, (params) => tabs.requireInteract(params));
 // Only the popup turns eval on or off: no agent call does.
 const evalSetting = new EvalSetting((on) => notifyPopup({ type: "eval-changed", on }));
 const consoleCapture = new ConsoleCapture(hooks);
+hooks.listen(POPUP_HOOK, (frame, event) => tabs.popupBlocked(frame, event));
 
 watchDataConsent((given) => {
   // Nothing more may be shared: what was captured goes too.
