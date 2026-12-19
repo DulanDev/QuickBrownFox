@@ -190,7 +190,8 @@ function nodeFor(element: Element, role: string): OutlineNode {
  * `<div title="upvote">`).
  */
 function nameOf(element: Element, role: string): string {
-  const name = computeAccessibleName(element).replace(/\s+/g, " ").trim();
+  // Firefox gives an image map's area no box of its own, which would read as hidden, so as nameless.
+  const name = computeAccessibleName(element, { hidden: element instanceof HTMLAreaElement }).replace(/\s+/g, " ").trim();
   if (name !== "") return name;
   if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
     return (element.getAttribute("placeholder") ?? "").replace(/\s+/g, " ").trim();

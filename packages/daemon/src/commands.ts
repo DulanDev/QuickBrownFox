@@ -38,6 +38,10 @@ import {
   type SnapshotResult,
   type TabListResult,
   type TextResult,
+  describeLink,
+  REDACTED,
+  MAX_LINK_URL_CHARS,
+  type LinksResult,
   type ValueResult,
   DEFAULT_DOWNLOAD_MS,
   DOWNLOAD_START_MS,
@@ -252,23 +256,32 @@ const historyCommand = (action: HistoryAction, summary: string): CommandSpec => 
   },
 });
 
-const GET_WHAT = ["url", "title", "text", "value", "count"] as const;
+const GET_WHAT = ["url", "title", "text", "links", "value", "count"] as const;
 
 const get: CommandSpec = {
   name: "get",
-  summary: "Read the current tab's url or title, the text or value of the page or one element, or count elements.",
+  summary: "Read the current tab's url or title, the text or links of the page or one element, a field's value, or count elements.",
   details:
     "get url             the current tab's URL\n" +
     "get title           the current tab's title\n" +
     "get text            the page's visible text\n" +
     "get text <target>   that element's visible text\n" +
+    "get links           the links the page shows, one line each, in page order: `text — URL`, or the URL\n" +
+    "                    alone for a link with no name. Open one with `goto <URL>`.\n" +
+    "                    The same link twice in a row is one line. Links that only run a script, jump\n" +
+    "                    within the page, aren't http(s), or have a broken or very long URL are left out:\n" +
+    "                    the last line counts them.\n" +
+    "                    A sign-in token or code, or a signed URL's signature, shows as [redacted]. goto\n" +
+    "                    can't open such a URL: `click` the link itself instead, in an agent tab.\n" +
+    "get links <target>  the links in that element, or that link itself\n" +
     "get value <target>  a form field's current value: a textbox's or textarea's text, a select's chosen\n" +
     "                    options, checked or unchecked for a checkbox or radio. A password, card number,\n" +
     "                    card security code or one-time code is never read.\n" +
     "get count <target>  how many elements the target matches, 0 included. The one place where a target\n" +
     "                    may match several elements.\n" +
-    "Text and values are cut at 20,000 characters. All but url and title need the user's Read consent\n" +
-    "for the page's Site; without it the step fails and says what to ask the user.\n\n" +
+    "Text, links and values are cut at 20,000 characters, links always between two. Text and links are\n" +
+    "the page's own: to read a frame's, name a target in that frame. All but url and title need the user's\n" +
+    "Read consent for the page's Site; without it the step fails and says what to ask the user.\n\n" +
     SEE_TARGETS,
   args: [{ name: "what", required: true }, { name: "target" }],
   check({ args: [what, target] }) {
@@ -290,6 +303,9 @@ const get: CommandSpec = {
       const { text, cut } = await callTab<TextResult>(engine, ExtensionMethods.text, { tabId, ...targetParams });
       return withCut(text, cut, "text");
     }
+    if (what === "links") {
+      return describeLinks(await callTab<LinksResult>(engine, ExtensionMethods.links, { tabId, ...targetParams }));
+    }
     if (what === "value") {
       const value = await callTab<ValueResult>(engine, ExtensionMethods.value, { tabId, ...targetParams });
       if (value.kind === "checked") return value.checked ? "checked" : "unchecked";
@@ -308,6 +324,29 @@ const get: CommandSpec = {
     return what === "url" ? page.url : page.title;
   },
 };
+
+/** The links, one per line, then a note each on those past the cap, those with a secret, and those left out. */
+function describeLinks({ links, total, leftOut }: LinksResult): string {
+  const lines = links.length === 0 ? ["(no links)"] : links.map(describeLink);
+  const left = total - links.length;
+  if (left > 0) {
+    const shown = lines.join("\n").length.toLocaleString("en-US");
+    lines.push(`[links cut at ${shown} characters: ${counted(left, "more link")} not shown]`);
+  }
+  const secret = links.filter((link) => link.url.includes(REDACTED)).length;
+  if (secret > 0) {
+    lines.push(`[${counted(secret, "link")} with a secret in the URL, shown as ${REDACTED}: goto can't open such a URL, but \`click\` can open the link, in an agent tab]`);
+  }
+  if (leftOut > 0) {
+    lines.push(`[${counted(leftOut, "link")} left out: a script, a jump within the page, not http(s), or a URL that is broken or over ${MAX_LINK_URL_CHARS.toLocaleString("en-US")} characters]`);
+  }
+  return lines.join("\n");
+}
+
+/** Such as `1 link` or `1,200 links`. */
+function counted(count: number, noun: string): string {
+  return `${count.toLocaleString("en-US")} ${noun}${count === 1 ? "" : "s"}`;
+}
 
 /** Text the extension capped, with a note saying how much was cut, if any. */
 function withCut(text: string, cut: number, what: string): string {

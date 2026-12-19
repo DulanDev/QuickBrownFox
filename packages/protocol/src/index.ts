@@ -6,4 +6,5 @@ export * from "./redaction.ts";
 export * from "./keys.ts";
 export * from "./upload.ts";
 export * from "./requests.ts";
+export * from "./links.ts";
 export * from "./console.ts";

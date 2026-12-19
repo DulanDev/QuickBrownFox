@@ -3,6 +3,7 @@
  * Capture of a tab starts the first time a Session asks for its requests.
  */
 import type { TabParams } from "./methods.ts";
+import { REDACTED } from "./redaction.ts";
 
 /**
  * A request's kind, in the agent's words. Firefox reports fetch() and
@@ -66,7 +67,7 @@ export interface RequestHeader {
 }
 
 /** What a redacted header's value reads. */
-export const REDACTED_HEADER_VALUE = "[redacted]";
+export const REDACTED_HEADER_VALUE = REDACTED;
 
 /** One request as the list shows it. */
 export interface RequestSummary {

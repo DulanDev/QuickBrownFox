@@ -70,6 +70,9 @@ export function describeCall(method: string, params: unknown, result?: unknown):
       return p.what === "url" || p.what === "title" ? `get ${p.what}` : "get url and title";
     case ExtensionMethods.text:
       return p.target === undefined ? "get text" : `get text ${describeTarget(p.target)}`;
+    case ExtensionMethods.links:
+      // Never the URLs: only whose links were read.
+      return p.target === undefined ? "get links" : `get links ${describeTarget(p.target)}`;
     case ExtensionMethods.value:
       return `get value ${describeTarget(p.target)}`;
     case ExtensionMethods.count:

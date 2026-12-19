@@ -8,6 +8,7 @@ import {
   ErrorCodes,
   PAGE_LOAD_TIMEOUT_MS,
   RpcError,
+  redactUrl,
   type FindParams,
   type FindResult,
   type AmbiguousTargetData,
@@ -62,6 +63,8 @@ import {
   type TabParams,
   type TextParams,
   type TextResult,
+  type LinksParams,
+  type LinksResult,
   type ValueParams,
   type ValueResult,
   DEFAULT_DOWNLOAD_MS,
@@ -94,6 +97,7 @@ import {
 import type { ActionSpec } from "./snapshot/actions.ts";
 import type { FrameMatches, PageAnswer, PageEngine } from "./snapshot/content.ts";
 import { groupTitle } from "./group-title.ts";
+import { capLinks } from "./links.ts";
 import { captureWithinCap, planCapture, type Region } from "./screenshot.ts";
 import { decide, isAgentTab, siteOf, type Decision, type PolicyRequest, type PolicyState, type SessionFacts, type TabFacts } from "./policy.ts";
 import type { FrameAccess, HookedFrame } from "./page-hooks.ts";
@@ -103,6 +107,8 @@ import { ABORTED, onTabOpened, watchAction, type ActionWatch, type Observed, typ
 
 /** The most page text one `page.text` call returns. */
 export const MAX_TEXT_CHARS = 20_000;
+/** The most characters of links one `page.links` call returns, each written on its line. */
+export const MAX_LINKS_CHARS = 20_000;
 /** The most Snapshot text one `page.snapshot` call returns. */
 export const MAX_SNAPSHOT_CHARS = 20_000;
 /** The most matches one `page.find` call shows… */
@@ -426,6 +432,20 @@ export class AgentTabs {
       target === undefined ? await this.readPage(session, tabId, "text", target) : await this.readTarget(session, tabId, target, "read", askFrame(tabId, "text")),
     );
     return capText(text, MAX_TEXT_CHARS);
+  }
+
+  /**
+   * The links the page or one element shows, under Read consent for its Site,
+   * from the same frames as `text`: cut at MAX_LINKS_CHARS, the secrets in
+   * URLs redacted.
+   */
+  async links({ session, tabId, target }: LinksParams): Promise<LinksResult> {
+    if (target !== undefined) checkTarget(target);
+    const read = answered(
+      target === undefined ? await this.readPage(session, tabId, "links", target) : await this.readTarget(session, tabId, target, "read", askFrame(tabId, "links")),
+    );
+    const links = read.links.map((link) => ({ text: redactUrl(link.text), url: redactUrl(link.url) }));
+    return { links: capLinks(links, MAX_LINKS_CHARS), total: links.length, leftOut: read.leftOut };
   }
 
   /**
@@ -1633,7 +1653,7 @@ interface LocatorMatches {
 }
 
 /** `readTarget`'s `ask` for a page-engine method that takes the target alone. */
-function askFrame<M extends "text" | "value" | "count" | "shows">(tabId: number, method: M) {
+function askFrame<M extends "text" | "links" | "value" | "count" | "shows">(tabId: number, method: M) {
   return (frame: TargetFrame, target: Target) => runInFrame(tabId, frame.frameId, frame.url, method, target as Parameters<PageEngine[M]>[0]);
 }
 

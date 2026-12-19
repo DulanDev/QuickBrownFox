@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en">
+  <head><meta charset="utf-8"><title>Framed results</title></head>
+  <body>
+    <a href="/about">About</a>
+    <iframe title="Jobs" src="/links/results.html" height="300"></iframe>
+    <script>
+      const ad = document.createElement("iframe");
+      ad.title = "Ad";
+      ad.src = `${location.protocol}//other.test:${location.port}/links/page.html`;
+      document.body.append(ad);
+    </script>
+  </body>
+</html>
