@@ -492,7 +492,7 @@ describe("An extension and a Daemon of different versions", () => {
 
       const text = await (await firefox.openPopup()).waitForText(/^Paired\. AI apps/m);
       // The version of the Daemon that has gone is not shown for this one.
-      expect(text).toContain(`Add-on version ${await versionOf("extension")}, Daemon version 0.2.0 or older.`);
+      expect(text).toContain(`Add-on version ${await versionOf("extension")}, Daemon version unknown`);
     } finally {
       await old.close();
     }

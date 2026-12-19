@@ -12,10 +12,10 @@ const PING_0_2_0 = { extensionVersion: "0.2.0", browserVersion: "151.0" };
 const ALL = Object.values(ExtensionMethods);
 
 /** A Session on tab 7 with an extension that answers `ping` so, and has only the methods in `answers`. */
-function fixture(ping: object, answers: Record<string, unknown> = {}) {
+function fixture(ping: object | (() => never), answers: Record<string, unknown> = {}) {
   const extension = {
     async call(method: string) {
-      if (method === "extension.ping") return ping;
+      if (method === "extension.ping") return typeof ping === "function" ? ping() : ping;
       if (!Object.hasOwn(answers, method)) throw new RpcError("UNKNOWN_METHOD", `unknown method ${method}`);
       return answers[method];
     },
@@ -49,6 +49,17 @@ describe("a step the extension has no method for", () => {
     expect(reply.text).toMatch(/Daemon \(0\.2\.1\) is older than the add-on in Firefox \(0\.9\.0\)/);
     expect(reply.text).toMatch(/restart their AI app/);
     expect(reply.text).not.toMatch(/about:addons/);
+  });
+
+  it("says the extension is not connected when the link drops before it gives its version", async () => {
+    const browser = fixture(() => {
+      throw new RpcError("NOT_CONNECTED", "extension disconnected");
+    });
+
+    const reply = await browser("get links");
+
+    expect(reply.isError).toBe(true);
+    expect(reply.text).toMatch(/extension not connected/);
   });
 
   it("leaves the steps the 0.2.0 extension can do as they were", async () => {

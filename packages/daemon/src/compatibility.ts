@@ -14,9 +14,8 @@ import { isNewer, VERSION } from "./version.ts";
 export type Half = "extension" | "daemon";
 
 export interface VersionCheck {
-  daemon: string;
-  extension: string;
-  browser: string;
+  extensionVersion: string;
+  browserVersion: string;
   /** The half to update, when the extension lacks a method this Daemon calls. */
   older?: Half;
 }
@@ -69,27 +68,24 @@ export async function checkVersions(extension: RpcPeer): Promise<VersionCheck> {
   const { extensionVersion, browserVersion, methods = METHODS_0_2_0 } = await ping(extension);
   const fits = Object.values(ExtensionMethods).every((method) => methods.includes(method));
   return {
-    daemon: VERSION,
-    extension: extensionVersion,
-    browser: browserVersion,
+    extensionVersion,
+    browserVersion,
     ...(fits ? {} : { older: olderHalf(extensionVersion) }),
   };
 }
 
-/** The error for a step whose method the extension answered it does not have. `cause` is that answer. */
-export async function missingMethod(extension: RpcPeer, cause: Error): Promise<Error> {
-  const check = await checkVersions(extension).catch(() => undefined);
-  if (!check) return cause;
-  const older = check.older ?? olderHalf(check.extension);
-  return new Error(`The extension can't do this step. ${describeMismatch({ ...check, older })}`);
+/** The error for a step whose method the extension answered it does not have. Rejects when the extension doesn't answer. */
+export async function missingMethod(extension: RpcPeer): Promise<Error> {
+  const { extensionVersion } = await ping(extension);
+  return new Error(`The extension can't do this step. ${describeMismatch(olderHalf(extensionVersion), extensionVersion)}`);
 }
 
 /** Which half is older, and how the user updates it. */
-export function describeMismatch({ daemon, extension, older }: VersionCheck & { older: Half }): string {
+export function describeMismatch(older: Half, extensionVersion: string): string {
   return older === "extension"
-    ? `The QuickBrownFox add-on in Firefox (${extension}) is older than the Daemon (${daemon}). Ask the user to update it: ` +
+    ? `The QuickBrownFox add-on in Firefox (${extensionVersion}) is older than the Daemon (${VERSION}). Ask the user to update it: ` +
         "in Firefox they open about:addons, click the gear button and choose Check for Updates."
-    : `The QuickBrownFox Daemon (${daemon}) is older than the add-on in Firefox (${extension}). Ask the user to restart ` +
+    : `The QuickBrownFox Daemon (${VERSION}) is older than the add-on in Firefox (${extensionVersion}). Ask the user to restart ` +
         "their AI app: that fetches the newest Daemon.";
 }
 

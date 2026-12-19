@@ -202,7 +202,7 @@ A warm, near-neutral ground with one saturated fox orange and a small green/ochr
 - **Group White** (group / group-dark): cards and the header bar.
 - **Hairline** (line / line-dark): group borders, row dividers, the hairline above a second label.
 - **Ink** (ink / ink-dark): all primary text.
-- **Soft Grey** (soft / soft-dark): group labels, empty-state sentences, request notes, placeholders, audit meta.
+- **Soft Grey** (soft / soft-dark): group labels, empty-state sentences, the version line, request notes, placeholders, audit meta.
 - **Control** (control, control-line, control-hover and dark twins): secondary buttons and inputs.
 - **Idle Tint** (idle-tint): the neutral status pill.
 
@@ -247,7 +247,7 @@ A single column, 340px wide, sized to its content; the popup scrolls once, with 
 
 Rows are a flex line: text that takes the space, then its buttons. In the urgent group the request sentence takes its own line, any note its own below that, and the buttons wrap below them. Input rows pair a field with its submit button with a 6px gap. The spacing rhythm is small and even: 4, 6, 8, 10, 12px.
 
-Group order is fixed by importance: Requests (only when pending), Connection (with Pairing, then the Daemon port, inside it), Read any site, Sites agents may read, Blocked sites, Audit log.
+Group order is fixed by importance: Requests (only when pending), Connection (with the add-on's and the Daemon's versions, Pairing, then the Daemon port, inside it), Read any site, Sites agents may read, Blocked sites, Audit log.
 
 ## Elevation & Depth
 
