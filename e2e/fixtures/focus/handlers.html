@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Handlers</title>
+    <script src="recorder.js"></script>
+  </head>
+  <body>
+    <h1>Handlers</h1>
+    <!-- Won't be left until it holds four characters: takes focus back. -->
+    <label>Code <input id="code"></label>
+    <label>Next <input id="next"></label>
+    <!-- Enter ends the edit, and then submits. -->
+    <form id="rename"><label>New name <input id="new-name"></label></form>
+    <!-- One box for each digit: a full box passes focus on. -->
+    <label>Digit one <input id="digit-one"></label>
+    <label>Digit two <input id="digit-two"></label>
+    <iframe title="Inner" src="inner.html" width="400" height="80"></iframe>
+
+    <pre id="log"></pre>
+    <script>
+      record(document);
+      const at = (id) => document.getElementById(id);
+      at("code").addEventListener("blur", () => {
+        if (at("code").value.length < 4) at("code").focus();
+      });
+      at("new-name").addEventListener("keydown", (event) => {
+        if (event.key === "Enter") at("new-name").blur();
+      });
+      at("rename").addEventListener("submit", (event) => {
+        event.preventDefault();
+        at("log").textContent += "submit\n";
+      });
+      at("digit-one").addEventListener("input", () => at("digit-two").focus());
+    </script>
+  </body>
+</html>

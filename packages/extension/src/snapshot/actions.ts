@@ -12,7 +12,8 @@ import type { ScrollDirection, ScrollResult, UploadFile } from "@quickbrownfox/p
 import { computeAccessibleName } from "dom-accessibility-api";
 import { characterKey, parseKey } from "@quickbrownfox/protocol";
 import { caretToEnd, editingHost, isFormatted, replaceEditorText, replaceFieldText, textField, type TextField } from "./editing.ts";
-import { ENTER, focusedElement, pressKey, type NotSubmitted } from "./keyboard.ts";
+import { focusedElement, followFocus, holdsFrame, isFocusable, moveFocus, tellFocus } from "./focus.ts";
+import { ENTER, pressKey, type NotSubmitted } from "./keyboard.ts";
 import { renderedElements, shadowRootOf } from "./rendered.ts";
 
 /** Where an element is aimed at, in its frame's viewport. */
@@ -192,7 +193,13 @@ const POINTER = { click, dblclick, hover } as const;
  * `hover` need it enabled. A click, check or uncheck goes through a custom
  * checkbox's label when its input is hidden. Undefined once done.
  */
-export function perform(element: Element, spec: ActionSpec): ActionFailure | undefined | Promise<ActionFailure | undefined> {
+export async function perform(element: Element, spec: ActionSpec): Promise<ActionFailure | undefined> {
+  const failed = await act(element, spec);
+  followFocus(element.ownerDocument);
+  return failed;
+}
+
+function act(element: Element, spec: ActionSpec): ActionFailure | undefined | Promise<ActionFailure | undefined> {
   switch (spec.action) {
     case "click":
     case "dblclick":
@@ -312,10 +319,14 @@ function pressOn(element: Element, key: string): ActionFailure | undefined {
 export function pressFocused(doc: Document, key: string): ActionFailure | undefined {
   const press = parseKey(key);
   if (press === undefined) return { failed: "bad-key" };
+  // It may have had focus since the page loaded.
+  tellFocus(doc);
   const focused = focusedElement(doc);
-  if (focused instanceof HTMLIFrameElement || focused instanceof HTMLFrameElement) return { failed: "focus-in-frame" };
+  if (holdsFrame(focused)) return { failed: "focus-in-frame" };
   const element = focused ?? doc.body ?? doc.documentElement;
-  return pressKey(editingHost(element) ?? element, press, { enterSubmits: false });
+  const failed = pressKey(editingHost(element) ?? element, press, { enterSubmits: false });
+  followFocus(doc);
+  return failed;
 }
 
 /** The field or editor the element is, or why it is none. */
@@ -326,11 +337,12 @@ function editableOf(element: Element): { field?: TextField; host?: HTMLElement }
   return host === undefined ? { failed: "not-editable" } : { host };
 }
 
-/** Focuses the element unless it has focus. True if it had to. */
+/** Focuses the element, and lets the page know if it doesn't yet. True if the element didn't have focus. */
 function focusField(element: Element): boolean {
-  if (element.ownerDocument.activeElement === element || !(element instanceof HTMLElement || element instanceof SVGElement)) return false;
-  element.focus({ preventScroll: true });
-  return true;
+  if (!isFocusable(element)) return false;
+  const had = element.ownerDocument.activeElement === element;
+  moveFocus(element, { preventScroll: true });
+  return !had;
 }
 
 /**
@@ -357,7 +369,7 @@ function select(element: Element, wanted: string[]): ActionFailure | undefined {
   }
   const aimed = aim(element, { enabled: true, uncovered: false });
   if ("failed" in aimed) return aimed;
-  element.focus({ preventScroll: true });
+  moveFocus(element, { preventScroll: true });
   // As with a user's choice, choosing what is already chosen fires nothing.
   if (options.every((o) => o.selected === chosen.has(o))) return undefined;
   for (const option of options) option.selected = chosen.has(option);
@@ -644,7 +656,7 @@ function composedAncestry(element: Element): Element[] {
 /** Focus moves to the element, or the nearest ancestor that takes focus, as a mousedown would move it. */
 function focusFrom(element: Element): void {
   const target = element.closest(FOCUSABLE);
-  if (target instanceof HTMLElement || target instanceof SVGElement) target.focus({ preventScroll: true });
+  if (isFocusable(target)) moveFocus(target, { preventScroll: true });
 }
 
 /** `mouseenter`, `mouseleave` and their pointer kin neither bubble nor cross shadow boundaries; every other event does. */
