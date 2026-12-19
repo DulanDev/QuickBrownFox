@@ -34,6 +34,14 @@ export interface AskedConsent {
   answer: Promise<ConsentAnswer>;
 }
 
+/** A step that may wait for consent, while it runs. */
+export interface RunningStep {
+  /** The id of the Session that runs it. */
+  session: string | undefined;
+  /** Its Session ended or the user pressed Stop since it began: it may neither wait nor run again. */
+  over: boolean;
+}
+
 /** A Session's wait on a pending request, which `settle` ends. */
 interface Wait {
   asked: AskedConsent;
@@ -49,7 +57,7 @@ interface Pending {
   /** The live Sessions that asked, by id: their Apps. */
   sessions: Map<string, string>;
   /** What the steps of each Session wait on, by its id, until it is answered. */
-  waits: Map<string, Wait>;
+  waiting: Map<string, Wait>;
 }
 
 /**
@@ -85,6 +93,7 @@ export class Consent {
   private waits = true;
   /** By `pendingKey`: one request per Site and level. */
   private readonly pending = new Map<string, Pending>();
+  private readonly steps = new Set<RunningStep>();
   private readonly loaded: Promise<void>;
 
   constructor(
@@ -128,6 +137,8 @@ export class Consent {
   async setWaits(on: boolean): Promise<void> {
     await this.loaded;
     this.waits = on;
+    // A step that waits fails now, too.
+    if (!on) this.askAgain();
     await this.save();
     await this.changed();
   }
@@ -153,23 +164,37 @@ export class Consent {
     // The user may have blocked the Site since the policy refused the call.
     if (this.blocked.includes(site)) return undefined;
     const key = pendingKey(site, level);
-    const pending = this.pending.get(key) ?? { site, level, apps: new Set(), sessions: new Map(), waits: new Map() };
+    const pending = this.pending.get(key) ?? { site, level, apps: new Set(), sessions: new Map(), waiting: new Map() };
     pending.apps.add(session.app);
     pending.sessions.set(session.id, session.app);
     this.pending.set(key, pending);
     // Made before the popup hears of the request, so that no answer is missed.
-    const wait = pending.waits.get(session.id) ?? newWait(site, level);
-    pending.waits.set(session.id, wait);
+    const wait = pending.waiting.get(session.id) ?? newWait(site, level);
+    pending.waiting.set(session.id, wait);
     await this.changed();
     return wait.asked;
   }
 
-  /**
-   * End every wait: "over" when the user pressed Stop, "changed" when the policy
-   * would now refuse for another reason. The requests stay, for the user to answer.
-   */
-  endWaits(answer: "over" | "changed"): void {
-    for (const pending of this.pending.values()) settleWaits(pending, answer);
+  /** A step of the Session begins: until `endStep`, its `over` says whether it may still wait and run again. */
+  beginStep(session: string | undefined): RunningStep {
+    const step = { session, over: false };
+    this.steps.add(step);
+    return step;
+  }
+
+  endStep(step: RunningStep): void {
+    this.steps.delete(step);
+  }
+
+  /** The user pressed Stop: no step that runs now waits or runs again. Requests stay, for the user to answer. */
+  endSteps(): void {
+    for (const step of this.steps) step.over = true;
+    for (const pending of this.pending.values()) settleWaits(pending, "over");
+  }
+
+  /** Have every step that waits ask the policy again: it may now refuse for another reason. Requests stay. */
+  askAgain(): void {
+    for (const pending of this.pending.values()) settleWaits(pending, "changed");
   }
 
   /** The request is answered, or can't be any more: take it away, and tell the steps that wait on it. */
@@ -182,11 +207,11 @@ export class Consent {
   async allowRead(site: string): Promise<void> {
     await this.loaded;
     // A request shown before the user blocked its Site can never be allowed.
-    const grant = !this.blocked.includes(site) && !this.grants.some((g) => g.site === site && g.level === "read");
-    if (grant) this.grants.push({ site, level: "read" });
+    const isNew = !this.blocked.includes(site) && !this.grants.some((g) => g.site === site && g.level === "read");
+    if (isNew) this.grants.push({ site, level: "read" });
     // After the grant, which a step that waits then finds.
     this.drop(pendingKey(site, "read"), "changed");
-    if (grant) await this.save();
+    if (isNew) await this.save();
     await this.changed();
   }
 
@@ -260,6 +285,7 @@ export class Consent {
    * Interact requests are dropped once no live Session is waiting on them.
    */
   async endSession(id: string): Promise<void> {
+    for (const step of this.steps) if (step.session === id) step.over = true;
     await this.loaded;
     const before = this.grants.length;
     this.grants = this.grants.filter((g) => !(g.level === "interact" && g.session?.id === id));
@@ -276,6 +302,7 @@ export class Consent {
 
   /** Every Session has ended, as when the Daemon's link drops. */
   async endAllSessions(): Promise<void> {
+    for (const step of this.steps) step.over = true;
     await this.loaded;
     const before = this.grants.length;
     const waited = [...this.pending.values()].some((p) => p.sessions.size > 0);
@@ -299,9 +326,10 @@ export class Consent {
     const { site } = typed;
     if (!this.blocked.includes(site)) this.blocked.push(site);
     this.grants = this.grants.filter((g) => g.site !== site);
-    // A step that waits asks the policy again, which says that the Site is blocked.
     this.drop(pendingKey(site, "read"), "changed");
     this.drop(pendingKey(site, "interact"), "changed");
+    // A step may wait for the consent of a frame on one of the Site's pages: it is refused now, too.
+    this.askAgain();
     await this.save();
     await this.changed();
     return { ok: true, site };
@@ -381,10 +409,10 @@ function newWait(site: string, level: ConsentLevel): Wait {
 
 /** Tell the steps of the Session `id` that wait on the request what became of it. Its next request waits afresh. */
 function settleWait(pending: Pending, id: string, answer: ConsentAnswer): void {
-  pending.waits.get(id)?.settle(answer);
-  pending.waits.delete(id);
+  pending.waiting.get(id)?.settle(answer);
+  pending.waiting.delete(id);
 }
 
 function settleWaits(pending: Pending, answer: ConsentAnswer): void {
-  for (const id of [...pending.waits.keys()]) settleWait(pending, id, answer);
+  for (const id of [...pending.waiting.keys()]) settleWait(pending, id, answer);
 }

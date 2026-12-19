@@ -150,15 +150,72 @@ describe("a step without consent", () => {
     expect(ran).toEqual([]);
   });
 
-  it("never runs once its wait is over, whatever the user then allows", async () => {
+  it.each<[string, () => unknown]>([
+    ["Stop, even if the user then resumes", () => consent.endSteps()],
+    ["the end of its Session", () => consent.endSession(SESSION.id)],
+    ["a lost link", () => consent.endAllSessions()],
+  ])("never runs after %s, whatever the user then allows", async (_, end) => {
     const step = start();
     await pass(1_000);
-    consent.endWaits("over");
+    await end();
     await pass(0);
     expect(step.error).toMatchObject({ code: "NO_CONSENT" });
     await consent.allowRead("qbf.test");
     await pass(1_000);
     expect(ran).toEqual([]);
+  });
+
+  it("doesn't start to wait if its Session ended while it was still working", async () => {
+    let refuse!: () => void;
+    const working = new Promise<void>((resolve) => (refuse = resolve));
+    const step = start(undefined, "page.wait", async (params) => {
+      await working;
+      return read(params);
+    });
+    await pass(0);
+    await consent.endSession(SESSION.id);
+    refuse();
+    await pass(0);
+    expect(step.error).toMatchObject({ code: "NO_CONSENT" });
+    await consent.allowRead("qbf.test");
+    await pass(1_000);
+    expect(ran).toEqual([]);
+  });
+
+  it("goes on waiting when another Session ends", async () => {
+    const step = start();
+    await pass(1_000);
+    await consent.endSession("s-other");
+    await pass(0);
+    expect(step).toEqual({});
+  });
+
+  it("fails at once when the user turns waiting off meanwhile", async () => {
+    const step = start();
+    await pass(1_000);
+    await consent.setWaits(false);
+    await pass(0);
+    expect(step.error).toMatchObject({ code: "NO_CONSENT" });
+  });
+
+  it("ends its wait for a frame's Site when the user blocks the page's", async () => {
+    const step = start(undefined, "page.text", async () => {
+      const decision = decide(await consent.state(), {
+        action: "read-frame",
+        session: { id: SESSION.id },
+        tab: { id: TAB, url: page.url()! },
+        frame: { url: "https://pay.test/" },
+      });
+      if (decision.allow) return "read";
+      const asked = decision.code === ErrorCodes.noConsent ? await consent.request(decision.site!, decision.level!, SESSION) : undefined;
+      throw asked ? new NoConsentError(decision.message, asked, page.url()!) : new RpcError(decision.code, decision.message);
+    });
+    await consent.allowRead("qbf.test");
+    await pass(1_000);
+    expect((await consent.view()).pending).toMatchObject([{ site: "pay.test" }]);
+    await consent.block("qbf.test");
+    await pass(0);
+    expect(step.error).toMatchObject({ code: "BLOCKED" });
   });
 
   it("fails at once for any other reason, and for a method that can't be run again", async () => {

@@ -780,7 +780,7 @@ export class AgentTabs {
    * until the page's visible text holds some text, or until a target names a
    * visible element, looking again every little while, and fails with
    * TIMEOUT after its limit. Each look asks the policy afresh, so a revoked
-   * consent ends the wait at once; so does Stop. Frames count, each under its
+   * consent ends the looking at once, and the user is asked; Stop ends it too. Frames count, each under its
    * own Site's Read consent, as for `find`.
    */
   async wait(params: WaitParams): Promise<WaitResult> {
@@ -984,7 +984,7 @@ export class AgentTabs {
    * Asks with `attempt` until its answer is not a failure that time may cure:
    * the element hidden, disabled or covered, or nothing matching yet. Gives up
    * with the last answer after ACTIONABLE_WAIT_MS. Each attempt checks the
-   * policy afresh, so Stop or a revoked consent ends the wait at once.
+   * policy afresh, so Stop or a revoked consent ends these tries at once.
    */
   private async untilActionable<T>(attempt: () => Promise<PageAnswer<T>>): Promise<{ answer: PageAnswer<T>; waitedMs: number }> {
     const started = Date.now();

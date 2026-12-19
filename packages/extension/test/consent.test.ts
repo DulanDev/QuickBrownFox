@@ -280,7 +280,7 @@ describe("what a waiting step learns of its request", () => {
   it.each<[string, () => Promise<unknown>]>([
     ["its Session ends", () => consent.endSession(A.id)],
     ["the link is lost", () => consent.endAllSessions()],
-    ["the user presses Stop", async () => consent.endWaits("over")],
+    ["the user presses Stop", async () => consent.endSteps()],
   ])("is over once %s", async (_, end) => {
     const read = await asked("qbf.test", "read");
     const interact = await asked("qbf.test", "interact");
@@ -291,7 +291,7 @@ describe("what a waiting step learns of its request", () => {
 
   it("keeps a request whose wait is over for the user to answer, and a later step waits on it afresh", async () => {
     await asked();
-    consent.endWaits("over");
+    consent.endSteps();
     expect((await consent.view()).pending).toHaveLength(1);
     const again = await asked();
     await settled();

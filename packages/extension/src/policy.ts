@@ -248,7 +248,7 @@ function requireConsent(
     g.site === site &&
     (g.level === "interact" ? g.session === undefined || (session?.id !== undefined && g.session.id === session.id) : level === "read");
   if (state.grants.some(covers)) return ALLOW;
-  const name = level === "read" ? "Read" : "Interact";
+  const name = levelName(level);
   return {
     allow: false,
     code: ErrorCodes.noConsent,
@@ -260,6 +260,9 @@ function requireConsent(
       `in the Firefox toolbar and choose Allow ${name} for ${site}. Then try again.`,
   };
 }
+
+/** A consent level, as messages name it. */
+export const levelName = (level: ConsentLevel): string => (level === "read" ? "Read" : "Interact");
 
 /** A refusal if QuickBrownFox never opens `url`, or the user has blocked its Site. */
 function refusePage(state: PolicyState, url: string): Decision | undefined {

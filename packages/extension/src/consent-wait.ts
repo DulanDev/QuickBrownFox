@@ -4,9 +4,9 @@
  * limit, and then runs again from its start. So the policy decides afresh, on
  * the page the tab shows by then: a wait never widens what a step may do.
  */
-import { CONSENT_WAIT_MS, ErrorCodes, RpcError, WAITS_FOR_CONSENT, workLimit, type ConsentWaitParams, type RpcHandler } from "@quickbrownfox/protocol";
+import { CONSENT_WAIT_MS, ErrorCodes, RpcError, WAITS_FOR_CONSENT, workLimit, type ConsentWaitParams, type RpcHandler, type SessionRef } from "@quickbrownfox/protocol";
 import type { AskedConsent, Consent, ConsentAnswer } from "./consent.ts";
-import { siteOf } from "./policy.ts";
+import { levelName, siteOf } from "./policy.ts";
 
 /** A refusal for want of consent that the user has been asked for. */
 export class NoConsentError extends RpcError {
@@ -31,20 +31,27 @@ export function waitingForConsent(
   runsAgain: (params: unknown) => Promise<void>,
 ): RpcHandler {
   if (!WAITS_FOR_CONSENT.has(method)) return handler;
-  return async (params: ConsentWaitParams & { tabId?: unknown }) => {
+  return async (params: ConsentWaitParams & { session?: Partial<SessionRef>; tabId?: unknown }) => {
     const deadline = Date.now() + waitMs(params);
-    for (;;) {
-      try {
-        return await withinWorkLimit(method, async () => handler(params));
-      } catch (error) {
-        if (!(error instanceof NoConsentError)) throw error;
-        const left = deadline - Date.now();
-        if (left <= 0 || !(await consent.stepsWait())) throw error;
-        const answer = await answerTo(error, params.tabId, left);
-        if (answer === "denied") throw deniedError(error.asked);
-        if (answer !== "changed") throw error;
+    const step = consent.beginStep(params.session?.id);
+    try {
+      for (;;) {
+        try {
+          return await withinWorkLimit(method, async () => handler(params));
+        } catch (error) {
+          if (!(error instanceof NoConsentError)) throw error;
+          const msLeft = deadline - Date.now();
+          if (msLeft <= 0 || !(await consent.stepsWait()) || step.over) throw error;
+          const answer = await answerTo(error, params.tabId, msLeft);
+          if (answer === "denied") throw deniedError(error.asked);
+          if (answer !== "changed") throw error;
+          await runsAgain(params);
+          // Its Session may have ended, or the user pressed Stop, since the answer.
+          if (step.over) throw error;
+        }
       }
-      await runsAgain(params);
+    } finally {
+      consent.endStep(step);
     }
   };
 }
@@ -61,12 +68,12 @@ function waitMs({ consentWaitMs }: ConsentWaitParams): number {
 async function answerTo({ asked, pageUrl }: NoConsentError, tabId: unknown, ms: number): Promise<ConsentAnswer | undefined> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<undefined>((resolve) => (timer = setTimeout(() => resolve(undefined), ms)));
-  const left = typeof tabId === "number" ? siteLeft(tabId, siteOf(pageUrl)) : undefined;
+  const move = typeof tabId === "number" ? siteLeft(tabId, siteOf(pageUrl)) : undefined;
   try {
-    return await Promise.race([asked.answer, late, ...(left ? [left.done] : [])]);
+    return await Promise.race([asked.answer, late, ...(move ? [move.done] : [])]);
   } finally {
     clearTimeout(timer);
-    left?.stop();
+    move?.stop();
   }
 }
 
@@ -112,10 +119,9 @@ async function withinWorkLimit(method: string, run: () => Promise<unknown>): Pro
 }
 
 function deniedError({ site, level }: AskedConsent): RpcError {
-  const name = level === "read" ? "Read" : "Interact";
   return new RpcError(
     ErrorCodes.denied,
-    `the user said no to ${name} consent for ${site}: they pressed Deny in the QuickBrownFox popup. ` +
+    `the user said no to ${levelName(level)} consent for ${site}: they pressed Deny in the QuickBrownFox popup. ` +
       "Don't ask them again and don't retry, unless they tell you to.",
   );
 }

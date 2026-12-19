@@ -115,6 +115,26 @@ describe("a step without consent waits for the user", () => {
     expect((await audited(firefox, "get text"))[0]).toBe("get text · other.test · ok");
   });
 
+  it("waits for the consent of the Site of the frame an action is in, too", async () => {
+    const { app, firefox, harness } = await waitingApp();
+    const first = app.browser(`click ${COUNT}`);
+    await (await requested(firefox, /asks to interact with qbf\.test/)).click("Allow Interact always for qbf.test");
+    expect((await first).isError).toBe(false);
+    // Read consent for the frame's Site, so that its button has a Ref.
+    const reading = app.browser(`goto ${harness.siteUrl("other.test", "/text/article.html")}\nget text`);
+    await (await requested(firefox, /asks to read other\.test/)).click("Allow Read for other.test");
+    await reading;
+    const { text } = await app.browser(`goto ${harness.siteUrl("qbf.test", "/click/page.html")}\nsnapshot`);
+    const [, ref] = /iframe "Other site"[\s\S]*?button [^\n]*\[(?:ref=)?(f\d+e\d+)\]/.exec(text) ?? [];
+    expect(ref, text).toBeDefined();
+
+    const running = app.browser(`click ${ref}`);
+    await (await requested(firefox, /asks to interact with other\.test/)).click("Allow Interact this session for other.test");
+
+    const reply = await running;
+    expect(reply.isError, reply.text).toBe(false);
+  });
+
   it("fails after the limit, within the time an App gives a call, and the request stays", async () => {
     const { app, firefox } = await waitingApp();
     const started = Date.now();

@@ -487,11 +487,11 @@ const ACTION_CHECKS =
 const ACTION_RULES =
   "Works only in this Session's own agent tabs (the ones goto opened): a tab the user opened can be read\n" +
   "but never acted on. Needs the user's Interact consent for the page's Site, which Read consent and\n" +
-  "Read any site do not give. Without it the step fails at once and says what to ask the user; they\n" +
-  "allow it in the QuickBrownFox popup for this session or always. An element in a frame from another\n" +
-  "Site needs that Site's own Interact consent. The target must name exactly one element, and may be\n" +
-  "in a frame or a shadow root. The events are synthetic: a page that insists on trusted input may\n" +
-  "ignore them.";
+  "Read any site do not give. Without it the step waits a while for the user to allow it in the\n" +
+  "QuickBrownFox popup, for this session or always. If they don't, it fails and says what to ask them.\n" +
+  "An element in a frame from another Site needs that Site's own Interact consent. The target must\n" +
+  "name exactly one element, and may be in a frame or a shadow root. The events are synthetic: a page\n" +
+  "that insists on trusted input may ignore them.";
 
 /** A command that does a pointer action on one element: `click`, `dblclick` or `hover`. */
 const pointerAction = (name: "click" | "dblclick" | "hover", method: string, summary: string, what: string): CommandSpec => ({
@@ -788,8 +788,8 @@ const scroll: CommandSpec = {
     BACKGROUND_TABS_HELP +
     "\n\nScrolling acts on the page: it works only in this Session's own agent tabs, and needs the user's\n" +
     "Interact consent for the page's Site, which Read consent and Read any site do not give. Without it\n" +
-    "the step fails at once and says what to ask the user. A target must name exactly one element, and\n" +
-    "waits up to 3 s for it to show.\n\n" +
+    "the step waits a while for the user to allow it. If they don't, it fails and says what to ask them.\n" +
+    "A target must name exactly one element, and waits up to 3 s for it to show.\n\n" +
     SEE_TARGETS,
   args: [{ name: "down|up|target", required: true }, { name: "down|up|pixels" }, { name: "pixels" }],
   check({ args }) {

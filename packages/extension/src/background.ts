@@ -37,7 +37,7 @@ const stop = new Stop(
     if (!stopped) return;
     // Stop halts every Session: no capture goes on while it lasts, and no step that waits for the user runs after Resume.
     network.stopAll();
-    consent.endWaits("over");
+    consent.endSteps();
   },
   // After the save, so that an open popup doesn't say "Stopped" while closing Firefox could still undo it.
   (stopped) => notifyPopup({ type: "stop-changed", stopped }),
@@ -65,7 +65,7 @@ watchDataConsent((given) => {
   if (!given) {
     network.stopAll();
     // A step that waits for the user asks again, and is refused for want of data consent.
-    consent.endWaits("changed");
+    consent.askAgain();
   }
   notifyPopup({ type: "data-consent-changed", given });
 });

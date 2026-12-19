@@ -13,7 +13,7 @@ The extension waits, not the Daemon. A Daemon that repeated the call would ask a
 
 After an answer the step runs again from its start. Data consent, Stop, the policy and the target are all looked at afresh, on the page the tab shows by then, so the wait widens nothing. If the page has moved to another Site, that Site's own consent counts, and the step is logged under that Site. The tab moving to another Site, or closing, ends the wait by itself.
 
-Running again is safe only because a step asks the policy before it changes anything. A method that could fail for want of consent after it has acted must stay out of `WAITS_FOR_CONSENT`, as `goto`, `back`, `forward` and `reload` do.
+Running again is safe only because a step asks the policy before it acts. One thing may come first: telling the frame that had focus that it loses it. The next run doesn't repeat that. A method that could fail for want of consent after it has acted must stay out of `WAITS_FOR_CONSENT`, as `goto`, `back`, `forward` and `reload` do.
 
 ## Frames
 
@@ -21,7 +21,7 @@ A step that fails for want of a frame's consent (ADR 0006) waits as for a page's
 
 ## Limits
 
-All the steps of one `browser` call share one limit: 45 s after the call began. Some Apps are said to give up on a tool call after about 60 s, and the MCP SDK's own default is 60 s. Counting from the start of the call also covers the time its other steps took.
+All the steps of one `browser` call share one limit: 45 s after the call began. Some Apps are said to give up on a tool call after about 60 s, and the MCP SDK's own default is 60 s. Counting from the start of the call also covers the time its other steps took. What runs after a late answer still has its own limits, so such a call can pass 60 s, as any long call could before.
 
 The Daemon sends what is left of that time with each step, and the extension never waits longer than 45 s, whatever it is sent. A Daemon from before 0.3 sends nothing, so its steps fail at once with the old message. It would otherwise time out after 30 s and tell the agent nothing useful.
 
@@ -29,7 +29,7 @@ The Daemon's timeouts grew by the wait. The extension therefore keeps to each me
 
 ## Unattended runs
 
-Waiting helps nobody when the user is away, so the popup can turn it off. It is on at first. As with consent, only the popup changes it: nothing an agent or the Daemon sends can.
+Waiting helps nobody when the user is away, so the popup can turn it off. It is on at first. Turning it off also fails the steps that wait then. As with consent, only the popup changes it: nothing an agent or the Daemon sends can.
 
 ## Considered options
 
