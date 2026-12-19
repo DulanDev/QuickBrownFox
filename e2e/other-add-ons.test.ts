@@ -5,7 +5,7 @@
  * its menu.
  */
 import { afterEach, describe, expect, it } from "vitest";
-import { pairThroughPopup, startHarness, type App, type Harness } from "./harness.ts";
+import { pairThroughPopup, startHarness, type App, type Firefox, type Harness } from "./harness.ts";
 
 let harness: Harness | undefined;
 afterEach(async () => {
@@ -15,9 +15,21 @@ afterEach(async () => {
 
 const SIGN_IN = "getByRole('button', {name: 'Sign in'})";
 const ACCOUNT = "vault-user@example.com";
+const FILL = `getByRole('button', {name: 'Fill ${ACCOUNT}'})`;
+/** The account's button, as a Snapshot or `find` shows it. */
+const FILL_LINE = /^- button "Fill vault-user@example\.com" \[ref=e\d+\]$/m;
 
-/** A paired App with Interact consent for qbf.test, next to the password menu add-on, and a way to open the login page with a kind of menu. */
-async function besidePasswordMenu(): Promise<{ app: App; openLogin(menu: "closed" | "open" | "plain" | "frame"): Promise<void> }> {
+type Menu = "closed" | "open" | "plain" | "frame";
+
+/** A paired App with Interact consent for qbf.test, next to the password menu add-on. */
+async function besidePasswordMenu(): Promise<{
+  app: App;
+  firefox: Firefox;
+  /** The login page, with this kind of menu on it. */
+  loginUrl(menu: Menu): string;
+  /** Open the login page in the agent tab, and wait for the add-on's menu. */
+  openLogin(menu: Menu): Promise<void>;
+}> {
   harness = await startHarness();
   const { siteUrl } = harness;
   const firefox = await harness.launchFirefox();
@@ -30,10 +42,13 @@ async function besidePasswordMenu(): Promise<{ app: App; openLogin(menu: "closed
   await popup.waitForText(/Test App asks to interact with qbf\.test/);
   await popup.click("Allow Interact always for qbf.test");
   await popup.waitForText(/Sites agents may act on\n+qbf\.test/i);
+  const loginUrl = (menu: Menu) => siteUrl("qbf.test", `/add-ons/login.html?menu=${menu}`);
   return {
     app,
+    firefox,
+    loginUrl,
     async openLogin(menu) {
-      await app.browser(`goto ${siteUrl("qbf.test", `/add-ons/login.html?menu=${menu}`)}`);
+      await app.browser(`goto ${loginUrl(menu)}`);
       // The add-on adds its menu once the page is parsed.
       await app.waitForBrowser("get count '#vault-menu'", (reply) => reply.text.endsWith("\n1"));
     },
@@ -53,7 +68,7 @@ describe("another add-on's menu in the page", () => {
     expect(reads.text).toMatch(/nothing found\n✓ get count .*\n0$/);
     for (const reply of [snapshot, reads]) expect(reply.text).not.toMatch(/Saved for this site|- button "Fill/);
 
-    const click = await app.browser(`click getByRole('button', {name: 'Fill ${ACCOUNT}'})`);
+    const click = await app.browser(`click ${FILL}`);
     expect(click.isError).toBe(true);
     expect(click.text).toContain("nothing matches");
   });
@@ -69,14 +84,40 @@ describe("another add-on's menu in the page", () => {
     }
   });
 
-  // A limit, not a goal: Firefox keeps no record of which script made an element or an open root.
-  it("reads as the page's own, when it is plain elements or an open shadow root", async () => {
+  // Decided in ADR 0010: nothing is held back, as Firefox can't say which elements another add-on made.
+  it("reads and clicks as the page's own, in a closed or open shadow root or as plain elements", async () => {
     const { app, openLogin } = await besidePasswordMenu();
-    for (const menu of ["plain", "open"] as const) {
+    for (const menu of ["closed", "open", "plain"] as const) {
       await openLogin(menu);
       const snapshot = await app.browser("snapshot");
       expect(snapshot.text, menu).toContain("- paragraph: Saved for this site");
-      expect(snapshot.text, menu).toContain(`- button "Fill ${ACCOUNT}"`);
+      expect(snapshot.text, menu).toMatch(FILL_LINE);
+      expect((await app.browser(`find ${ACCOUNT}`)).text, menu).toMatch(FILL_LINE);
+      expect((await app.browser("get text")).text, menu).toContain(`Fill ${ACCOUNT}`);
+      expect((await app.browser(`get count getByText('${ACCOUNT}')`)).text, menu).toMatch(/\n1$/);
+
+      // The page's own closed shadow root is read beside it.
+      expect(snapshot.text, menu).toContain('- button "Forgot password"');
+
+      const click = await app.browser(`click ${FILL}\nget value #user`);
+      expect(click, menu).toEqual({ isError: false, text: `✓ click ${FILL}\n✓ get value #user\n${ACCOUNT}` });
     }
+  });
+
+  it("is read in the user's own tab too, but never clicked there", async () => {
+    const { app, firefox, loginUrl } = await besidePasswordMenu();
+    await firefox.openTab(loginUrl("closed"));
+    const list = await app.browser("tab list");
+    const id = /^[* ]*tab (\S+) \(in front\): Login/m.exec(list.text)?.[1];
+    expect(id, list.text).toBeDefined();
+
+    await app.browser(`tab select ${id}`);
+    const snapshot = await app.waitForBrowser("snapshot", (reply) => FILL_LINE.test(reply.text));
+    expect(snapshot.isError).toBe(false);
+
+    const click = await app.browser(`click ${FILL}`);
+    expect(click.isError).toBe(true);
+    expect(click.text).toContain("this tab is not one of this Session's agent tabs");
+    expect((await app.browser("get value #user")).text).toBe("✓ get value #user\n(empty)");
   });
 });
