@@ -1,9 +1,10 @@
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { writeFile } from "node:fs/promises";
+import { rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:net";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { WebSocket } from "ws";
 import {
   allowSharingAgain,
   freePort,
@@ -30,6 +31,45 @@ async function holdPort(port: number): Promise<void> {
     server.listen(port, "127.0.0.1", resolve);
   });
 }
+
+/** Connect to the port as the extension does, trying again until something listens there. */
+async function connectAsExtension(port: number): Promise<WebSocket> {
+  for (;;) {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}`, { origin: "moz-extension://test" });
+    const opened = await Promise.race([once(ws, "open").then(() => true), once(ws, "error").then(() => false)]).catch(() => false);
+    if (opened) return ws;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
+describe("the extension connects while the Daemon is still starting", () => {
+  it("gets an answer, however early it connects", async () => {
+    harness = await startHarness();
+    // A named pipe in place of the Pairing file: the Daemon can't finish starting until the test writes to it.
+    const pairing = join(harness.home, "pairing.json");
+    execFileSync("mkfifo", [pairing]);
+    const app = harness.connectApp("Test App");
+
+    const connecting = connectAsExtension(harness.extensionPort);
+    await Promise.race([connecting, new Promise((resolve) => setTimeout(resolve, 2_000))]);
+    await writeFile(pairing, "{}");
+    // The Daemon looks at the file again when an extension connects, and would wait on the pipe once more.
+    await rm(pairing);
+    const extension = await connecting;
+    try {
+      extension.send(JSON.stringify({ type: "hello", profileId: "test-profile", nonce: "00".repeat(16), hasKey: false }));
+
+      const answer = await Promise.race([
+        once(extension, "message").then(([data]) => JSON.parse(String(data)) as unknown),
+        new Promise((resolve) => setTimeout(() => resolve("no answer"), 3_000)),
+      ]);
+      expect(answer).toMatchObject({ type: "welcome" });
+    } finally {
+      extension.terminate();
+      await app.catch(() => {});
+    }
+  });
+});
 
 describe("the Daemon's port is in use by another program", () => {
   it("tells the App which port, and both places to change it, without waiting for a timeout", async () => {
