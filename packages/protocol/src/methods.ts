@@ -615,6 +615,8 @@ export const ErrorCodes = {
   tabClosed: "TAB_CLOSED",
   /** The user has not given the consent this needs for the page's Site. */
   noConsent: "NO_CONSENT",
+  /** The user pressed Deny while the step waited for their consent. */
+  denied: "DENIED",
   /** The user has blocked the page's Site: consent for it can never be granted. */
   blocked: "BLOCKED",
   /** The page failed to load. */
@@ -670,8 +672,59 @@ export const PAGE_LOAD_TIMEOUT_MS = 30_000;
 /** How long an action waits for a navigation it started to load before it says the page is still loading. */
 export const ACTION_LOAD_WAIT_MS = 10_000;
 
-/** Per-method timeouts; anything not listed uses the 30 s default. */
-export const METHOD_TIMEOUTS: Record<string, number> = {
+/**
+ * How long a step waits for the user to answer a consent request (ADR 0011).
+ * Counted from when the `browser` call began, so that all its steps' waits end
+ * by then: some Apps give up on a tool call after 60 s.
+ */
+export const CONSENT_WAIT_MS = 45_000;
+
+/**
+ * The methods that wait for the user when they lack consent. Each asks the
+ * policy before it changes anything, so it can be run again from its start
+ * once the user has answered. `navigate` and `history` need no consent for a
+ * Site, and may fail only after the page has moved: they never wait.
+ */
+export const WAITS_FOR_CONSENT: ReadonlySet<string> = new Set([
+  ExtensionMethods.tabInfo,
+  ExtensionMethods.text,
+  ExtensionMethods.links,
+  ExtensionMethods.value,
+  ExtensionMethods.count,
+  ExtensionMethods.snapshot,
+  ExtensionMethods.find,
+  ExtensionMethods.click,
+  ExtensionMethods.dblclick,
+  ExtensionMethods.hover,
+  ExtensionMethods.drag,
+  ExtensionMethods.select,
+  ExtensionMethods.check,
+  ExtensionMethods.scroll,
+  ExtensionMethods.wait,
+  ExtensionMethods.fill,
+  ExtensionMethods.type,
+  ExtensionMethods.press,
+  ExtensionMethods.download,
+  ExtensionMethods.upload,
+  ExtensionMethods.screenshot,
+  ExtensionMethods.requests,
+  ExtensionMethods.dialog,
+  ExtensionMethods.evaluate,
+  ExtensionMethods.console,
+]);
+
+/** What the params of a WAITS_FOR_CONSENT method also hold. */
+export interface ConsentWaitParams {
+  /**
+   * How long the step may wait for the user, at most CONSENT_WAIT_MS. Without
+   * it the step fails at once: a Daemon older than 0.3 sends none, and would
+   * time out before the wait is over.
+   */
+  consentWaitMs?: number;
+}
+
+/** How long each method may work, without any wait for the user; anything not listed has the 30 s default. */
+const WORK_LIMITS: Record<string, number> = {
   [ExtensionMethods.ping]: 5_000,
   // Longer than the extension's own wait, so its clearer error arrives first.
   [ExtensionMethods.navigate]: PAGE_LOAD_TIMEOUT_MS + 5_000,
@@ -697,6 +750,19 @@ export const METHOD_TIMEOUTS: Record<string, number> = {
   [ExtensionMethods.screenshot]: DEFAULT_TIMEOUT_MS * 2,
   // Waiting for the page to be ready, then for the script's promise, so the extension's clearer TIMEOUT arrives first.
   [ExtensionMethods.evaluate]: DEFAULT_TIMEOUT_MS + MAX_EVAL_WAIT_MS,
+};
+
+/** How long `method` may work, without any wait for the user. */
+export const workLimit = (method: string): number => WORK_LIMITS[method] ?? DEFAULT_TIMEOUT_MS;
+
+/**
+ * Per-method timeouts of the Daemon's calls; anything not listed uses the 30 s
+ * default. A method that waits for the user keeps its whole work limit after
+ * the wait, and a little more, so that the extension's clearer error arrives first.
+ */
+export const METHOD_TIMEOUTS: Record<string, number> = {
+  ...WORK_LIMITS,
+  ...Object.fromEntries([...WAITS_FOR_CONSENT].map((method) => [method, CONSENT_WAIT_MS + workLimit(method) + 5_000])),
 };
 
 /**

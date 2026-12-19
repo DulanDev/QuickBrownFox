@@ -35,7 +35,7 @@ async function allowRead(app: App, firefox: Firefox, site: string): Promise<void
 }
 
 describe("Read consent", () => {
-  it("fails get text at once without consent, naming the Site, and shows the request on the badge", async () => {
+  it("fails get text at once without consent when steps don't wait, naming the Site, and shows the request on the badge", async () => {
     const { app, firefox, harness } = await pairedApp();
     await app.browser(`goto ${harness.siteUrl("www.qbf.test", "/text/article.html")}`);
     expect(await firefox.badgeText()).toBe("");

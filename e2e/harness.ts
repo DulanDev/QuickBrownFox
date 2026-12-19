@@ -516,8 +516,17 @@ function mcpApp(client: Client): App {
   };
 }
 
+export interface PairOptions {
+  /**
+   * Leave a step without consent waiting for the user, as it does unless they turn that off.
+   * Without this the harness turns it off in the popup, as a user who leaves agents alone
+   * does: most tests ask for consent with a step that fails, and only then answer.
+   */
+  stepsWait?: boolean;
+}
+
 /** Pair the way a user does: take the code from the agent's error and type it into the popup. */
-export async function pairThroughPopup(app: App, firefox: Firefox): Promise<void> {
+export async function pairThroughPopup(app: App, firefox: Firefox, { stepsWait = false }: PairOptions = {}): Promise<void> {
   const code = await pairingCode(app);
   const popup = await firefox.openPopup();
   // Firefox asks once: after an un-pair it still has the user's answer.
@@ -525,7 +534,12 @@ export async function pairThroughPopup(app: App, firefox: Firefox): Promise<void
   await popup.fill("Pairing code", code);
   await popup.click("Pair");
   if (asks) await firefox.answerDataPrompt(true);
-  await (await firefox.openPopup()).waitForText(/^Paired\. AI apps/m);
+  const paired = await firefox.openPopup();
+  const text = await paired.waitForText(/^Paired\. AI apps/m);
+  // A Firefox paired before keeps the setting.
+  if (stepsWait || !/^Don't wait$/m.test(text)) return;
+  await paired.click("Don't wait");
+  await paired.waitForText(/^Wait for me$/m);
 }
 
 /**

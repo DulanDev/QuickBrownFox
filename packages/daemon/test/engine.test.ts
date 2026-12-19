@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ExtensionMethods, type RpcPeer } from "@quickbrownfox/protocol";
 import { createRegistry, type CommandSpec } from "../src/commands.ts";
 import { Session } from "../src/session.ts";
 import { BROWSER_TOOL, callTool, MAX_CALL_IMAGES, MAX_OUTPUT_CHARS, type EngineOptions } from "../src/engine.ts";
@@ -330,5 +331,36 @@ describe("output caps", () => {
     const reply = await browser("big 2000");
     expect(reply.text.length).toBeLessThanOrEqual(MAX_OUTPUT_CHARS);
     expect(reply.text).toMatch(/output cut at 25,000 characters/);
+  });
+});
+
+describe("waiting for the user's consent", () => {
+  it("tells the extension how long the call can still wait, so that all its steps' waits share one limit", async () => {
+    vi.useFakeTimers();
+    try {
+      const calls: { method: string; waitMs: unknown }[] = [];
+      const extension = {
+        call: async (method: string, params: { consentWaitMs?: number }) => {
+          calls.push({ method, waitMs: params.consentWaitMs });
+          // The first step waits 20 s, the second for longer than is left.
+          vi.setSystemTime(Date.now() + (calls.length === 1 ? 20_000 : 30_000));
+          return { text: "", cut: 0, url: "https://qbf.test/", title: "", tabId: 7 };
+        },
+      } as unknown as RpcPeer;
+      const session = new Session("Test App");
+      session.currentTab = 7;
+      const engine = { extension: () => extension, extensionPort: 1234, session, consentDeadline: Date.now() + 45_000 };
+
+      await callTool(engine, BROWSER_TOOL.name, { commands: "get text\nget text\nget text\ngoto https://qbf.test/" });
+
+      expect(calls).toEqual([
+        { method: ExtensionMethods.text, waitMs: 45_000 },
+        { method: ExtensionMethods.text, waitMs: 25_000 },
+        { method: ExtensionMethods.text, waitMs: 0 },
+        { method: ExtensionMethods.navigate, waitMs: undefined },
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -11,6 +11,7 @@ import {
 } from "@quickbrownfox/protocol";
 import { AuditLog } from "./audit.ts";
 import { Consent, READ_ANY_SITE_MODES, type ConsentView, type ReadAnySite } from "./consent.ts";
+import { waitingForConsent } from "./consent-wait.ts";
 import { DaemonLink, type LinkStatus } from "./daemon-link.ts";
 import { choosePort, daemonPort, defaultPort, resetPort, type PortResult } from "./daemon-port.ts";
 import { hasDataConsent, watchDataConsent, withDataConsent } from "./data-consent.ts";
@@ -33,8 +34,10 @@ const notifyPopup = (notice: PopupNotice) => browser.runtime.sendMessage(notice)
 const stop = new Stop(
   (stopped) => {
     void consent.showBadge();
-    // Stop halts every Session: no capture goes on while it lasts.
-    if (stopped) network.stopAll();
+    if (!stopped) return;
+    // Stop halts every Session: no capture goes on while it lasts, and no step that waits for the user runs after Resume.
+    network.stopAll();
+    consent.endSteps();
   },
   // After the save, so that an open popup doesn't say "Stopped" while closing Firefox could still undo it.
   (stopped) => notifyPopup({ type: "stop-changed", stopped }),
@@ -59,7 +62,11 @@ hooks.listen(POPUP_HOOK, (frame, event) => tabs.popupBlocked(frame, event));
 
 watchDataConsent((given) => {
   // Nothing more may be shared: what was captured goes too.
-  if (!given) network.stopAll();
+  if (!given) {
+    network.stopAll();
+    // A step that waits for the user asks again, and is refused for want of data consent.
+    consent.askAgain();
+  }
   notifyPopup({ type: "data-consent-changed", given });
 });
 
@@ -70,7 +77,11 @@ const afterSessionsEnd = () => {
   return hooks.deactivate().catch(() => {});
 };
 
-/** The agent calls: each recorded in the audit log, refused without data consent, and refused or cut short by Stop. */
+/**
+ * The agent calls: each recorded in the audit log, refused without data
+ * consent, and refused or cut short by Stop. One without consent for its Site
+ * waits for the user, inside its one audit entry, and outside the rest, which its next run goes through again.
+ */
 const agentCalls: RpcHandlers = {
   [ExtensionMethods.navigate]: (params) => tabs.navigate(params),
   [ExtensionMethods.history]: (params) => tabs.history(params),
@@ -110,7 +121,12 @@ const agentCalls: RpcHandlers = {
 };
 
 const handlers: RpcHandlers = {
-  ...Object.fromEntries(Object.entries(agentCalls).map(([method, handler]) => [method, audit.audited(method, stop.guarded(withDataConsent(dialogs.reporting(method, handler))))])),
+  ...Object.fromEntries(
+    Object.entries(agentCalls).map(([method, handler]) => {
+      const run = withDataConsent(dialogs.reporting(method, handler));
+      return [method, audit.audited(method, stop.guarded(waitingForConsent(method, run, consent, (params) => audit.runsAgain(params))))];
+    }),
+  ),
   // The Daemon's own bookkeeping: no agent makes these calls, so they are not logged.
   [ExtensionMethods.sessionEnded]: async ({ session }: SessionEndedParams) => {
     await tabs.endSession(session);
@@ -183,6 +199,9 @@ browser.runtime.onMessage.addListener((message: PopupRequest, sender) => {
     case "read-any-site":
       if (!READ_ANY_SITE_MODES.includes(message.mode as ReadAnySite)) return undefined;
       return consent.setReadAnySite(message.mode).then(() => consent.view());
+    case "set-waits":
+      if (typeof message.on !== "boolean") return undefined;
+      return consent.setWaits(message.on).then(() => consent.view());
     case "audit":
       return audit.latest(AUDIT_SHOWN);
     case "data-consent":
