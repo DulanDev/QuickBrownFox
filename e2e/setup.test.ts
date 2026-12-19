@@ -53,8 +53,9 @@ async function run(...args: string[]): Promise<Result> {
  */
 async function fakeApps(...names: (keyof typeof FAKES)[]): Promise<void> {
   for (const name of names) {
-    const path = join(bin, { opencode1: "opencode", brokenClaude: "claude" }[name as string] ?? name);
-    await writeFile(path, `#!${process.execPath}\n${FAKE_START}${FAKES[name]}`);
+    const { command, script } = FAKES[name];
+    const path = join(bin, command);
+    await writeFile(path, `#!${process.execPath}\n${FAKE_START}${script}`);
     await chmod(path, 0o755);
   }
 }
@@ -77,20 +78,33 @@ function add(path, keys, entry) {
 `;
 
 const FAKES = {
-  claude: `
+  claude: {
+    command: "claude",
+    script: `
 add(join(process.env.HOME, ".claude.json"), ["mcpServers"], { type: "stdio", command: command[0], args: command.slice(1), env: {} });
 `,
-  opencode: `
+  },
+  opencode: {
+    command: "opencode",
+    script: `
 add(join(process.env.HOME, ".config/opencode/opencode.json"), ["mcp", "servers"], { type: "local", command });
 `,
-  opencode1: `
+  },
+  opencode1: {
+    command: "opencode",
+    script: `
 if (args.includes("--global")) process.exit(1);
 add(join(process.env.HOME, ".config/opencode/opencode.json"), ["mcp"], { type: "local", command });
 `,
-  brokenClaude: `console.log("could not parse: s3cret");`,
-  copilot: `
+  },
+  slowOpencode: { command: "opencode", script: `setTimeout(() => {}, 30_000);` },
+  brokenClaude: { command: "claude", script: `console.log("could not parse: s3cret");` },
+  copilot: {
+    command: "copilot",
+    script: `
 add(join(process.env.HOME, ".copilot/mcp-config.json"), ["mcpServers"], { type: "local", command: command[0], args: command.slice(1), tools: ["*"] });
 `,
+  },
 };
 
 /** The App commands that were run, in order. */
@@ -110,11 +124,23 @@ describe("the command line", () => {
   });
 });
 
+/** A key to press once something has happened, not as the answer to a question. */
+interface LaterKey {
+  after: () => Promise<void>;
+  key: string;
+}
+
+async function until(done: () => Promise<boolean>): Promise<void> {
+  while (!(await done())) await new Promise((resolve) => setTimeout(resolve, 50));
+}
+
 /**
  * Run `setup` in a terminal, giving the next answer to each question. Python's pty module
  * makes the terminal: Node has none of its own.
  */
-async function runInTerminal(...answers: string[]): Promise<Omit<Result, "stderr">> {
+async function runInTerminal(...input: (string | LaterKey)[]): Promise<Omit<Result, "stderr">> {
+  const answers = input.filter((item) => typeof item === "string");
+  const later = input.filter((item) => typeof item !== "string");
   // Python itself is found on the real PATH. Only then does the CLI get its own.
   const script =
     "import os, pty, sys\nos.environ['PATH'] = sys.argv[1]\n" +
@@ -129,6 +155,7 @@ async function runInTerminal(...answers: string[]): Promise<Omit<Result, "stderr
     stdout += chunk;
     while (stdout.split("[y/N]").length - 1 > asked) child.stdin.write(answers[asked++] ?? "\x04");
   });
+  for (const { after, key } of later) void after().then(() => child.stdin.write(key));
   const code = await new Promise<number | null>((resolve) => child.once("close", resolve));
   expect(asked, stdout).toBe(answers.length);
   return { code, stdout: stdout.replaceAll("\r", "") };
@@ -251,6 +278,19 @@ describe("setup in a terminal", () => {
     expect(await readFile(desktopConfig(), "utf8")).toBe(OTHERS);
   });
 
+  it("stops an App's command that is still running on Ctrl-C, and starts no other", async () => {
+    await write(desktopConfig(), "{}");
+    await fakeApps("slowOpencode", "copilot");
+
+    // The Ctrl-C comes while the command runs: no question waits for it.
+    const { code, stdout } = await runInTerminal("n\n", "y\n", { after: () => until(async () => (await commandsRun()).length > 0), key: "\x03" });
+
+    expect(code).toBe(1);
+    expect(stdout).toMatch(/stopped/i);
+    expect(stdout).not.toMatch(/\nGitHub Copilot CLI\n/);
+    expect(await commandsRun()).toEqual(["opencode mcp add quickbrownfox --global -- npx -y @dulanh/quickbrownfox"]);
+  }, 20_000);
+
   it("uses each App's own command, and changes nothing the second time", async () => {
     await write(desktopConfig(), "{}");
     await mkdir(join(dirname(dirname(desktopConfig())), "Code"));
@@ -340,8 +380,25 @@ describe("setup in a terminal", () => {
     expect(await readFile(desktopConfig(), "utf8")).toBe(config);
   });
 
-  it("leaves alone a quickbrownfox entry that runs a build of the user's own", async () => {
-    const config = JSON.stringify({ mcpServers: { quickbrownfox: { command: "node", args: ["/src/cli.js"] } } });
+  it("says when the entry is there but turned off, and leaves it off", async () => {
+    const config = JSON.stringify({
+      mcp: { quickbrownfox: { type: "local", command: ["npx", "-y", "@dulanh/quickbrownfox"], enabled: false } },
+    });
+    await write(join(home, ".config/opencode/opencode.json"), config);
+    await fakeApps("opencode");
+
+    const { stdout } = await runInTerminal();
+
+    expect(stdout).toMatch(/turned off/);
+    expect(stdout).not.toContain("✓");
+    expect(await commandsRun()).toEqual([]);
+  });
+
+  it.each([
+    ["a build of the user's own", { command: "node", args: ["/src/cli.js"] }],
+    ["the Daemon instead of the MCP server", { command: "npx", args: ["-y", "@dulanh/quickbrownfox", "daemon"] }],
+  ])("leaves alone a quickbrownfox entry that runs %s", async (_, entry) => {
+    const config = JSON.stringify({ mcpServers: { quickbrownfox: entry } });
     await write(desktopConfig(), config);
 
     const { stdout } = await runInTerminal();

@@ -1,6 +1,6 @@
 /** Reads and replaces another program's config file, without ever leaving it broken. */
-import { constants } from "node:fs";
-import { access, chmod, copyFile, lstat, mkdir, open, readFile, realpath, rename, rm, stat } from "node:fs/promises";
+import { constants, type Stats } from "node:fs";
+import { access, copyFile, lstat, mkdir, open, readFile, realpath, rename, rm, stat, type FileHandle } from "node:fs/promises";
 import { dirname } from "node:path";
 
 /** The file's text, or undefined if there is no such file. Throws if it is there but can't be read. */
@@ -12,7 +12,8 @@ export async function readConfigFile(path: string): Promise<string | undefined> 
     if ((error as NodeJS.ErrnoException).code !== "ENOENT" || (await isLink(path))) throw error;
     return undefined;
   }
-  // Strict, and keeping a byte order mark: writing the text back must not change any other byte.
+  // Strict, and with any byte order mark left in, so that no byte is lost unseen. JSON allows
+  // neither, so such a file then counts as broken.
   return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
 }
 
@@ -23,21 +24,22 @@ async function isLink(path: string): Promise<boolean> {
 
 /**
  * Replace the file's text in one move, so a crash leaves either the old file or the new
- * one. A file that was there is first copied beside itself, and keeps its permissions.
+ * one. A file that was there is first copied beside itself, and keeps its permissions and owner.
  * A symlink stays: the file it points to is the one replaced. Returns the backup's path.
  */
 export async function writeConfigFile(path: string, text: string): Promise<string | undefined> {
   let target = path;
   let backup: string | undefined;
-  let mode = 0o600;
+  let old: Stats | undefined;
   try {
     target = await realpath(path);
     // A rename would replace even a file its owner made read-only.
     await access(target, constants.W_OK);
-    mode = (await stat(target)).mode & 0o777;
+    old = await stat(target);
     backup = `${target}.backup-${timestamp()}`;
     await copyFile(target, backup, constants.COPYFILE_EXCL);
-    await chmod(backup, mode);
+    const copy = await open(backup, "r");
+    await likeOld(copy, old).finally(() => copy.close());
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     await mkdir(dirname(path), { recursive: true });
@@ -48,7 +50,7 @@ export async function writeConfigFile(path: string, text: string): Promise<strin
     const file = await open(tmp, "wx", 0o600);
     try {
       await file.writeFile(text);
-      await file.chmod(mode);
+      if (old) await likeOld(file, old);
       await file.sync();
     } finally {
       await file.close();
@@ -59,6 +61,13 @@ export async function writeConfigFile(path: string, text: string): Promise<strin
     throw error;
   }
   return backup;
+}
+
+/** Give a new file the old one's owner, which differs under sudo, and its permissions. */
+async function likeOld(file: FileHandle, old: Stats): Promise<void> {
+  const { uid, gid } = await file.stat();
+  if (uid !== old.uid || gid !== old.gid) await file.chown(old.uid, old.gid);
+  await file.chmod(old.mode & 0o777);
 }
 
 /** The time as `20261219T093000123Z`: safe in a file name on every system. */

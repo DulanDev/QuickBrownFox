@@ -8,7 +8,7 @@ import { homedir } from "node:os";
 import { createInterface } from "node:readline";
 import { readConfigFile, writeConfigFile } from "./config-file.ts";
 import { addEntry, isObject, parseConfig, type JsonObject } from "./config-json.ts";
-import { ENTRY_NAME, findApps, runsQuickBrownFox, type AppCommand, type SetupApp } from "./setup-apps.ts";
+import { ENTRY_NAME, findApps, isTurnedOff, runsQuickBrownFox, type AppCommand, type SetupApp } from "./setup-apps.ts";
 
 const ADD_ON_URL = "https://addons.mozilla.org/firefox/addon/quickbrownfox-mcp/";
 const COMMAND_TIMEOUT_MS = 60_000;
@@ -52,10 +52,13 @@ async function askAboutEach(apps: SetupApp[]): Promise<boolean> {
   const prompt = openPrompt();
   try {
     for (const app of apps) {
+      if (prompt.left.aborted) return false;
       say(`\n${app.name}`);
-      say(indent(await setUp(app, prompt.confirm)));
+      const { text, failed } = await setUp(app, prompt);
+      say(indent(text));
+      if (failed) process.exitCode = 1;
     }
-    return true;
+    return !prompt.left.aborted;
   } catch (error) {
     if (error instanceof UserLeft) return false;
     throw error;
@@ -64,59 +67,66 @@ async function askAboutEach(apps: SetupApp[]): Promise<boolean> {
   }
 }
 
-/** Ask about one App and make the change. Returns what came of it. */
-async function setUp(app: SetupApp, confirm: (question: string) => Promise<boolean>): Promise<string> {
+/** What came of one App. `failed`: a change the user wanted, or may want, could not be made. */
+interface Outcome {
+  text: string;
+  failed?: boolean;
+}
+
+/** Ask about one App and make the change. */
+async function setUp(app: SetupApp, { confirm, left }: Prompt): Promise<Outcome> {
   const state = await inspect(app);
+  const paste = pasteText(app, state.file);
+  const failed = (reason: string): Outcome => ({ text: `${reason}\n${paste}`, failed: true });
   switch (state.kind) {
     case "ready":
-      return "✓ Already set up. Nothing to change.";
+      return {
+        text: state.turnedOff
+          ? `Already there, but turned off in ${state.file}. Nothing was changed: turn it on there to use it.`
+          : "✓ Already set up. Nothing to change.",
+      };
     case "unreadable":
-      return failed(`Left alone: ${state.file} can't be read as JSON.`, pasteText(app, state.file));
+      return failed(`Left alone: ${state.file} can't be read as JSON.`);
     case "taken":
-      return (
-        `Left alone: ${state.file} already has a "${ENTRY_NAME}" server that runs something else.\n` +
-        `To use the published package instead, replace that entry:\n${pasteText(app, state.file)}`
-      );
+      return {
+        text:
+          `Left alone: ${state.file} already has a "${ENTRY_NAME}" server that runs something else.\n` +
+          `To use the published package instead, replace that entry. ${paste}`,
+      };
   }
-  if (app.printOnly) return byHand(app);
+  if (app.printOnly) return { text: byHand(app) };
 
   if (app.command?.path) {
     say(indent(`Runs:\n${indent(app.command.words.join(" "))}`));
     if (app.command.older) say(indent(`If that adds nothing, as in an older version, runs:\n${indent(app.command.older.join(" "))}`));
     say(indent(`This changes ${state.file}.`));
-    if (!(await confirm("  Run it? [y/N] "))) return "Skipped.";
-    return (await runAppCommand(app, app.command))
-      ? "✓ Added."
-      : failed("That command didn't add it. Run it yourself to see why, or add this by hand.", pasteText(app, state.file));
+    if (!(await confirm("  Run it? [y/N] "))) return { text: "Skipped." };
+    return (await runAppCommand(app, app.command, left))
+      ? { text: "✓ Added." }
+      : failed("That command didn't add it. Run it yourself to see why, or add this by hand.");
   }
 
-  const edited = addEntry(state.text ?? "", [...app.serversAt[0]!, ENTRY_NAME], app.entry);
-  if (edited === undefined) return failed(`Left alone: ${state.file} has an unexpected structure.`, pasteText(app, state.file));
+  const edited = withOurEntry(app, state.text ?? "");
+  if (edited === undefined) return failed(`Left alone: ${state.file} has an unexpected structure.`);
   say(indent(`${state.text === undefined ? "Creates" : "Adds to"} ${state.file}:\n${indent(snippet(app))}`));
   if (state.text !== undefined) say(indent("Everything else in the file stays, and a backup is made beside it."));
   if (app.note) say(indent(app.note));
-  if (!(await confirm("  Add it? [y/N] "))) return "Skipped.";
+  if (!(await confirm("  Add it? [y/N] "))) return { text: "Skipped." };
   try {
     // The App may have saved its settings while the question was open.
     if ((await readConfigFile(state.file)) !== state.text) {
-      return failed("Left alone: the file changed in the meantime. Run setup again.");
+      return failed("Left alone: the file changed in the meantime. Run setup again, or do it by hand.");
     }
     const backup = await writeConfigFile(state.file, edited);
-    return `✓ Added.${backup ? ` The old file is at ${backup}.` : ""}`;
+    return { text: `✓ Added.${backup ? ` The old file is at ${backup}.` : ""}` };
   } catch (error) {
-    return failed(`Couldn't change the file (${(error as Error).message}).`, pasteText(app, state.file));
+    return failed(`Couldn't change the file (${(error as Error).message}).`);
   }
-}
-
-/** A change the user wanted, or may have, did not happen: the exit code says so too. */
-function failed(...lines: string[]): string {
-  process.exitCode = 1;
-  return lines.join("\n");
 }
 
 type AppState =
   /** QuickBrownFox is already there. */
-  | { kind: "ready" }
+  | { kind: "ready"; file: string; turnedOff: boolean }
   /** A config file is there, but broken or not readable. */
   | { kind: "unreadable"; file: string }
   /** Our name is in use for something else, such as a build of the user's own. */
@@ -132,7 +142,10 @@ async function inspect(app: SetupApp): Promise<AppState> {
     if (text === null || !config) return { kind: "unreadable", file };
     files.push({ file, text, servers: Object.assign({}, ...app.serversAt.map((keys) => objectAt(config, keys))) });
   }
-  if (files.some(({ servers }) => Object.values(servers).some(runsQuickBrownFox))) return { kind: "ready" };
+  for (const { file, servers } of files) {
+    const ours = Object.values(servers).filter(runsQuickBrownFox);
+    if (ours.length > 0) return { kind: "ready", file, turnedOff: ours.every(isTurnedOff) };
+  }
   const taken = files.find(({ servers }) => Object.hasOwn(servers, ENTRY_NAME));
   if (taken) return { kind: "taken", file: taken.file };
   const { file, text } = files.find((candidate) => candidate.text !== undefined) ?? files[0]!;
@@ -145,17 +158,21 @@ function objectAt(config: JsonObject, keys: string[]): JsonObject {
   return isObject(value) ? value : {};
 }
 
-/** Run the App's own command, and check in its config that it did the job: not every App reports a failure. */
-async function runAppCommand(app: SetupApp, command: AppCommand): Promise<boolean> {
+/**
+ * Run the App's own command, and check in its config that it did the job: not every App
+ * reports a failure. Stops if the user leaves.
+ */
+async function runAppCommand(app: SetupApp, command: AppCommand, left: AbortSignal): Promise<boolean> {
   for (const words of [command.words, command.older]) {
     if (!words) continue;
-    await runQuietly(command.path!, words.slice(1));
+    await runQuietly(command.path!, words.slice(1), left);
     if ((await inspect(app)).kind === "ready") return true;
+    if (left.aborted) throw new UserLeft();
   }
   return false;
 }
 
-function runQuietly(path: string, args: string[]): Promise<void> {
+function runQuietly(path: string, args: string[], signal: AbortSignal): Promise<void> {
   // Windows runs .cmd files only through its shell. The arguments are our own and need no quoting.
   const shell = /\.(cmd|bat)$/i.test(path);
   return new Promise((resolve) => {
@@ -164,9 +181,11 @@ function runQuietly(path: string, args: string[]): Promise<void> {
       cwd: homedir(),
       stdio: "ignore",
       timeout: COMMAND_TIMEOUT_MS,
+      signal,
       shell,
     });
-    child.once("error", () => resolve());
+    // An error comes alone if the command can't start, and before the exit if it is stopped.
+    child.once("error", () => child.pid === undefined && resolve());
     child.once("exit", () => resolve());
   });
 }
@@ -182,22 +201,36 @@ function byHand(app: SetupApp): string {
 const pasteText = (app: SetupApp, file: string) => `Add this to ${file}:\n${indent(snippet(app))}`;
 
 /** The entry inside the keys it belongs under, as a whole config. */
-const snippet = (app: SetupApp) => addEntry("", [...app.serversAt[0]!, ENTRY_NAME], app.entry)!.trimEnd();
+const snippet = (app: SetupApp) => withOurEntry(app, "")!.trimEnd();
+
+/** An App's config with our entry added, or undefined if it can't be added safely. */
+const withOurEntry = (app: SetupApp, config: string) =>
+  addEntry(config, [...app.serversAt[0]!, ENTRY_NAME], app.entry);
 
 /** The user left with Ctrl-C or Ctrl-D instead of answering. */
 class UserLeft extends Error {}
 
 /** Asks yes-or-no questions on the terminal. */
-function openPrompt() {
+interface Prompt {
+  confirm(question: string): Promise<boolean>;
+  /** Aborted once the user leaves. */
+  left: AbortSignal;
+  close(): void;
+}
+
+function openPrompt(): Prompt {
   const terminal = createInterface({ input: process.stdin, output: process.stdout });
-  const left = new Promise<never>((_, reject) => terminal.once("close", () => reject(new UserLeft())));
-  // Closing it after the last question is no error.
-  left.catch(() => {});
+  const leaving = new AbortController();
+  terminal.once("close", () => leaving.abort());
   return {
+    left: leaving.signal,
     close: () => terminal.close(),
-    confirm(question: string): Promise<boolean> {
-      const answer = new Promise<string>((resolve) => terminal.question(question, resolve));
-      return Promise.race([left, answer.then((text) => /^y(es)?$/i.test(text.trim()))]);
-    },
+    confirm: (question) =>
+      new Promise((resolve, reject) => {
+        const leave = () => reject(new UserLeft());
+        if (leaving.signal.aborted) return leave();
+        leaving.signal.addEventListener("abort", leave, { once: true });
+        terminal.question(question, (text) => resolve(/^y(es)?$/i.test(text.trim())));
+      }),
   };
 }

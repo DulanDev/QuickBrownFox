@@ -53,6 +53,7 @@ export function findApps(): SetupApp[] {
   const claude = findCommand("claude");
   const opencode = findCommand("opencode");
   const copilot = findCommand("copilot");
+  const storeClaude = isStoreClaude();
   const copilotConfig = join(env.COPILOT_HOME || join(home, ".copilot"), "mcp-config.json");
   const [command, ...args] = RUN;
   const copilotEntry = { type: "stdio", command, args, tools: ["*"] };
@@ -68,11 +69,11 @@ export function findApps(): SetupApp[] {
     },
     {
       name: "Claude Desktop",
-      installed: existsSync(join(settings, "Claude")) || isStoreClaude(),
+      installed: existsSync(join(settings, "Claude")) || storeClaude,
       files: [join(settings, "Claude", "claude_desktop_config.json")],
       serversAt: [["mcpServers"]],
       entry: { command, args },
-      printOnly: isStoreClaude()
+      printOnly: storeClaude
         ? "This Claude Desktop came as a Windows app package, which may keep its config in another folder. " +
           "Open the file from Claude's Settings > Developer > Edit Config."
         : undefined,
@@ -110,10 +111,20 @@ export function findApps(): SetupApp[] {
   ];
 }
 
-/** Whether an MCP server entry runs QuickBrownFox, whatever its name, version or environment. */
+/**
+ * Whether an MCP server entry runs QuickBrownFox as an App should, whatever the entry's
+ * name, version or environment. A word after the package would be a command, such as `daemon`.
+ */
 export function runsQuickBrownFox(entry: unknown): boolean {
   const { command, args } = (entry ?? {}) as JsonObject;
-  return [command, args].flat().some((word) => word === PACKAGE || String(word).startsWith(`${PACKAGE}@`));
+  const last = [command, args ?? []].flat().at(-1);
+  return last === PACKAGE || String(last).startsWith(`${PACKAGE}@`);
+}
+
+/** Whether the user turned the entry off: OpenCode 1.x writes that as `enabled`, 2 as `disabled`. */
+export function isTurnedOff(entry: unknown): boolean {
+  const { enabled, disabled } = entry as JsonObject;
+  return enabled === false || disabled === true;
 }
 
 /** Claude Desktop from a Windows app package: Windows may redirect its settings folder. */

@@ -1,6 +1,7 @@
 /**
  * Adds an entry to a JSON config that people also edit by hand: every other byte of it
- * stays, comments and trailing commas included.
+ * stays, comments and trailing commas included. jsonc-parser only reads here: its own
+ * `modify` moves the comment at the end of a line over to the entry added after it.
  */
 import { parse, parseTree, type Node, type ParseError } from "jsonc-parser";
 import { isDeepStrictEqual } from "node:util";
