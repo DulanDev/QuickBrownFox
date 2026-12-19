@@ -155,6 +155,8 @@ export class AgentTabs {
   private readonly joining = new Map<number, Promise<void>>();
   /** Settles when the agent tab being opened, if any, is in its group. */
   private opening: Promise<unknown> = Promise.resolve();
+  /** The tab each goto loads its page in, by the goto's params: known even once it has failed. */
+  private readonly gotoTabs = new WeakMap<NavigateParams, browser.tabs.Tab>();
 
   constructor(private readonly consent: Consent) {
     onTabOpened((opened) => this.joinOpenerGroup(opened));
@@ -260,7 +262,8 @@ export class AgentTabs {
     };
   }
 
-  async navigate({ session, tabId, url }: NavigateParams): Promise<TabInfo> {
+  async navigate(params: NavigateParams): Promise<TabInfo> {
+    const { session, tabId, url } = params;
     enforce(await this.check(session, { action: "navigate", url }));
     // Reuse the current tab only while it is still one of this Session's agent tabs: once the
     // user drags it out of the group, or the extension restarts, goto opens a new one.
@@ -268,10 +271,23 @@ export class AgentTabs {
     const existing = tabId === undefined ? undefined : await getTab(tabId);
     const reusable = existing && isAgentTab(await this.sessionFacts(session), tabFacts(existing));
     const tab = reusable ? existing : await this.openAgentTab(session);
+    this.gotoTabs.set(params, tab);
     // Ask again before loading: the user may have pressed Stop, or blocked the Site, meanwhile.
     enforce(await this.check(session, { action: "navigate", url }));
     await loadAfter(tab.id!, () => browser.tabs.update(tab.id!, { url }));
     return this.landedOn(session, tab.id!);
+  }
+
+  /**
+   * Where a goto's tab is, even if the goto failed, or where its agent tab
+   * would have opened: its tab, or the window of the Session's group.
+   * Undefined without either: it would have opened in Firefox's current window.
+   */
+  async gotoWindow(params: NavigateParams): Promise<{ incognito: boolean } | undefined> {
+    const tab = this.gotoTabs.get(params);
+    if (tab !== undefined) return tab;
+    const groupId = (await this.liveGroup(params.session)) ?? (await this.adoptableGroup(params.session));
+    return groupId === undefined ? undefined : browser.windows.get((await browser.tabGroups.get(groupId)).windowId);
   }
 
   async history({ session, tabId, action }: HistoryParams): Promise<TabInfo> {

@@ -14,7 +14,7 @@
 import { readFileSync } from "node:fs";
 import type { Marionette } from "./marionette.ts";
 
-const ADDON_ID: string = JSON.parse(
+export const ADDON_ID: string = JSON.parse(
   readFileSync(new URL("../packages/extension/src/manifest.json", import.meta.url), "utf8"),
 ).browser_specific_settings.gecko.id;
 
