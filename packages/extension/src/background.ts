@@ -13,6 +13,7 @@ import {
 import { AuditLog } from "./audit.ts";
 import { Consent, READ_ANY_SITE_MODES, type ConsentView, type ReadAnySite } from "./consent.ts";
 import { DaemonLink, type LinkStatus } from "./daemon-link.ts";
+import { hasDataConsent, watchDataConsent, withDataConsent } from "./data-consent.ts";
 import { NetworkCapture } from "./network.ts";
 import { Dialogs } from "./dialogs.ts";
 import { EvalSetting } from "./eval-setting.ts";
@@ -50,6 +51,12 @@ const dialogs = new Dialogs(hooks, (params) => tabs.requireInteract(params));
 const evalSetting = new EvalSetting((on) => notifyPopup({ type: "eval-changed", on }));
 const consoleCapture = new ConsoleCapture(hooks);
 
+watchDataConsent((given) => {
+  // Nothing more may be shared: what was captured goes too.
+  if (!given) network.stopAll();
+  notifyPopup({ type: "data-consent-changed", given });
+});
+
 /** With no Session left, the page hooks leave the user's pages alone. */
 const afterSessionsEnd = () => {
   if (tabs.hasSessions()) return hooks.refresh().catch(() => {});
@@ -57,7 +64,7 @@ const afterSessionsEnd = () => {
   return hooks.deactivate().catch(() => {});
 };
 
-/** The agent calls: each recorded in the audit log, and refused or cut short by Stop. */
+/** The agent calls: each recorded in the audit log, refused without data consent, and refused or cut short by Stop. */
 const agentCalls: RpcHandlers = {
   [ExtensionMethods.navigate]: (params) => tabs.navigate(params),
   [ExtensionMethods.history]: (params) => tabs.history(params),
@@ -96,7 +103,7 @@ const agentCalls: RpcHandlers = {
 };
 
 const handlers: RpcHandlers = {
-  ...Object.fromEntries(Object.entries(agentCalls).map(([method, handler]) => [method, audit.audited(method, stop.guarded(dialogs.reporting(method, handler)))])),
+  ...Object.fromEntries(Object.entries(agentCalls).map(([method, handler]) => [method, audit.audited(method, stop.guarded(withDataConsent(dialogs.reporting(method, handler))))])),
   // The Daemon's own bookkeeping: no agent makes these calls, so they are not logged.
   [ExtensionMethods.sessionEnded]: async ({ session }: SessionEndedParams) => {
     await tabs.endSession(session);
@@ -173,6 +180,8 @@ browser.runtime.onMessage.addListener((message: PopupRequest, sender) => {
       return consent.setReadAnySite(message.mode).then(() => consent.view());
     case "audit":
       return audit.latest(AUDIT_SHOWN);
+    case "data-consent":
+      return hasDataConsent();
     case "stop-state":
       return stop.isStopped();
     case "stop":

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { isProcessAlive, pairThroughPopup, startHarness, type App, type Firefox, type Harness } from "./harness.ts";
+import { allowSharingAgain, isProcessAlive, pairThroughPopup, startHarness, type App, type Firefox, type Harness } from "./harness.ts";
 
 let harness: Harness | undefined;
 afterEach(async () => {
@@ -105,6 +105,8 @@ describe("Read any site", () => {
 
     await first.exit();
     const second = await harness.launchFirefox({ profileDir });
+    await app.waitForBrowser("status", (r) => !r.isError);
+    await allowSharingAgain(second);
     const off = await app.waitForBrowser(`goto ${url}\nget text`, (r) => !/not (connected|paired)/i.test(r.text));
     expect(off.text).toMatch(NO_CONSENT);
 
@@ -114,6 +116,8 @@ describe("Read any site", () => {
     process.kill(pid, "SIGTERM");
     await expect.poll(() => isProcessAlive(pid)).toBe(false);
     const third = await harness.launchFirefox({ profileDir });
+    await app.waitForBrowser("status", (r) => !r.isError);
+    await allowSharingAgain(third);
 
     const on = await app.waitForBrowser(`goto ${url}\nget text`, (r) => !/not (connected|paired)/i.test(r.text));
     expect(on.text).toMatch(/✓ get text\nThe quick brown fox/);

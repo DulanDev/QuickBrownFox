@@ -54,6 +54,10 @@ A target that names elements the way a person would: by ARIA role and accessible
 A registrable domain (such as `github.com`) together with all its subdomains. Consent is given per Site.
 _Avoid_: domain, host, origin
 
+**Data consent**:
+The user's agreement, in Firefox's own prompt when they pair, that the extension may share browsing activity and website content with Apps. Without it every agent call is refused. Read and Interact consent come on top of it. Firefox keeps it, and the user can take it back in `about:addons`.
+_Avoid_: data permission, telemetry consent
+
 **Read consent**:
 The user's per-Site permission for agents to read pages on that Site: text, snapshots, screenshots, and the titles and URLs of user tabs. It lasts until revoked.
 

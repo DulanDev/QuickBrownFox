@@ -17,6 +17,7 @@ export type PopupRequest =
   | { type: "unblock"; site: string }
   | { type: "read-any-site"; mode: ReadAnySite }
   | { type: "audit" }
+  | { type: "data-consent" }
   | { type: "stop-state" }
   | { type: "stop" }
   | { type: "resume" }
@@ -30,4 +31,5 @@ export type PopupNotice =
   | { type: "consent-changed"; consent: ConsentView }
   | { type: "audit-changed" }
   | { type: "stop-changed"; stopped: boolean }
-  | { type: "eval-changed"; on: boolean };
+  | { type: "eval-changed"; on: boolean }
+  | { type: "data-consent-changed"; given: boolean };

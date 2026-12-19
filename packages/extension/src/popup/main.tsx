@@ -36,10 +36,10 @@ function StatusPill({ status, stopped }: { status?: LinkStatus; stopped: boolean
 }
 
 function Popup() {
-  const { status, consent, audit, stopped, evalOn, showStopped, showConsent, showEval } = useBackground();
+  const { status, consent, audit, stopped, evalOn, dataConsent, showStopped, showConsent, showEval } = useBackground();
   // Lay out once, with everything the background page holds: a popup that grows
   // as each answer arrives makes Firefox resize its panel under the user's pointer.
-  if (!status || !consent || !audit || stopped === undefined || evalOn === undefined) return null;
+  if (!status || !consent || !audit || stopped === undefined || evalOn === undefined || dataConsent === undefined) return null;
   return (
     <>
       <header>
@@ -52,7 +52,7 @@ function Popup() {
         <StopControl stopped={stopped} show={showStopped} />
         {/* A waiting agent comes next. */}
         <Requests view={consent} show={showConsent} />
-        <Connection status={status} />
+        <Connection status={status} dataConsent={dataConsent} />
         <ReadAnySite view={consent} show={showConsent} />
         <Grants view={consent} show={showConsent} />
         <InteractGrants view={consent} show={showConsent} />

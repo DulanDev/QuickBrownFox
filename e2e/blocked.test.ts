@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { Popup } from "./popup.ts";
 import {
+  allowSharingAgain,
   isProcessAlive,
   pairThroughPopup,
   startHarness,
@@ -172,6 +173,8 @@ describe("Blocked sites", () => {
     process.kill(pid, "SIGTERM");
     await expect.poll(() => isProcessAlive(pid)).toBe(false);
     const second = await harness.launchFirefox({ profileDir });
+    await app.waitForBrowser("status", (r) => !r.isError);
+    await allowSharingAgain(second);
 
     const url = harness.siteUrl("qbf.test", "/text/article.html");
     const reply = await app.waitForBrowser(`goto ${url}`, (r) => !/not (connected|paired)/i.test(r.text));
