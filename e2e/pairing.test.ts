@@ -138,7 +138,7 @@ describe("Pairing", () => {
     const reply = await app.waitForBrowser("status", (r) => /another Firefox profile is paired/i.test(r.text));
     expect(reply.isError).toBe(true);
     expect(reply.text).toMatch(/type the code \d{6} in its popup/);
-    expect(reply.text).toMatch(/replaces the Pairing with the other profile/);
+    expect(reply.text).toMatch(/replaces the other profile's Pairing/);
     expect(reply.text).not.toMatch(/not connected\. Ask the user to open Firefox with/);
     const popup = await firefox.openPopup();
     expect(await popup.waitForText(/Another Firefox profile is paired with QuickBrownFox/)).toMatch(/replaces that Pairing/);
@@ -235,13 +235,13 @@ describe("Pairing", () => {
     await firefox.exit();
 
     // A local program that knows the profile id but not the key claims to have un-paired.
-    const keyless = await extensionImpostor(harness.extensionPort, profileId, false);
+    const keyless = await standInExtension(harness.extensionPort, profileId, false);
     expect(keyless.welcome).toMatchObject({ type: "welcome", paired: false });
     keyless.ws.close();
     expect(existsSync(pairingFile)).toBe(true);
 
     // With the key, signed calls are answered; one unsigned message ends the link.
-    const link = await extensionImpostor(harness.extensionPort, profileId, true);
+    const link = await standInExtension(harness.extensionPort, profileId, true);
     expect(link.welcome).toMatchObject({ type: "welcome", paired: true });
     const signer = await Signer.create(key, channelId(link.nonce, link.welcome.nonce), "extension");
     // The Daemon first has it prove that it holds the key, by a call it must sign an answer to.
@@ -262,12 +262,12 @@ describe("Pairing in place of a Firefox profile that is gone", () => {
   it("forgets the old Pairing as soon as pairing.json is deleted, without a Daemon restart", async () => {
     harness = await startHarness();
     const app = await harness.connectApp("Test App");
-    const old = await extensionImpostor(harness.extensionPort, OLD, false);
+    const old = await standInExtension(harness.extensionPort, OLD, false);
     await pairStandIn(app, old);
     await leave(app, old);
 
     await rm(join(harness.home, "pairing.json"));
-    const fresh = await extensionImpostor(harness.extensionPort, NEW, false);
+    const fresh = await standInExtension(harness.extensionPort, NEW, false);
 
     expect((await app.browser("status")).text).not.toMatch(/another Firefox profile/i);
     await pairStandIn(app, fresh);
@@ -277,21 +277,21 @@ describe("Pairing in place of a Firefox profile that is gone", () => {
   it("gives the link back to the paired profile when it returns, but not to one that only claims to be it", async () => {
     harness = await startHarness();
     const app = await harness.connectApp("Test App");
-    const old = await extensionImpostor(harness.extensionPort, OLD, false);
+    const old = await standInExtension(harness.extensionPort, OLD, false);
     const key = await pairStandIn(app, old);
     await leave(app, old);
-    const fresh = await extensionImpostor(harness.extensionPort, NEW, false);
+    const fresh = await standInExtension(harness.extensionPort, NEW, false);
     expect(fresh.welcome).toMatchObject({ paired: false, replaces: true });
 
     // Knows the paired profile's id, not its key: it is let in to prove itself, and gets nothing.
-    const claimant = await extensionImpostor(harness.extensionPort, OLD, true);
+    const claimant = await standInExtension(harness.extensionPort, OLD, true);
     expect((await app.browser("status")).text).toMatch(/type the code \d{6}/);
     claimant.send(await (await Signer.create(randomHex(32), channelOf(claimant), "extension")).seal({ id: 1, result: {} }));
     expect(await claimant.closed).toBe(CLOSE_BAD_SIGNATURE);
     expect(fresh.ws.readyState).toBe(WebSocket.OPEN);
     expect((await app.browser("status")).text).toMatch(/type the code \d{6}/);
 
-    const back = await extensionImpostor(harness.extensionPort, OLD, true);
+    const back = await standInExtension(harness.extensionPort, OLD, true);
     void answerCalls(back, key);
 
     await fresh.closed;
@@ -304,15 +304,15 @@ describe("Pairing in place of a Firefox profile that is gone", () => {
   it("sends no agent's call to a profile that has not proved it is the paired one", async () => {
     harness = await startHarness();
     const app = await harness.connectApp("Test App");
-    const old = await extensionImpostor(harness.extensionPort, OLD, false);
+    const old = await standInExtension(harness.extensionPort, OLD, false);
     const key = await pairStandIn(app, old);
     await leave(app, old);
 
-    const claimant = await extensionImpostor(harness.extensionPort, OLD, true);
+    const claimant = await standInExtension(harness.extensionPort, OLD, true);
     expect((await app.browser("goto https://example.com/private")).text).toMatch(/extension not connected/);
 
     // It does not hold up the real one either.
-    const back = await extensionImpostor(harness.extensionPort, OLD, true);
+    const back = await standInExtension(harness.extensionPort, OLD, true);
     void answerCalls(back, key);
     await app.waitForBrowser("status", connected);
     const sent: unknown[] = [];
@@ -328,10 +328,10 @@ describe("Pairing in place of a Firefox profile that is gone", () => {
   it("makes the old key useless once a code replaced the Pairing, and tells the old profile", async () => {
     harness = await startHarness();
     const app = await harness.connectApp("Test App");
-    const old = await extensionImpostor(harness.extensionPort, OLD, false);
+    const old = await standInExtension(harness.extensionPort, OLD, false);
     const oldKey = await pairStandIn(app, old);
     await leave(app, old);
-    const fresh = await extensionImpostor(harness.extensionPort, NEW, false);
+    const fresh = await standInExtension(harness.extensionPort, NEW, false);
     const newKey = await pairStandIn(app, fresh);
     expect(newKey).not.toBe(oldKey);
 
@@ -343,25 +343,42 @@ describe("Pairing in place of a Firefox profile that is gone", () => {
     fresh.ws.close();
 
     // The old key signs for neither profile.
-    const asItself = await extensionImpostor(harness.extensionPort, OLD, true);
+    const asItself = await standInExtension(harness.extensionPort, OLD, true);
     expect(asItself.welcome).toMatchObject({ paired: false, replaces: true });
     asItself.ws.close();
-    const asNew = await extensionImpostor(harness.extensionPort, NEW, true);
+    const asNew = await standInExtension(harness.extensionPort, NEW, true);
     asNew.send(await (await Signer.create(oldKey, channelOf(asNew), "extension")).seal({ id: 1, result: {} }));
     expect(await asNew.closed).toBe(CLOSE_BAD_SIGNATURE);
 
-    const back = await extensionImpostor(harness.extensionPort, NEW, true);
+    const back = await standInExtension(harness.extensionPort, NEW, true);
     void answerCalls(back, newKey);
     await app.waitForBrowser("status", connected);
+  });
+
+  it("tells agents how to recover when the paired profile holds another key than the Daemon", async () => {
+    harness = await startHarness();
+    const app = await harness.connectApp("Test App");
+    const old = await standInExtension(harness.extensionPort, OLD, false);
+    await pairStandIn(app, old);
+    await leave(app, old);
+
+    // It never got the new key, as when the link drops during Pairing: it refuses the Daemon's first message.
+    const stuck = await standInExtension(harness.extensionPort, OLD, true);
+    await stuck.next();
+    stuck.ws.close(CLOSE_BAD_SIGNATURE);
+
+    const reply = await app.waitForBrowser("status", (r) => /different Pairing key/.test(r.text));
+    expect(reply.text).toMatch(/click Un-pair in the QuickBrownFox popup/);
+    expect(reply.text).not.toMatch(/extension not connected/);
   });
 
   it("limits wrong codes as for a first Pairing, and they leave the old Pairing as it was", async () => {
     harness = await startHarness();
     const app = await harness.connectApp("Test App");
-    const old = await extensionImpostor(harness.extensionPort, OLD, false);
+    const old = await standInExtension(harness.extensionPort, OLD, false);
     const key = await pairStandIn(app, old);
     await leave(app, old);
-    const fresh = await extensionImpostor(harness.extensionPort, NEW, false);
+    const fresh = await standInExtension(harness.extensionPort, NEW, false);
 
     // Before an App asks for a code, there is none to guess.
     fresh.send({ type: "pair", code: "123456" });
@@ -378,7 +395,7 @@ describe("Pairing in place of a Firefox profile that is gone", () => {
     fresh.send({ type: "pair", code });
     expect(await fresh.next()).toMatchObject({ type: "pair-failed" });
 
-    const back = await extensionImpostor(harness.extensionPort, OLD, true);
+    const back = await standInExtension(harness.extensionPort, OLD, true);
     void answerCalls(back, key);
     await app.waitForBrowser("status", connected);
   });
@@ -386,7 +403,7 @@ describe("Pairing in place of a Firefox profile that is gone", () => {
   it("gives agents the reason for a refusal until the extension tries again, then says not connected", async () => {
     harness = await startHarness();
     const app = await harness.connectApp("Test App");
-    const first = await extensionImpostor(harness.extensionPort, OLD, false);
+    const first = await standInExtension(harness.extensionPort, OLD, false);
     const refused = await greetDaemon(harness.extensionPort, NEW, false);
     expect(refused.answer.type).toBe("refused");
     first.ws.close();
@@ -516,7 +533,7 @@ async function greetDaemon(port: number, profileId: string, hasKey: boolean) {
 }
 
 /** A stand-in extension that greets the Daemon, retrying while the old connection is still held. */
-async function extensionImpostor(port: number, profileId: string, hasKey: boolean) {
+async function standInExtension(port: number, profileId: string, hasKey: boolean) {
   const deadline = Date.now() + 15_000;
   for (;;) {
     const link = await greetDaemon(port, profileId, hasKey);
@@ -527,7 +544,7 @@ async function extensionImpostor(port: number, profileId: string, hasKey: boolea
   }
 }
 
-type StandIn = Awaited<ReturnType<typeof extensionImpostor>>;
+type StandIn = Awaited<ReturnType<typeof standInExtension>>;
 
 /** Pair a stand-in extension with the code `app` is given, and return the Pairing key. */
 async function pairStandIn(app: App, link: StandIn): Promise<string> {

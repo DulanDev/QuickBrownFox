@@ -18,6 +18,6 @@ So an impostor that knows the paired profile's id, but not its key, gets nothing
 
 ## Considered options
 
-- **Delete `pairing.json` by hand.** It still works, and no longer needs a restart, but users shouldn't have to find a file to reinstall an add-on.
+- **Delete `pairing.json` by hand.** It still works, and no longer needs a restart: the Daemon looks at the file again whenever an extension connects. But users shouldn't have to find a file to reinstall an add-on.
 - **Let a reinstalled extension back in without a code.** Nothing it can send tells it from an impostor. Rejected.
 - **Pair several profiles at once.** It solves this too, but agents' calls would then need to say which profile they mean. Out of scope for now.

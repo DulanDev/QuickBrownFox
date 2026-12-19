@@ -44,7 +44,8 @@ export class ExtensionUnusableError extends Error {
 
 interface Connection {
   ws: WebSocket;
-  mode: "greeting" | "unpaired" | "paired";
+  /** "proving": it says it is the paired profile, but has not signed a message yet. */
+  mode: "greeting" | "unpaired" | "proving" | "paired";
   profileId?: string;
   /** Signs under both nonces of this connection. */
   channelId?: string;
@@ -64,8 +65,8 @@ export class ExtensionLink {
   private readonly codes = new PairingCodes();
   /** The connection that holds the link: the one Firefox profile the Daemon talks to. */
   private holder: Connection | undefined;
-  /** The last thing an extension heard, when that was a refusal. */
-  private refusal: { reason: string; at: number } | undefined;
+  /** What to tell agents about the last extension that tried to connect, when it was refused. */
+  private refusal: { message: string; at: number } | undefined;
   /** The last change of holder or Pairing: they run one at a time, as each awaits file or crypto work. */
   private lastChange: Promise<unknown> = Promise.resolve();
 
@@ -75,7 +76,7 @@ export class ExtensionLink {
   ) {}
 
   static async create(options: ExtensionLinkOptions): Promise<ExtensionLink> {
-    return new ExtensionLink(options, await readPairing());
+    return new ExtensionLink(options, await readPairing().catch(() => undefined));
   }
 
   /**
@@ -87,21 +88,18 @@ export class ExtensionLink {
     const conn = this.holder;
     if (!conn) {
       if (!this.refusal || Date.now() - this.refusal.at > REFUSAL_LASTS_MS) return undefined;
-      throw new ExtensionUnusableError(
-        `The Daemon refused the QuickBrownFox add-on a moment ago: "${this.refusal.reason}" ` +
-          "The add-on tries again by itself. Wait a few seconds, then try again.",
-      );
+      throw new ExtensionUnusableError(this.refusal.message);
     }
     if (conn.mode === "paired" && conn.peer && this.pairing?.profileId === conn.profileId) return conn.peer;
     const { code, expiresAt } = this.codes.current();
     const minutes = Math.max(1, Math.ceil((expiresAt - Date.now()) / 60_000));
     const expires = `The code expires in ${minutes} minute${minutes === 1 ? "" : "s"}. Then try again.`;
-    if (this.pairing && this.pairing.profileId !== conn.profileId) {
+    if (this.isAnotherPaired(conn.profileId)) {
       throw new ExtensionUnusableError(
         "This Firefox profile is not paired with QuickBrownFox. Another Firefox profile is paired, and it is not " +
           "connected. Ask the user which one to use. To keep the other profile, they open it in Firefox. To use this " +
           "one instead, such as after reinstalling the add-on, they click the QuickBrownFox button in the Firefox " +
-          `toolbar and type the code ${code} in its popup: that replaces the Pairing with the other profile. ${expires}`,
+          `toolbar and type the code ${code} in its popup: that replaces the other profile's Pairing. ${expires}`,
       );
     }
     throw new ExtensionUnusableError(
@@ -122,8 +120,15 @@ export class ExtensionLink {
         ws.close(1011, "internal error");
       });
     });
-    ws.on("close", () => {
+    ws.on("close", (code) => {
       clearTimeout(helloTimer);
+      // The link can drop while a new key is handed over: the extension then keeps the key it had, or none.
+      if (conn.mode === "proving" && code === CLOSE_BAD_SIGNATURE) {
+        this.noteRefusal(
+          "The QuickBrownFox add-on and the Daemon hold a different Pairing key. Ask the user to click Un-pair in the " +
+            "QuickBrownFox popup. Then try again, to get a new code.",
+        );
+      }
       conn.peer?.close("NOT_CONNECTED", "extension disconnected");
       if (this.holder === conn) {
         this.holder = undefined;
@@ -134,7 +139,7 @@ export class ExtensionLink {
   }
 
   private async receive(conn: Connection, data: unknown): Promise<void> {
-    if (conn.ws.readyState !== WebSocket.OPEN) return;
+    if (!isOpen(conn)) return;
     let message: unknown;
     try {
       message = JSON.parse(String(data));
@@ -147,6 +152,7 @@ export class ExtensionLink {
         return this.oneAtATime(() => this.greet(conn, message));
       case "unpaired":
         return this.oneAtATime(() => this.pair(conn, message));
+      case "proving":
       case "paired":
         // The channel checks the signature and closes the link on a bad one.
         return conn.signed!.receive(message);
@@ -173,27 +179,26 @@ export class ExtensionLink {
     // An unsigned hello proves nothing, so it may not displace the connection
     // that holds the link, nor change the Pairing. A reloaded extension waits
     // for its old connection to close; it retries on its own.
-    if (this.holder?.mode === "paired" && isOpen(this.holder)) return this.refuse(this.holder, conn, hello);
-    // The user may have deleted pairing.json, which un-pairs at once.
-    this.pairing = await readPairing();
+    if (this.holder && this.hasPairedHolder()) return this.refuse(this.holder, conn, hello);
+    // The user may have deleted pairing.json to un-pair. A file that can't be read just now changes nothing.
+    this.pairing = await readPairing().catch(() => this.pairing);
     if (!isOpen(conn)) return;
-    const isPaired = this.pairing?.profileId === hello.profileId;
-    const claimsPairing = hello.hasKey && isPaired;
+    const claimsPairing = hello.hasKey && this.pairing?.profileId === hello.profileId;
     if (!claimsPairing && this.holder && isOpen(this.holder)) return this.refuse(this.holder, conn, hello);
 
-    this.refusal = undefined;
     conn.profileId = hello.profileId;
     const nonce = randomHex(16);
     conn.channelId = channelId(hello.nonce, nonce);
     if (claimsPairing) {
       await this.startSigning(conn, this.pairing!.key);
       send(conn.ws, { type: "welcome", nonce, paired: true });
-      conn.mode = "paired";
+      conn.mode = "proving";
       this.askForProof(conn);
       return;
     }
     this.holder = conn;
-    send(conn.ws, { type: "welcome", nonce, paired: false, replaces: this.pairing !== undefined && !isPaired });
+    this.refusal = undefined;
+    send(conn.ws, { type: "welcome", nonce, paired: false, replaces: this.isAnotherPaired(conn.profileId) });
     conn.mode = "unpaired";
     this.options.log("extension connected (not paired)");
   }
@@ -206,21 +211,24 @@ export class ExtensionLink {
   private askForProof(conn: Connection): void {
     conn.peer!.call(ExtensionMethods.ping).catch(() => {});
     const timer = setTimeout(() => {
-      if (this.holder !== conn) conn.ws.close(CLOSE_REFUSED, "no proof of the Pairing");
+      if (conn.mode === "proving") conn.ws.close(CLOSE_REFUSED, "no proof of the Pairing");
     }, PROOF_TIMEOUT_MS);
     conn.ws.once("close", () => clearTimeout(timer));
   }
 
   /** The connection signed with its key: give it the link, in place of a profile that is not paired. */
   private async takeLink(conn: Connection): Promise<void> {
-    const holder = this.holder;
-    if (holder === conn || !isOpen(conn)) return;
+    // Messages that followed the first one end up here too.
+    if (conn.mode !== "proving" || !isOpen(conn)) return;
     // Meanwhile a code may have replaced its Pairing, or another connection with the same key was first.
-    if (this.pairing?.key !== conn.key || (holder?.mode === "paired" && isOpen(holder))) {
+    if (this.pairing?.key !== conn.key || this.hasPairedHolder()) {
       conn.ws.close(CLOSE_REFUSED, "no longer the paired profile");
       return;
     }
+    const holder = this.holder;
     this.holder = conn;
+    this.refusal = undefined;
+    conn.mode = "paired";
     holder?.ws.close(CLOSE_REFUSED, "the paired profile is back");
     this.options.log("extension connected (paired)");
   }
@@ -238,7 +246,7 @@ export class ExtensionLink {
       return;
     }
     const record = { profileId: conn.profileId!, key: randomHex(32) };
-    const replaced = this.pairing !== undefined && this.pairing.profileId !== record.profileId;
+    const replaced = this.isAnotherPaired(record.profileId);
     await writePairing(record);
     this.pairing = record;
     await this.startSigning(conn, record.key);
@@ -253,7 +261,7 @@ export class ExtensionLink {
       signer,
       (text) => conn.ws.send(text),
       (message) => {
-        if (this.holder !== conn) void this.oneAtATime(() => this.takeLink(conn));
+        if (conn.mode === "proving") void this.oneAtATime(() => this.takeLink(conn));
         peer.receive(message);
       },
       (error) => {
@@ -283,16 +291,31 @@ export class ExtensionLink {
     this.options.log("un-paired");
   }
 
+  private hasPairedHolder(): boolean {
+    return this.holder?.mode === "paired" && isOpen(this.holder);
+  }
+
+  private isAnotherPaired(profileId: string | undefined): boolean {
+    return this.pairing !== undefined && this.pairing.profileId !== profileId;
+  }
+
+  private noteRefusal(message: string): void {
+    this.refusal = { message, at: Date.now() };
+  }
+
   private refuse(holder: Connection, conn: Connection, hello: Hello): void {
     const reason =
       holder.profileId === hello.profileId
         ? "This Firefox profile is already connected to QuickBrownFox. Retrying…"
-        : hello.hasKey && this.pairing && this.pairing.profileId !== hello.profileId
+        : hello.hasKey && this.isAnotherPaired(hello.profileId)
           ? // It was paired before: a code typed in another profile ended that.
             "Another Firefox profile was paired with QuickBrownFox in place of this one, and only one " +
-            "profile at a time can use it. To go back to this one, close the other profile, then pair here with a new code."
+            "profile at a time can use it. To go back to this one, close the profile that is connected now, then pair here with a new code."
           : "Another Firefox profile is connected to QuickBrownFox. Only one profile at a time can use it.";
-    this.refusal = { reason, at: Date.now() };
+    this.noteRefusal(
+      `The Daemon refused the QuickBrownFox add-on a moment ago: "${reason}" ` +
+        "The add-on tries again by itself. Wait a few seconds, then try again.",
+    );
     send(conn.ws, { type: "refused", reason });
     conn.ws.close(CLOSE_REFUSED, "refused");
     this.options.log(`refused an extension connection: ${reason}`);

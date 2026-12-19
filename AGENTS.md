@@ -27,7 +27,7 @@ AI app ─stdio─▶ thin MCP process ─ws─▶ daemon (one per user)
 
 The extension applies these whatever the daemon asks:
 
-- It talks only to the Daemon it was paired with, on `127.0.0.1`. Only the user changes the port, in the popup. Pairing finishes only through the code the user types into its popup, and after Pairing it refuses any message that is not correctly signed. A code may replace the Pairing with a profile that is not connected (see `docs/adr/0008-a-code-may-replace-a-pairing.md`).
+- It talks only to the Daemon it was paired with, on `127.0.0.1`. Only the user changes the port, in the popup. Pairing finishes only through the code the user types into its popup, and after Pairing it refuses any message that is not correctly signed. In the Daemon, such a code also replaces the Pairing of another profile, if that one is not connected (see `docs/adr/0009-a-code-may-replace-a-pairing.md`).
 - It acts only on `http(s)` pages, plus `about:blank` for new agent tabs. It never acts on `about:` pages, `moz-extension:` pages or the add-ons store.
 - Every agent call needs the user's data consent, which Firefox asks for when they pair: the manifest lists `browsingActivity` and `websiteContent` as optional data (see `docs/adr/0007-data-consent-when-pairing.md`).
 - Reading and interacting with a site need the user's per-site consent, at two levels: Read and Interact. The user may instead turn on Read any site in the popup, which never covers Blocked sites (see `docs/adr/0005-read-any-site.md`). Only the user widens consent, in the popup: nothing an agent or the Daemon sends can.
