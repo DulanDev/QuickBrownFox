@@ -59,16 +59,19 @@ describe("get links", () => {
         `Read the Acme ad — ${at("/labelled")}`,
         at("/nameless"),
         `Chart part — ${at("/chart")}`,
+        `Data engineer — ${at("/component")}`,
         `Twice — ${at("/twice")}`,
         `Twice, another text — ${at("/twice")}`,
         `Twice — ${at("/twice")}`,
         `A route of a one-page app — ${at("/links/page.html#/jobs/7")}`,
+        `Another route — ${at("/links/page.html#jobs/8")}`,
         `Berlin — ${at("/offices/berlin")}`,
         `Oslo — ${at("/offices/oslo")}`,
+        `Plan of the office — ${at("/plan")}`,
         `Before the slot — ${at("/before")}`,
         `Slotted — ${at("/slotted")}`,
         `After the slot — ${at("/after")}`,
-        "[5 links left out: a script, a jump within the page, or not http(s)]",
+        "[7 links left out: a script, a jump within the page, not http(s), or a URL that is broken or over 10,000 characters]",
       ].join("\n"),
     });
 
@@ -97,8 +100,9 @@ describe("get links", () => {
       [
         "✓ get links",
         `Sign in — ${at("/signin?access_token=[redacted]&lang=en")}`,
+        `http://qbf.test/reset?code=[redacted] in full — ${at("/reset?code=[redacted]")}`,
         `Ad — ${at("/ad?code_id=7&sort=date")}`,
-        "[1 link with a secret in the URL, shown as [redacted]: goto can't open such a URL, so `find` the link and `click` it]",
+        "[2 links with a secret in the URL, shown as [redacted]: goto can't open such a URL, but `click` can open the link, in an agent tab]",
       ].join("\n"),
     );
   });

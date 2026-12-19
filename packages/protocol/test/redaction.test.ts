@@ -13,6 +13,7 @@ describe("redactUrl", () => {
     ["any case, and each time", "https://a.test/?SIG=1&sig=2", "https://a.test/?SIG=[redacted]&sig=[redacted]"],
     ["a value that holds a ?", "https://a.test/?code=a?b&c=1", "https://a.test/?code=[redacted]&c=1"],
     ["a secret in a URL another parameter holds", "https://a.test/?next=https://b.test/?code=x", "https://a.test/?next=https://b.test/?code=[redacted]"],
+    ["a secret in a URL that text quotes", "see https://a.test/?code=x in full", "see https://a.test/?code=[redacted] in full"],
   ])("hides %s", (_, url, redacted) => {
     expect(redactUrl(url)).toBe(redacted);
   });

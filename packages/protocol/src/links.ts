@@ -6,10 +6,13 @@ export interface LinksParams extends TabParams {
   target?: Target;
 }
 
+/** The longest URL listed: a longer one opens nothing on most servers, and would fill the output by itself. */
+export const MAX_LINK_URL_CHARS = 10_000;
+
 export interface Link {
-  /** The link's accessible name, as the Snapshot gives it. Empty if it has none. */
+  /** The link's accessible name, as the Snapshot gives it, or else the text it shows. Empty if it has neither. */
   text: string;
-  /** Its absolute `http(s)` URL, its secrets redacted. */
+  /** Its absolute `http(s)` URL, its secrets redacted, at most MAX_LINK_URL_CHARS long before that. */
   url: string;
 }
 
@@ -18,7 +21,7 @@ export interface LinksResult {
   links: Link[];
   /** How many links there are in all, in `links` or not. */
   total: number;
-  /** How many links shown are not in the list: they run a script, jump within the page, or don't open an `http(s)` page. */
+  /** How many links shown are not in the list: a script, a jump within the page, not `http(s)`, or a URL that is broken or too long. */
   leftOut: number;
 }
 

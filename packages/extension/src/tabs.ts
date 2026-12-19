@@ -434,14 +434,14 @@ export class AgentTabs {
   /**
    * The links the page or one element shows, under Read consent for its Site,
    * from the same frames as `text`: cut at MAX_LINKS_CHARS, the secrets in
-   * their URLs redacted.
+   * URLs redacted.
    */
   async links({ session, tabId, target }: LinksParams): Promise<LinksResult> {
     if (target !== undefined) checkTarget(target);
     const read = answered(
       target === undefined ? await this.readPage(session, tabId, "links", target) : await this.readTarget(session, tabId, target, "read", askFrame(tabId, "links")),
     );
-    const links = read.links.map((link) => ({ ...link, url: redactUrl(link.url) }));
+    const links = read.links.map((link) => ({ text: redactUrl(link.text), url: redactUrl(link.url) }));
     return { links: capLinks(links, MAX_LINKS_CHARS), total: links.length, leftOut: read.leftOut };
   }
 

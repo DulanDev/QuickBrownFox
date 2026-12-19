@@ -40,6 +40,7 @@ import {
   type TextResult,
   describeLink,
   REDACTED,
+  MAX_LINK_URL_CHARS,
   type LinksResult,
   type ValueResult,
   DEFAULT_DOWNLOAD_MS,
@@ -268,9 +269,10 @@ const get: CommandSpec = {
     "get links           the links the page shows, one line each, in page order: `text — URL`, or the URL\n" +
     "                    alone for a link with no name. Open one with `goto <URL>`.\n" +
     "                    The same link twice in a row is one line. Links that only run a script, jump\n" +
-    "                    within the page or aren't http(s) are left out: the last line counts them.\n" +
+    "                    within the page, aren't http(s), or have a broken or very long URL are left out:\n" +
+    "                    the last line counts them.\n" +
     "                    A sign-in token or code, or a signed URL's signature, shows as [redacted]. goto\n" +
-    "                    can't open such a URL: `find` the link and `click` it instead, in an agent tab.\n" +
+    "                    can't open such a URL: `click` the link itself instead, in an agent tab.\n" +
     "get links <target>  the links in that element, or that link itself\n" +
     "get value <target>  a form field's current value: a textbox's or textarea's text, a select's chosen\n" +
     "                    options, checked or unchecked for a checkbox or radio. A password, card number,\n" +
@@ -333,10 +335,10 @@ function describeLinks({ links, total, leftOut }: LinksResult): string {
   }
   const secret = links.filter((link) => link.url.includes(REDACTED)).length;
   if (secret > 0) {
-    lines.push(`[${counted(secret, "link")} with a secret in the URL, shown as ${REDACTED}: goto can't open such a URL, so \`find\` the link and \`click\` it]`);
+    lines.push(`[${counted(secret, "link")} with a secret in the URL, shown as ${REDACTED}: goto can't open such a URL, but \`click\` can open the link, in an agent tab]`);
   }
   if (leftOut > 0) {
-    lines.push(`[${counted(leftOut, "link")} left out: a script, a jump within the page, or not http(s)]`);
+    lines.push(`[${counted(leftOut, "link")} left out: a script, a jump within the page, not http(s), or a URL that is broken or over ${MAX_LINK_URL_CHARS.toLocaleString("en-US")} characters]`);
   }
   return lines.join("\n");
 }

@@ -203,7 +203,7 @@ describe("get links", () => {
   it("says when there are none, and how many were left out", async () => {
     expect((await links({ links: [], total: 0, leftOut: 0 }).browser("get links")).text).toBe("✓ get links\n(no links)");
     expect((await links({ links: [], total: 0, leftOut: 1 }).browser("get links")).text).toBe(
-      "✓ get links\n(no links)\n[1 link left out: a script, a jump within the page, or not http(s)]",
+      "✓ get links\n(no links)\n[1 link left out: a script, a jump within the page, not http(s), or a URL that is broken or over 10,000 characters]",
     );
   });
 
@@ -213,8 +213,8 @@ describe("get links", () => {
 
     expect((await browser("get links")).text.split("\n").slice(4)).toEqual([
       "[links cut at 129 characters: 1,500 more links not shown]",
-      "[2 links with a secret in the URL, shown as [redacted]: goto can't open such a URL, so `find` the link and `click` it]",
-      "[1,200 links left out: a script, a jump within the page, or not http(s)]",
+      "[2 links with a secret in the URL, shown as [redacted]: goto can't open such a URL, but `click` can open the link, in an agent tab]",
+      "[1,200 links left out: a script, a jump within the page, not http(s), or a URL that is broken or over 10,000 characters]",
     ]);
   });
 });

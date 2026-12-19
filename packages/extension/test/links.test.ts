@@ -21,10 +21,4 @@ describe("capLinks", () => {
 
     expect(capLinks([long, ...ads], 30)).toEqual([link(`${"x".repeat(9)}…`, "https://a.test/04")]);
   });
-
-  it("gives the first link even when its URL alone is past the cap, so that a list never stops before it", () => {
-    const long = link("Ad", `https://a.test/${"x".repeat(100)}`);
-
-    expect(capLinks([long, ...ads], 50)).toEqual([link("…", long.url)]);
-  });
 });

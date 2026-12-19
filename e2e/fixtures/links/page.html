@@ -14,7 +14,8 @@
       <a href="/logo"><img alt="Acme logo" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></a>
       <a href="/labelled" aria-label="Read the Acme ad">more</a>
       <a href="/nameless"><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" width="10" height="10"></a>
-      <svg width="80" height="20"><a href="/chart"><text y="15">Chart part</text></a></svg>
+      <svg width="80" height="20"><a href="/chart"><text y="15">Chart part</text></a><a><text x="60" y="15">No href</text></a></svg>
+      <a href="/component"><job-title></job-title></a>
     </section>
     <section id="repeats">
       <a href="/twice">Twice</a> <a href="/twice">Twice</a>
@@ -34,7 +35,10 @@
       <a href="page.html#plain">To the plain links</a>
       <a href="#">Nowhere</a>
       <a href="mailto:jobs@example.com">Mail</a>
+      <a href="https://not a url/">Broken</a>
+      <a class="long">Too long</a>
       <a href="#/jobs/7">A route of a one-page app</a>
+      <a href="#jobs/8">Another route</a>
     </section>
     <section id="map">
       <img alt="Offices" usemap="#offices" width="100" height="50" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">
@@ -43,10 +47,23 @@
         <area shape="rect" coords="50,0,100,50" href="/offices/oslo" alt="Oslo">
         <area shape="default" alt="No href">
       </map>
+      <img alt="Plan" usemap="#plan" width="100" height="50" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">
+      <map id="plan"><area shape="default" href="/plan" alt="Plan of the office"></map>
       <map name="unused"><area shape="default" href="/unused" alt="Unused map"></map>
     </section>
     <section id="components"><job-card><a href="/slotted">Slotted</a></job-card></section>
     <script>
+      document.querySelector(".long").href = `/long?q=${"x".repeat(10_000)}`;
+      customElements.define(
+        "job-title",
+        class extends HTMLElement {
+          constructor() {
+            super();
+            this.attachShadow({ mode: "open" }).innerHTML = "<job-name></job-name>";
+            this.shadowRoot.firstChild.attachShadow({ mode: "closed" }).innerHTML = "<b>Data</b> engineer";
+          }
+        },
+      );
       customElements.define(
         "job-card",
         class extends HTMLElement {
