@@ -159,8 +159,9 @@ browser.runtime.onMessage.addListener((message: PopupRequest, sender) => {
     case "allow-read":
       return consent.allowRead(String(message.site)).then(() => consent.view());
     case "allow-interact":
-      if (message.duration !== "always" && message.duration !== "session") return undefined;
-      return consent.allowInteract(String(message.site), message.duration).then(() => consent.view());
+      if (message.duration === "always") return consent.allowInteract(String(message.site), "always").then(() => consent.view());
+      if (message.duration !== "session" || !Array.isArray(message.shown)) return undefined;
+      return consent.allowInteract(String(message.site), "session", message.shown.map(String)).then(() => consent.view());
     case "deny":
       return consent.deny(String(message.site), levelOf(message.level)).then(() => consent.view());
     case "revoke":

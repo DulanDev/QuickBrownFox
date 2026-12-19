@@ -331,6 +331,11 @@ section.urgent .list li > span {
   flex-basis: 100%;
   font-weight: 550;
 }
+/* What an answer adds, under the request. */
+section.urgent .list li > p {
+  flex-basis: 100%;
+  margin: 0;
+}
 
 /* Pairing sits under the connection state, in the same group. */
 .paired {

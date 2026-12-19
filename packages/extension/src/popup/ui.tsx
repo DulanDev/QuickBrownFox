@@ -1,5 +1,5 @@
 /** The popup's small building blocks. Icons are decoration: every control is named by its text or label. */
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { CircleCheck, CircleDashed, TriangleAlert, type LucideIcon } from "lucide-react";
 
 /** The first characters of a Session's id ("s-" and 6 hex digits): enough to tell one App's Sessions apart. */
@@ -55,12 +55,15 @@ export interface ItemAction {
   primary?: boolean;
 }
 
-/** A list item: text, then buttons. A button stays disabled once pressed, until the list changes. */
-export function Item({ text, actions }: { text: string; actions: ItemAction[] }) {
+/** A list item: text, a note under it if it has one, then buttons. A button stays disabled once pressed, until the list changes. */
+export function Item({ text, note, actions }: { text: string; note?: string; actions: ItemAction[] }) {
   const [pressed, setPressed] = useState(false);
+  // New actions come with each new list: a request that is still there can be answered again.
+  useEffect(() => setPressed(false), [actions]);
   return (
     <li>
       <span>{text}</span>
+      {note && <p className="muted">{note}</p>}
       {actions.map(({ icon, label, name, onClick, primary }) => (
         <Button
           key={label}

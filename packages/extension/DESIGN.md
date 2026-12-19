@@ -202,7 +202,7 @@ A warm, near-neutral ground with one saturated fox orange and a small green/ochr
 - **Group White** (group / group-dark): cards and the header bar.
 - **Hairline** (line / line-dark): group borders, row dividers, the hairline above a second label.
 - **Ink** (ink / ink-dark): all primary text.
-- **Soft Grey** (soft / soft-dark): group labels, empty-state sentences, placeholders, audit meta.
+- **Soft Grey** (soft / soft-dark): group labels, empty-state sentences, request notes, placeholders, audit meta.
 - **Control** (control, control-line, control-hover and dark twins): secondary buttons and inputs.
 - **Idle Tint** (idle-tint): the neutral status pill.
 
@@ -218,7 +218,7 @@ A warm, near-neutral ground with one saturated fox orange and a small green/ochr
 
 **The Mark Keeps Its Orange Rule.** #E8501A belongs to the logo. Any orange that carries or sits behind text uses the accent tokens, which pass WCAG AA.
 
-**The No Nudge Rule.** Controls that widen consent (Until Firefox closes, Always) are secondary buttons, never primary. The accent marks answering, not granting more.
+**The No Nudge Rule.** Controls that widen consent (Until Firefox closes, Always, Allow Interact on a Read request) are secondary buttons, never primary. The accent marks answering, not granting more.
 
 ## Typography
 
@@ -245,7 +245,7 @@ A warm, near-neutral ground with one saturated fox orange and a small green/ochr
 
 A single column, 340px wide, sized to its content; the popup scrolls once, with no inner scroll areas. A full-width header bar (mark, name, status pill; 10px 14px padding, hairline below) sits above a stack of groups with 10px gaps and 10px side margins. Inside a group, 12px horizontal padding; a label then its content; a second label sits below a hairline with 8px above it.
 
-Rows are a flex line: text that takes the space, then its buttons. In the urgent group the request sentence takes its own line and the buttons wrap below it. Input rows pair a field with its submit button with a 6px gap. The spacing rhythm is small and even: 4, 6, 8, 10, 12px.
+Rows are a flex line: text that takes the space, then its buttons. In the urgent group the request sentence takes its own line, any note its own below that, and the buttons wrap below them. Input rows pair a field with its submit button with a 6px gap. The spacing rhythm is small and even: 4, 6, 8, 10, 12px.
 
 Group order is fixed by importance: Requests (only when pending), Connection (with Pairing inside it), Read any site, Sites agents may read, Blocked sites, Audit log.
 
@@ -271,7 +271,7 @@ Quiet, native-feeling, one accent at most per group.
 - **Primary:** Deep Fox fill and border with white text (dark: Lifted Fox with Night Ink text). Used for answering a request (Allow Read) and submitting a form (Pair).
 - **Primary hover:** fill and border move to Ember (accent-hover); the text colour stays. No brightness filters.
 - **Secondary:** Control fill, Control-line border, Ink text; hover moves to Control-hover.
-- **Row action:** a secondary button at 3px 9px, text only (Deny, Revoke, Unblock, Block). Its accessible name says which Site it acts on.
+- **Row action:** a secondary button at 3px 9px, text only (Allow Interact on a Read request, Deny, Revoke, Unblock, Block). Its accessible name says which Site it acts on.
 - **Icons:** Lucide at 14px, decorative (`aria-hidden`), only on primary and mode actions (Allow Read, Allow Interact this session, Pair, Un-pair, Until Firefox closes, Always, Turn off).
 - **Disabled:** 55% opacity, default cursor. A row's buttons stay disabled once pressed until the list changes.
 - **Focus:** 2px accent outline, 2px offset.
@@ -285,6 +285,12 @@ Quiet, native-feeling, one accent at most per group.
 - **Background:** Group White on Warm Ground.
 - **Border:** 1px hairline; the urgent group (Requests) uses the accent border and an Ember Text label.
 - **Internal Padding:** 0 12px 10px; the label carries its own 9px top padding.
+
+### Requests
+Each request is a sentence in body strong (who asks for what, on which Site), then its answers on one line.
+- **Read request:** Allow Read (primary), Allow Interact (secondary), Deny. A soft-grey note under the sentence says what Allow Interact gives, to which Sessions and for how long: "Allow Interact lets Claude Code read, click, type and otherwise act there, until its session ends." It answers both levels in one press, for the Sessions the note names only. With no Session left waiting, the note and the button are left out.
+- **Interact request:** This session (primary), Always, Deny.
+- **Names:** where an App has several Sessions waiting, each is named with its short id. A Site can have both requests at once, so each button's accessible name is its own: "Allow Interact and Read this session for …" on the Read request, "Allow Interact this session for …" on the Interact request.
 
 ### Inputs
 - **Style:** Control fill, Control-line border, 7px radius, 5px 9px padding, soft-grey placeholder.
@@ -315,6 +321,6 @@ Newest first. Each entry: a meta line (time · app · Session) at 11px soft grey
 - **Don't** load remote fonts, images or scripts; the extension ships with the default CSP and AMO rules.
 - **Don't** put white text on #E8501A or use it outside the mark.
 - **Don't** add a second accent colour or make a consent-widening control primary.
-- **Don't** put icons on row actions (Deny, Revoke, Unblock, Block).
+- **Don't** put icons on row actions (Allow Interact on a Read request, Deny, Revoke, Unblock, Block).
 - **Don't** add inner scroll areas; the popup scrolls once.
 - **Don't** separate rows with shadows or filled bars; use the hairline.

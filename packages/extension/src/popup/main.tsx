@@ -1,7 +1,7 @@
 /**
  * The popup: shows the connection and Pairing state, takes the Pairing code,
- * and un-pairs. It lists agents' requests to read a Site, with Allow Read and
- * Deny, and to act on one, with Allow Interact this session or always, and Deny;
+ * and un-pairs. It lists agents' requests to read a Site, with Allow Read, Allow
+ * Interact for this session and Deny, and to act on one, with Allow Interact this session or always, and Deny;
  * the Read any site switch, the Sites agents may read and may act on, each with Revoke,
  * the Blocked sites, each with Unblock, eval, with its warning and the buttons that turn it on and off, and the newest entries of the audit
  * log. The Stop group halts every agent, and Resume lets them carry on. All

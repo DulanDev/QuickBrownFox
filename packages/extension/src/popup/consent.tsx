@@ -26,21 +26,32 @@ export function Requests({ view, show }: { view: ConsentView; show: Show }) {
             <Item
               key={`read ${site}`}
               text={`${apps.join(", ")} asks to read ${site}`}
+              note={sessions.length > 0 ? interactNote(sessions) : undefined}
               actions={[
                 { icon: Check, label: "Allow Read", name: `Allow Read for ${site}`, onClick: () => change({ type: "allow-read", site }, show), primary: true },
+                // "This session" covers the Sessions that wait: with none left, it would cover nobody.
+                ...(sessions.length > 0
+                  ? [
+                      {
+                        label: "Allow Interact",
+                        name: `Allow Interact and Read this session for ${site}`,
+                        onClick: () => change({ type: "allow-interact", site, duration: "session", shown: ids(sessions) }, show),
+                      },
+                    ]
+                  : []),
                 { label: "Deny", name: `Deny ${site}`, onClick: () => change({ type: "deny", site }, show) },
               ]}
             />
           ) : (
             <Item
               key={`interact ${site}`}
-              text={`${askers(sessions, apps)} asks to interact with ${site}. Allow Interact:`}
+              text={`${askers(sessions)} asks to interact with ${site}. Allow Interact:`}
               actions={[
                 {
                   icon: MousePointerClick,
                   label: "This session",
                   name: `Allow Interact this session for ${site}`,
-                  onClick: () => change({ type: "allow-interact", site, duration: "session" }, show),
+                  onClick: () => change({ type: "allow-interact", site, duration: "session", shown: ids(sessions) }, show),
                   primary: true,
                 },
                 { label: "Always", name: `Allow Interact always for ${site}`, onClick: () => change({ type: "allow-interact", site, duration: "always" }, show) },
@@ -54,14 +65,22 @@ export function Requests({ view, show }: { view: ConsentView; show: Show }) {
   );
 }
 
+/** The Sessions a "this session" answer covers: those the request names when the user presses. */
+const ids = (sessions: SessionOwner[]) => sessions.map(({ id }) => id);
+
+/** What Allow Interact on a Read request gives, to which Sessions and for how long. */
+function interactNote(sessions: SessionOwner[]): string {
+  const until = sessions.length === 1 ? "its session ends" : "their sessions end";
+  return `Allow Interact lets ${askers(sessions)} read, click, type and otherwise act there, until ${until}.`;
+}
+
 /**
- * Who waits on an Interact request: each App, and each Session's short id
- * where one App has several, so the user sees every Session "This session" covers.
+ * Who waits on a request: each App, and each Session's short id where one
+ * App has several, so the user sees every Session a "this session" answer covers.
  */
-function askers(sessions: SessionOwner[], apps: string[]): string {
-  if (sessions.length === 0) return apps.join(", ");
+function askers(sessions: SessionOwner[]): string {
   const several = (app: string) => sessions.filter((s) => s.app === app).length > 1;
-  return sessions.map(({ id, app }) => (several(app) ? `${app} (${shortSession(id)})` : app)).filter((t, i, all) => all.indexOf(t) === i).join(", ");
+  return sessions.map(({ id, app }) => (several(app) ? `${app} (${shortSession(id)})` : app)).join(", ");
 }
 
 const READ_ANY_TEXT: Record<ReadAnyMode, string> = {

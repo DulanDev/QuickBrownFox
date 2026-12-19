@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { Consent } from "../src/consent.ts";
+import { Consent, type ConsentView } from "../src/consent.ts";
 
 /** The two WebExtension APIs the Consent uses: local storage and the toolbar badge. */
 function fakeBrowser() {
@@ -49,7 +49,7 @@ describe("Interact consent requests and grants", () => {
   it("gives a This session grant to each Session waiting on the request, and to no other", async () => {
     await consent.request("qbf.test", "interact", A);
     await consent.request("qbf.test", "interact", C);
-    await consent.allowInteract("qbf.test", "session");
+    await consent.allowInteract("qbf.test", "session", [A.id, C.id]);
     expect(await interactGrants()).toEqual([
       { site: "qbf.test", level: "interact", session: A },
       { site: "qbf.test", level: "interact", session: C },
@@ -61,7 +61,7 @@ describe("Interact consent requests and grants", () => {
 
   it("stores an Always grant but never a This session grant", async () => {
     await consent.request("qbf.test", "interact", A);
-    await consent.allowInteract("qbf.test", "session");
+    await consent.allowInteract("qbf.test", "session", [A.id]);
     await consent.request("other.test", "interact", A);
     await consent.allowInteract("other.test", "always");
     expect(fake.stored.grants).toEqual([{ site: "other.test", level: "interact" }]);
@@ -74,7 +74,7 @@ describe("Interact consent requests and grants", () => {
     await consent.request("qbf.test", "read", A);
     await consent.request("qbf.test", "read", C);
     await consent.request("qbf.test", "interact", A);
-    await consent.allowInteract("qbf.test", "session");
+    await consent.allowInteract("qbf.test", "session", [A.id]);
     // Other App still can't read: its Read request stays.
     expect((await consent.view()).pending).toEqual([{ site: "qbf.test", level: "read", apps: ["Test App", "Other App"], sessions: [C] }]);
     await consent.request("qbf.test", "interact", C);
@@ -91,7 +91,7 @@ describe("Interact consent requests and grants", () => {
 
   it("ends a Session's This session grants with it, and its Interact requests once no Session waits", async () => {
     await consent.request("qbf.test", "interact", A);
-    await consent.allowInteract("qbf.test", "session");
+    await consent.allowInteract("qbf.test", "session", [A.id]);
     await consent.request("other.test", "interact", A);
     await consent.request("other.test", "read", A);
     await consent.endSession(A.id);
@@ -102,7 +102,7 @@ describe("Interact consent requests and grants", () => {
 
   it("ends every This session grant and Interact request when every Session ends, keeping Always grants", async () => {
     await consent.request("qbf.test", "interact", A);
-    await consent.allowInteract("qbf.test", "session");
+    await consent.allowInteract("qbf.test", "session", [A.id]);
     await consent.request("other.test", "interact", B);
     await consent.allowInteract("other.test", "always");
     await consent.request("third.test", "interact", C);
@@ -112,9 +112,90 @@ describe("Interact consent requests and grants", () => {
   });
 });
 
+describe("allowing Interact from a Read request", () => {
+  it("gives a This session grant to each Session that asked to read, and answers the request", async () => {
+    await consent.request("qbf.test", "read", A);
+    await consent.request("qbf.test", "read", C);
+    await consent.allowInteract("qbf.test", "session", [A.id, C.id]);
+    expect((await consent.view()).grants).toEqual([
+      { site: "qbf.test", level: "interact", session: A },
+      { site: "qbf.test", level: "interact", session: C },
+    ]);
+    expect((await consent.view()).pending).toEqual([]);
+    expect(fake.badge.text).toBe("");
+  });
+
+  it("covers only the Sessions the user was shown, when others wait on the Site's Interact request", async () => {
+    await consent.request("qbf.test", "read", A);
+    await consent.request("qbf.test", "interact", A);
+    await consent.request("qbf.test", "interact", B);
+    await consent.allowInteract("qbf.test", "session", [A.id]);
+    expect((await interactGrants()).map((g) => g.session)).toEqual([A]);
+    // B still can't act: the Interact request stays, for B alone.
+    expect((await consent.view()).pending).toEqual([{ site: "qbf.test", level: "interact", apps: ["Test App"], sessions: [B] }]);
+  });
+
+  it("answers the Site's Interact request too once it covers every Session waiting on it", async () => {
+    await consent.request("qbf.test", "read", A);
+    await consent.request("qbf.test", "read", C);
+    await consent.request("qbf.test", "interact", A);
+    await consent.allowInteract("qbf.test", "session", [A.id, C.id]);
+    expect((await consent.view()).pending).toEqual([]);
+  });
+
+  it("leaves out a Session that asked after the user was shown the request, which keeps waiting", async () => {
+    await consent.request("qbf.test", "read", A);
+    await consent.request("qbf.test", "read", C);
+    await consent.allowInteract("qbf.test", "session", [A.id]);
+    expect((await interactGrants()).map((g) => g.session)).toEqual([A]);
+    expect((await consent.view()).pending.map((p) => p.sessions)).toEqual([[C]]);
+  });
+
+  it("grants nothing to a Session that has ended or never asked, and keeps the request to answer", async () => {
+    await consent.request("qbf.test", "read", A);
+    await consent.endSession(A.id);
+    await consent.allowInteract("qbf.test", "session", [A.id, B.id]);
+    expect((await consent.view()).grants).toEqual([]);
+    expect((await consent.view()).pending).toEqual([{ site: "qbf.test", level: "read", apps: ["Test App"], sessions: [] }]);
+  });
+
+  it("ends with the Session, and is never stored", async () => {
+    await consent.request("qbf.test", "read", A);
+    await consent.allowInteract("qbf.test", "session", [A.id]);
+    expect(fake.stored.grants).toEqual([]);
+    await consent.endSession(A.id);
+    expect((await consent.view()).grants).toEqual([]);
+  });
+
+  it("grants nothing on a Blocked site", async () => {
+    await consent.request("qbf.test", "read", A);
+    await consent.block("qbf.test");
+    await consent.allowInteract("qbf.test", "session", [A.id]);
+    expect((await consent.view()).grants).toEqual([]);
+  });
+
+  it("gives no Interact consent when the user allows Read alone", async () => {
+    await consent.request("qbf.test", "read", A);
+    await consent.allowRead("qbf.test");
+    expect((await consent.view()).grants).toEqual([{ site: "qbf.test", level: "read" }]);
+  });
+
+  // The popup offers "this session" only while a Session is left, so it must hear of each one that ends.
+  it.each([
+    ["one Session ends", () => consent.endSession(A.id)],
+    ["every Session ends", () => consent.endAllSessions()],
+  ])("tells an open popup that a Read request has no Session left when %s", async (_, end) => {
+    const shown: ConsentView[] = [];
+    consent = new Consent((view) => shown.push(view));
+    await consent.request("qbf.test", "read", A);
+    await end();
+    expect(shown.at(-1)?.pending).toEqual([{ site: "qbf.test", level: "read", apps: ["Test App"], sessions: [] }]);
+  });
+});
+
 it("replaces a Site's This session grants with an Always grant", async () => {
   await consent.request("qbf.test", "interact", A);
-  await consent.allowInteract("qbf.test", "session");
+  await consent.allowInteract("qbf.test", "session", [A.id]);
   await consent.request("qbf.test", "interact", B);
   await consent.allowInteract("qbf.test", "always");
   expect(await interactGrants()).toEqual([{ site: "qbf.test", level: "interact" }]);
@@ -126,7 +207,7 @@ describe("revoking Interact grants", () => {
     await consent.allowInteract("qbf.test", "always");
     await consent.request("qbf.test", "interact", A);
     await consent.request("qbf.test", "interact", B);
-    await consent.allowInteract("qbf.test", "session");
+    await consent.allowInteract("qbf.test", "session", [A.id, B.id]);
     await consent.request("qbf.test", "read", C);
     await consent.allowRead("qbf.test");
   });
