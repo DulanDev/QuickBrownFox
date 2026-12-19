@@ -27,7 +27,6 @@ import {
   type WaitResult,
   type HistoryAction,
   type ListedTab,
-  type PingResult,
   type RpcPeer,
   type FindResult,
   type AmbiguousTargetData,
@@ -56,11 +55,13 @@ import {
   type ConsentWaitParams,
   WAITS_FOR_CONSENT,
 } from "@quickbrownfox/protocol";
+import { checkVersions, describeMismatch, missingMethod } from "./compatibility.ts";
 import { ParseError, unknownCommand, type CommandShape, type FlagSpec, type ParsedCommand } from "./parse.ts";
 import type { Session } from "./session.ts";
 import { checkTarget, SEE_TARGETS, TARGETS_HELP, toTarget } from "./target.ts";
 import { describeSize, readUploadFiles } from "./upload-files.ts";
 import { ALLOW_FOLDER_HELP } from "./upload-policy.ts";
+import { VERSION } from "./version.ts";
 import { describePart, OFFSET_FLAG, offsetOf, type Part } from "./read-on.ts";
 import { requests } from "./requests.ts";
 import { consoleCommand } from "./console-messages.ts";
@@ -227,16 +228,16 @@ const help: CommandSpec = {
 
 const status: CommandSpec = {
   name: "status",
-  summary: "Check that the QuickBrownFox add-on is connected.",
+  summary: "Check that the QuickBrownFox add-on is connected, and show its version and the Daemon's.",
   async run({ engine }) {
     const extension = engine.extension();
     if (!extension) throw notConnected(engine);
     try {
-      const info = await extension.call<PingResult>(ExtensionMethods.ping);
-      return `extension connected (QuickBrownFox ${info.extensionVersion}, browser ${info.browserVersion})`;
+      const { extensionVersion, browserVersion, older } = await checkVersions(extension);
+      const connected = `extension connected (QuickBrownFox ${extensionVersion}, browser ${browserVersion}), Daemon ${VERSION}`;
+      return older ? `${connected}\nSome commands won't work. ${describeMismatch(older, extensionVersion)}` : connected;
     } catch (error) {
-      if (error instanceof RpcError && error.code === "NOT_CONNECTED") throw notConnected(engine);
-      throw error;
+      throw orNotConnected(engine, error);
     }
   },
 };
@@ -309,8 +310,8 @@ const get: CommandSpec = {
     "call. --offset counts characters, or links for get links, or chosen options for a select.\n" +
     "The page can change between two reads: what moved may then be missing, or show twice.\n" +
     "Text and links are the page's own: to read a frame's, name a target in that frame.\n" +
-    "All but url and title need the user's Read consent for the page's Site; without it the step fails and\n" +
-    "says what to ask the user.\n\n" +
+    "All but url and title need the user's Read consent for the page's Site. Without it the step waits a\n" +
+    "while for the user to allow it. If they don't, it fails and says what to ask them.\n\n" +
     SEE_TARGETS,
   args: [{ name: "what", required: true }, { name: "target" }],
   flags: [OFFSET_FLAG],
@@ -1260,7 +1261,9 @@ export async function callTab<T>(engine: EngineContext, method: string, params: 
   try {
     return await extension.call<T>(method, { session: engine.session.ref, ...wait, ...params });
   } catch (error) {
-    if (error instanceof RpcError && error.code === "NOT_CONNECTED") throw notConnected(engine);
+    if (error instanceof RpcError && error.code === "UNKNOWN_METHOD") {
+      throw await missingMethod(extension).catch((failure: unknown) => orNotConnected(engine, failure));
+    }
     // The current tab is gone: the next goto opens a new one. A tab that is not an agent tab stays
     // selected, to be read; goto declines to reuse it by itself. Another tab being gone changes nothing.
     if (error instanceof RpcError && error.code === ErrorCodes.tabClosed && params.tabId === engine.session.currentTab) {
@@ -1271,7 +1274,7 @@ export async function callTab<T>(engine: EngineContext, method: string, params: 
       const data = error.data as Partial<AmbiguousTargetData> | undefined;
       if (typeof data?.document === "string") engine.session.gotRefs(params.tabId, data.document, data.frames ?? {});
     }
-    throw error;
+    throw orNotConnected(engine, error);
   }
 }
 
@@ -1282,6 +1285,11 @@ export function normalizeUrl(url: string): string {
   const host = url.split(/[/:?#]/, 1)[0]!.toLowerCase();
   const loopback = host === "localhost" || host.endsWith(".localhost") || /^127\.\d+\.\d+\.\d+$/.test(host) || url.startsWith("[::1]");
   return `${loopback ? "http" : "https"}://${url}`;
+}
+
+/** The error to throw for a failed call: what to tell the user when the link dropped meanwhile, or else the failure itself. */
+function orNotConnected(engine: EngineContext, error: unknown): unknown {
+  return error instanceof RpcError && error.code === "NOT_CONNECTED" ? notConnected(engine) : error;
 }
 
 function notConnected(engine: EngineContext): Error {

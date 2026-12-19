@@ -2,7 +2,7 @@ import type { PartParams, PartResult } from "./parts.ts";
 import { DEFAULT_TIMEOUT_MS } from "./rpc.ts";
 /** Methods the extension answers for the Daemon. */
 export const ExtensionMethods = {
-  /** Round trip that proves the extension is alive. */
+  /** Round trip that proves the extension is alive, and tells each half the other's version. */
   ping: "extension.ping",
   /** Load a URL in the Session's agent tab, opening one if needed, and wait for the page to load. */
   navigate: "tab.navigate",
@@ -88,9 +88,16 @@ export const ExtensionMethods = {
   sessionEnded: "session.ended",
 } as const;
 
+export interface PingParams {
+  /** The Daemon's version. One older than 0.2.1 doesn't say it. */
+  daemonVersion?: string;
+}
+
 export interface PingResult {
   extensionVersion: string;
   browserVersion: string;
+  /** Every method the extension answers. One older than 0.2.1 doesn't say. */
+  methods?: string[];
 }
 
 /** Who is asking: every tab method carries it, so the extension can apply its policy and log the call. */

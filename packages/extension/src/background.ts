@@ -135,6 +135,7 @@ const handlers: RpcHandlers = {
   [ExtensionMethods.ping]: async (): Promise<PingResult> => ({
     extensionVersion: browser.runtime.getManifest().version,
     browserVersion: (await browser.runtime.getBrowserInfo()).version,
+    methods: Object.keys(handlers),
   }),
 };
 

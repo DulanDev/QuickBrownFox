@@ -1,7 +1,7 @@
 /**
- * The Connection group: how the link to the Daemon stands, then Pairing: the
- * code, or Un-pair, and the user's OK to share data with AI apps. Last, the
- * Daemon's port.
+ * The Connection group: how the link to the Daemon stands, the versions, then
+ * Pairing: the code, or Un-pair, and the user's OK to share data with AI apps.
+ * Last, the Daemon's port.
  */
 import { useEffect, useRef, useState } from "react";
 import { Link, Share2, Unplug } from "lucide-react";
@@ -28,10 +28,18 @@ export function Connection({ status, dataConsent }: { status?: LinkStatus; dataC
         </State>
       )}
       {status?.notice && <p className="notice">{status.notice}</p>}
+      <Versions status={status} />
       <Pairing status={status} dataConsent={dataConsent} />
       {status && <Port status={status} />}
     </Section>
   );
+}
+
+/** Both halves' versions, as they update separately. The Daemon says its own only to a paired extension, just after it connects. */
+function Versions({ status }: { status?: LinkStatus }) {
+  const addOn = `Add-on version ${browser.runtime.getManifest().version}`;
+  const linked = status?.connection === "connected" && status.paired;
+  return <p className="muted">{linked ? `${addOn}, Daemon version ${status.daemonVersion ?? "unknown (0.2.0 and older don't say it)"}.` : `${addOn}.`}</p>;
 }
 
 /** How long Firefox gets to open its prompt. It drops a request whose popup closes before that. */
