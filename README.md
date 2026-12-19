@@ -110,8 +110,8 @@ For GitHub Copilot in VS Code, add it to `~/.copilot/mcp-config.json` for every 
 | --- | --- |
 | `snapshot [<target>] [-i] [--depth <n>]` | Outline the page's accessible elements, or one element's part of the page, with a Ref (such as `e12`) on each element you can act on |
 | `find "<text>"` | List the visible elements whose name or text contains the text, with their Refs |
-| `get url\|title\|text` | Read the current tab's URL, title or visible text |
-| `get links [<target>]` | List the links the page or one element shows, with their text and URLs |
+| `get url\|title\|text` | Read the current tab's URL, title or visible text. A long text comes in parts: the note under each part gives the command for the next, such as `get text --offset 20000` |
+| `get links [<target>]` | List the links the page or one element shows, with their text and URLs. `--offset <n>` skips the first links |
 | `get text\|value <target>`, `get count <target>` | Read one element's text or a field's value, or count the elements a target matches |
 | `wait <ms>`, `wait <target>`, `wait --text "<text>"` | Wait a time, or until an element or some text shows |
 | `screenshot [<target>] [--full]` | Take an image of the visible part of the tab, one element or the whole page |

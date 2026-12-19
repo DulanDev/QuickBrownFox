@@ -37,7 +37,7 @@ import {
   type TabInfo,
   type SnapshotResult,
   type TabListResult,
-  type TextResult,
+  type TextPart,
   describeLink,
   REDACTED,
   MAX_LINK_URL_CHARS,
@@ -62,6 +62,7 @@ import { checkTarget, SEE_TARGETS, TARGETS_HELP, toTarget } from "./target.ts";
 import { describeSize, readUploadFiles } from "./upload-files.ts";
 import { ALLOW_FOLDER_HELP } from "./upload-policy.ts";
 import { VERSION } from "./version.ts";
+import { describePart, OFFSET_FLAG, offsetOf, type Part } from "./read-on.ts";
 import { requests } from "./requests.ts";
 import { consoleCommand } from "./console-messages.ts";
 
@@ -88,7 +89,7 @@ export interface CommandSpec extends CommandShape {
   summary: string;
   /** More detail for `help <command>`, if the usage line and flags aren't enough. */
   details?: string;
-  /** Does the step. Returns its output, if any, maybe with an image. Throws to fail the step. */
+  /** Does the step. Returns its output, if any, maybe with more than text. Throws to fail the step. */
   run(context: RunContext, command: ParsedCommand): Promise<string | void | StepOutput>;
 }
 
@@ -101,10 +102,16 @@ export interface StepImage {
   mimeType: string;
 }
 
-/** A step's output with an image: its text lines, and the image. */
+/** A step's output when it is more than text: its text lines, with an image or a way to read on. */
 export interface StepOutput {
   text?: string;
-  image: StepImage;
+  image?: StepImage;
+  /**
+   * For a part of a longer read: how to read on if only the first `shown`
+   * characters of `text` are shown, such as `` `get text --offset 20000` ``, or
+   * undefined if they hold all there is.
+   */
+  readOn?(shown: number): string | undefined;
 }
 
 export type Registry = ReadonlyMap<string, CommandSpec>;
@@ -264,6 +271,18 @@ const historyCommand = (action: HistoryAction, summary: string): CommandSpec => 
 });
 
 const GET_WHAT = ["url", "title", "text", "links", "value", "count"] as const;
+/** What `--offset` counts, for each kind of `get` that takes it. */
+const GET_OFFSET_UNITS: Readonly<Partial<Record<(typeof GET_WHAT)[number], string>>> = {
+  text: "characters",
+  links: "links",
+  value: "characters or chosen options",
+};
+
+/** The `--offset` of a `get`, if it has one. Throws a `ParseError` if it can't be. */
+function getOffset(command: ParsedCommand): number | undefined {
+  const what = command.args[0] as (typeof GET_WHAT)[number];
+  return offsetOf(command, `get ${what}`, GET_OFFSET_UNITS[what]);
+}
 
 const get: CommandSpec = {
   name: "get",
@@ -286,12 +305,18 @@ const get: CommandSpec = {
     "                    card security code or one-time code is never read.\n" +
     "get count <target>  how many elements the target matches, 0 included. The one place where a target\n" +
     "                    may match several elements.\n" +
-    "Text, links and values are cut at 20,000 characters, links always between two. Text and links are\n" +
-    "the page's own: to read a frame's, name a target in that frame. All but url and title need the user's\n" +
-    "Read consent for the page's Site; without it the step fails and says what to ask the user.\n\n" +
+    "Text, links and values are cut at 20,000 characters, links always between two. The note under a cut\n" +
+    "gives the command for the next part, such as `get text --offset 20000`: run it as it is, one part per\n" +
+    "call. --offset counts characters, or links for get links, or chosen options for a select.\n" +
+    "The page can change between two reads: what moved may then be missing, or show twice.\n" +
+    "Text and links are the page's own: to read a frame's, name a target in that frame.\n" +
+    "All but url and title need the user's Read consent for the page's Site; without it the step fails and\n" +
+    "says what to ask the user.\n\n" +
     SEE_TARGETS,
   args: [{ name: "what", required: true }, { name: "target" }],
-  check({ args: [what, target] }) {
+  flags: [OFFSET_FLAG],
+  check(command) {
+    const [what, target] = command.args;
     if (!(GET_WHAT as readonly string[]).includes(what!)) {
       throw new ParseError(`get: unknown value "${what}", expected one of: ${GET_WHAT.join(", ")}. Run \`help get\` for usage.`);
     }
@@ -301,27 +326,35 @@ const get: CommandSpec = {
     if ((what === "value" || what === "count") && target === undefined) {
       throw new ParseError(`get ${what}: missing <target>. Run \`help get\` for usage.`);
     }
+    getOffset(command);
     if (target !== undefined) checkTarget("get", target);
   },
-  async run({ engine }, { args: [what, target] }) {
+  async run({ engine }, command) {
+    const [what, target] = command.args;
     const tabId = engine.session.requireTab();
     const targetParams = target === undefined ? {} : { target: toTarget(engine.session, tabId, target) };
+    const offset = getOffset(command);
+    const partParams = { tabId, ...targetParams, ...(offset === undefined ? {} : { offset }) };
     if (what === "text") {
-      const { text, cut } = await callTab<TextResult>(engine, ExtensionMethods.text, { tabId, ...targetParams });
-      return withCut(text, cut, "text");
+      return describePart(command, get, textPart(await callTab<TextPart>(engine, ExtensionMethods.text, partParams), "text"));
     }
     if (what === "links") {
-      return describeLinks(await callTab<LinksResult>(engine, ExtensionMethods.links, { tabId, ...targetParams }));
+      return describePart(command, get, linksPart(await callTab<LinksResult>(engine, ExtensionMethods.links, partParams)));
     }
     if (what === "value") {
-      const value = await callTab<ValueResult>(engine, ExtensionMethods.value, { tabId, ...targetParams });
+      const value = await callTab<ValueResult>(engine, ExtensionMethods.value, partParams);
       if (value.kind === "checked") return value.checked ? "checked" : "unchecked";
       if (value.kind === "options") {
-        if (value.selected.length === 0 && value.cut === 0) return "(nothing selected)";
-        const note = value.cut === 0 ? [] : [`[${value.cut.toLocaleString("en-US")} more chosen options not shown]`];
-        return [...value.selected, ...note].join("\n");
+        return describePart(command, get, {
+          offset: value.offset,
+          content: value.selected,
+          left: value.cut,
+          empty: "(nothing selected)",
+          cutNote: `${counted(value.cut, "more chosen option")} not shown`,
+          describeWhole: (total) => `${counted(total, "option")} ${total === 1 ? "is" : "are"} chosen`,
+        });
       }
-      return value.text === "" && value.cut === 0 ? "(empty)" : withCut(value.text, value.cut, "value");
+      return describePart(command, get, { ...textPart(value, "value"), empty: "(empty)" });
     }
     if (what === "count") {
       const { count } = await callTab<CountResult>(engine, ExtensionMethods.count, { tabId, ...targetParams });
@@ -332,33 +365,43 @@ const get: CommandSpec = {
   },
 };
 
-/** The links, one per line, then a note each on those past the cap, those with a secret, and those left out. */
-function describeLinks({ links, total, leftOut }: LinksResult): string {
-  const lines = links.length === 0 ? ["(no links)"] : links.map(describeLink);
-  const left = total - links.length;
-  if (left > 0) {
-    const shown = lines.join("\n").length.toLocaleString("en-US");
-    lines.push(`[links cut at ${shown} characters: ${counted(left, "more link")} not shown]`);
-  }
+/** A page's or an element's text, or a field's, as a part. */
+function textPart({ text, cut, offset }: TextPart, what: string): Part {
+  return {
+    offset,
+    content: text,
+    left: cut,
+    cutNote: `${what} cut at ${text.length.toLocaleString("en-US")} characters: ${cut.toLocaleString("en-US")} more not shown`,
+    describeWhole: (total) => `the ${what} is ${counted(total, "character")} long`,
+  };
+}
+
+/** The links, one per line, with a note each on those past the cap, those with a secret, and those left out. */
+function linksPart({ links, total, leftOut, offset }: LinksResult): Part {
+  const lines = links.map(describeLink);
+  const left = total - (offset ?? 0) - links.length;
+  const notes: string[] = [];
   const secret = links.filter((link) => link.url.includes(REDACTED)).length;
   if (secret > 0) {
-    lines.push(`[${counted(secret, "link")} with a secret in the URL, shown as ${REDACTED}: goto can't open such a URL, but \`click\` can open the link, in an agent tab]`);
+    notes.push(`[${counted(secret, "link")} with a secret in the URL, shown as ${REDACTED}: goto can't open such a URL, but \`click\` can open the link, in an agent tab]`);
   }
   if (leftOut > 0) {
-    lines.push(`[${counted(leftOut, "link")} left out: a script, a jump within the page, not http(s), or a URL that is broken or over ${MAX_LINK_URL_CHARS.toLocaleString("en-US")} characters]`);
+    notes.push(`[${counted(leftOut, "link")} left out: a script, a jump within the page, not http(s), or a URL that is broken or over ${MAX_LINK_URL_CHARS.toLocaleString("en-US")} characters]`);
   }
-  return lines.join("\n");
+  return {
+    offset,
+    content: lines,
+    left,
+    empty: "(no links)",
+    cutNote: `links cut at ${lines.join("\n").length.toLocaleString("en-US")} characters: ${counted(left, "more link")} not shown`,
+    describeWhole: (count) => `there ${count === 1 ? "is" : "are"} ${counted(count, "link")}`,
+    notes,
+  };
 }
 
 /** Such as `1 link` or `1,200 links`. */
 function counted(count: number, noun: string): string {
   return `${count.toLocaleString("en-US")} ${noun}${count === 1 ? "" : "s"}`;
-}
-
-/** Text the extension capped, with a note saying how much was cut, if any. */
-function withCut(text: string, cut: number, what: string): string {
-  if (cut === 0) return text;
-  return `${text}\n[${what} cut at ${text.length.toLocaleString("en-US")} characters: ${cut.toLocaleString("en-US")} more not shown]`;
 }
 
 const snapshot: CommandSpec = {

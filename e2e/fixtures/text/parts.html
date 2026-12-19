@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+  <head><meta charset="utf-8"><title>A text in parts</title></head>
+  <body>
+    <!-- A text longer than two parts, some of it without a line break near the cut, with an emoji at each cut. -->
+    <pre id="text"></pre>
+    <label>Notes <textarea id="notes"></textarea></label>
+    <label>Password <input id="password" type="password"></label>
+    <script>
+      const lines = Array.from({ length: 700 }, (_, i) => `Job ${i + 1}: écrire du code 😀`).join("\n");
+      document.getElementById("text").textContent = `${lines}\n\n${"😀".repeat(15000)}a${"😀".repeat(5000)}\nThe end`;
+      document.getElementById("notes").value = "a" + "😀".repeat(12000);
+      document.getElementById("password").value = "correct horse battery staple";
+    </script>
+  </body>
+</html>
