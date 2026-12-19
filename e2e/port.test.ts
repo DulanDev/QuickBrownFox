@@ -178,3 +178,36 @@ describe("the Daemon port in the popup", () => {
     expect((await app.browser("status")).isError).toBe(false);
   });
 });
+
+describe("a web page asks the Daemon's port", () => {
+  it("can read nothing of the answer", async () => {
+    harness = await startHarness();
+    await harness.connectApp("Test App");
+    const firefox = await harness.launchFirefox();
+
+    await firefox.openTab(harness.siteUrl("qbf.test", `/ask-port.html?${harness.extensionPort}`));
+
+    const title = async () => (await firefox.tabs()).find((tab) => tab.url.includes("/ask-port.html"))?.title;
+    await expect.poll(title, { timeout: 10_000 }).toBe("fetch: TypeError; no-cors: opaque 0, 0 headers, 0 characters; WebSocket: closed 1006, no reason");
+  });
+
+  it("is not told that this is QuickBrownFox", async () => {
+    harness = await startHarness();
+    await harness.connectApp("Test App");
+    const { version } = await harness.daemonInfo();
+    const origin = "https://example.com";
+
+    for (const path of ["/", "/json/version", "/0123456789abcdef"]) {
+      const answer = await fetch(`http://127.0.0.1:${harness.extensionPort}${path}`, { headers: { origin } });
+      const headers = [...answer.headers].map(([name, value]) => `${name}: ${value}`).join("\n");
+      const all = `${answer.status} ${answer.statusText}\n${headers}\n${await answer.text()}`;
+
+      expect(headers).not.toMatch(/access-control-/i);
+      expect(all).not.toMatch(/quick|fox|qbf|daemon/i);
+      expect(all).not.toContain(version);
+    }
+    const ws = new WebSocket(`ws://127.0.0.1:${harness.extensionPort}`, { origin });
+    const [error] = (await once(ws, "error")) as [Error];
+    expect(error.message).toMatch(/401/);
+  });
+});

@@ -36,7 +36,7 @@ export async function runDaemon(): Promise<void> {
   // A local program can fake the Origin, so the link trusts only a paired,
   // signing extension (see extension-link.ts).
   // The link is ready before the port opens: an extension that is retrying can
-  // connect at once, and one that nobody answered would wait for ever.
+  // connect at once, and one that nobody answers waits in vain.
   const link = await ExtensionLink.create({ log, timeouts: METHOD_TIMEOUTS });
   const extensionServer = new WebSocketServer({
     host: "127.0.0.1",
