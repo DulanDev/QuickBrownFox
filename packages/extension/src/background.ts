@@ -4,7 +4,6 @@
  * WebSocket alive.
  */
 import {
-  DEFAULT_EXTENSION_PORT,
   ExtensionMethods,
   type PingResult,
   type RpcHandlers,
@@ -13,6 +12,7 @@ import {
 import { AuditLog } from "./audit.ts";
 import { Consent, READ_ANY_SITE_MODES, type ConsentView, type ReadAnySite } from "./consent.ts";
 import { DaemonLink, type LinkStatus } from "./daemon-link.ts";
+import { choosePort, daemonPort, defaultPort, resetPort, type PortResult } from "./daemon-port.ts";
 import { hasDataConsent, watchDataConsent, withDataConsent } from "./data-consent.ts";
 import { NetworkCapture } from "./network.ts";
 import { Dialogs } from "./dialogs.ts";
@@ -115,20 +115,7 @@ const handlers: RpcHandlers = {
   }),
 };
 
-/** The Daemon port: the user's choice if any, else the packaged default (8089). */
-async function daemonPort(): Promise<number> {
-  const { daemonPort: chosen } = await browser.storage.local.get("daemonPort");
-  if (typeof chosen === "number") return chosen;
-  try {
-    const packaged = await (await fetch(browser.runtime.getURL("config.json"))).json();
-    if (typeof packaged.daemonPort === "number") return packaged.daemonPort;
-  } catch {
-    // Fall through to the built-in default.
-  }
-  return DEFAULT_EXTENSION_PORT;
-}
-
-const link = new DaemonLink(handlers, daemonPort, (status: LinkStatus) => {
+const link = new DaemonLink(handlers, { current: daemonPort, default: defaultPort }, (status: LinkStatus) => {
   // Every Session lives on the Daemon's link: once it drops, they have all ended.
   if (status.connection !== "connected") {
     tabs.endAllSessions();
@@ -142,10 +129,16 @@ const link = new DaemonLink(handlers, daemonPort, (status: LinkStatus) => {
 /** How many of the newest audit entries the popup lists. */
 const AUDIT_SHOWN = 100;
 
+/** Once a new port is saved, the link moves there without a restart. */
+const followPort = (result: PortResult): PortResult => {
+  if (result.ok) link.followPort();
+  return result;
+};
+
 const POPUP_URL = browser.runtime.getURL("popup.html");
 
 browser.runtime.onMessage.addListener((message: PopupRequest, sender) => {
-  // Only our popup may pair, un-pair or change consent: never a content script or another extension.
+  // Only our popup may pair, un-pair, change the port or change consent: never a content script or another extension.
   if (sender.id !== browser.runtime.id || !sender.url?.startsWith(POPUP_URL)) return undefined;
   switch (message?.type) {
     case "status":
@@ -154,6 +147,10 @@ browser.runtime.onMessage.addListener((message: PopupRequest, sender) => {
       return link.pair(String(message.code ?? ""));
     case "unpair":
       return link.unpair().then(() => ({ ok: true }));
+    case "set-port":
+      return choosePort(String(message.port ?? "")).then(followPort);
+    case "reset-port":
+      return resetPort().then(followPort);
     case "consent":
       return consent.view();
     case "allow-read":

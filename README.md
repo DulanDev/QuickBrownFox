@@ -167,7 +167,22 @@ The Daemon adds two more:
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `QUICKBROWNFOX_HOME` | `~/.quickbrownfox` | Where the Daemon keeps its state, Pairing and log |
-| `QUICKBROWNFOX_PORT` | `8089` | Loopback port the extension connects to |
+| `QUICKBROWNFOX_PORT` | `8089` | Loopback port the extension connects to. Must match the port in the popup |
+
+### Change the port
+
+The Daemon and the extension meet on one port, 8089 unless you change it, so the two settings must match. Change both if another program already uses that port:
+
+1. Set `QUICKBROWNFOX_PORT` to a free port from 1024 to 65535 in the MCP config of every AI app that uses QuickBrownFox, then restart those apps.
+2. Click the QuickBrownFox button in the Firefox toolbar, type the same number under **Daemon port** and click **Save port**. The extension connects there at once and remembers the port. **Use default port** goes back to 8089.
+
+All your AI apps share one Daemon, and a running Daemon keeps its port. If one is still running on the old port, stop it first: its process id is the `pid` in `daemon.json`, in the `QUICKBROWNFOX_HOME` folder.
+
+For example, with Claude Code:
+
+```bash
+claude mcp add quickbrownfox --env QUICKBROWNFOX_PORT=8123 -- npx -y @dulanh/quickbrownfox
+```
 
 ### Allow uploads
 

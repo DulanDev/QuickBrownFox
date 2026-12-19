@@ -1,6 +1,13 @@
 import { createServer, type Server } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
-import { startHarness, type Harness } from "./harness.ts";
+import {
+  allowSharingAgain,
+  freePort,
+  pairThroughPopup,
+  startHarness,
+  type Firefox,
+  type Harness,
+} from "./harness.ts";
 
 let harness: Harness | undefined;
 let otherProgram: Server | undefined;
@@ -35,5 +42,70 @@ describe("the Daemon's port is in use by another program", () => {
     expect(error?.message).toMatch(/QUICKBROWNFOX_PORT in this App's MCP config/);
     expect(error?.message).toMatch(/same port in the QuickBrownFox popup/);
     expect(Date.now() - started).toBeLessThan(9_000);
+  });
+});
+
+/** Save `port` in the popup, as the user does, and return what the popup then shows once it matches `shows`. */
+async function savePort(firefox: Firefox, port: string, shows: RegExp): Promise<string> {
+  const popup = await firefox.openPopup();
+  await popup.fill("Port", port);
+  await popup.click("Save port");
+  return popup.waitForText(shows);
+}
+
+const connectedOn = (port: number) => new RegExp(`Connected to the QuickBrownFox Daemon on port ${port}\\.`);
+const waitingOn = (port: number) => new RegExp(`Waiting for the QuickBrownFox Daemon on port ${port}\\.`);
+const reachesFirefox = (r: { isError: boolean }) => !r.isError;
+
+describe("the Daemon port in the popup", () => {
+  it("moves the link to the port the user saves, pairs there, and keeps it when Firefox restarts", async () => {
+    harness = await startHarness();
+    const port = await freePort();
+    const app = await harness.connectApp("Test App", port);
+    const profileDir = await harness.tempDir("qbf-profile-");
+    const first = await harness.launchFirefox({ profileDir });
+    await (await first.openPopup()).waitForText(waitingOn(harness.extensionPort));
+
+    await savePort(first, String(port), connectedOn(port));
+    await pairThroughPopup(app, first);
+    expect((await app.browser("status")).isError).toBe(false);
+
+    await first.exit();
+    const second = await harness.launchFirefox({ profileDir });
+    await (await second.openPopup()).waitForText(connectedOn(port));
+    await allowSharingAgain(second);
+    await app.waitForBrowser("status", reachesFirefox);
+  });
+
+  it("leaves a working link for another port at once, and goes back to the default port on reset", async () => {
+    harness = await startHarness();
+    const port = await freePort();
+    const app = await harness.connectApp("Test App");
+    const firefox = await harness.launchFirefox();
+    await pairThroughPopup(app, firefox);
+
+    const moved = await savePort(firefox, String(port), waitingOn(port));
+    expect(moved).not.toMatch(/Connected to/);
+    expect((await app.browser("status")).text).toMatch(/extension not connected/i);
+
+    const popup = await firefox.openPopup();
+    await popup.click(`Use default port (${harness.extensionPort})`);
+    const back = await popup.waitForText(connectedOn(harness.extensionPort));
+    expect(back).toMatch(/^Paired\. AI apps/m);
+    expect(back).not.toMatch(/Use default port/);
+    expect((await app.browser("status")).isError).toBe(false);
+  });
+
+  it("refuses an invalid port with a reason, and keeps the old one in use", async () => {
+    harness = await startHarness();
+    const app = await harness.connectApp("Test App");
+    const firefox = await harness.launchFirefox();
+    await pairThroughPopup(app, firefox);
+
+    for (const invalid of ["80", "65536", "port"]) {
+      const text = await savePort(firefox, invalid, /The port must be a whole number from 1024 to 65535\./);
+      expect(text).toMatch(connectedOn(harness.extensionPort));
+    }
+    expect((await app.browser("status")).isError).toBe(false);
   });
 });

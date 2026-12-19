@@ -27,10 +27,18 @@ export interface LinkStatus {
   /** Connected and greeted, refused by the Daemon, or still trying. */
   connection: "connecting" | "connected" | "refused";
   port: number;
+  /** The port the extension uses unless the user saves another. */
+  defaultPort: number;
   /** This profile holds a Pairing key. */
   paired: boolean;
   /** Why the Daemon refused this profile, or why the Pairing needs redoing. */
   notice?: string;
+}
+
+/** Which port to connect to. Each is asked again for every attempt. */
+export interface Ports {
+  current(): Promise<number>;
+  default(): Promise<number>;
 }
 
 export type PairResult = { ok: true } | { ok: false; reason: string };
@@ -42,22 +50,43 @@ interface Stored {
 
 export class DaemonLink {
   private ws: WebSocket | undefined;
+  /** Counts the attempts to connect: one that a newer attempt replaced gives up. */
+  private attempt = 0;
+  private retry: ReturnType<typeof setTimeout> | undefined;
   private mode: "greeting" | "unpaired" | "paired" = "greeting";
   private peer: RpcPeer | undefined;
   private signed: SignedChannel | undefined;
   /** The id this connection signs under, once the Daemon welcomed it. */
   private channel: string | undefined;
   private pendingPair: ((result: PairResult) => void) | undefined;
-  private status: LinkStatus = { connection: "connecting", port: 0, paired: false };
+  private status: LinkStatus = { connection: "connecting", port: 0, defaultPort: 0, paired: false };
 
   constructor(
     private readonly handlers: RpcHandlers,
-    private readonly port: () => Promise<number>,
+    private readonly ports: Ports,
     private readonly onStatus: (status: LinkStatus) => void,
   ) {}
 
   start(): void {
     void this.connect(FIRST_RETRY_MS);
+  }
+
+  /**
+   * The user saved a port: leave the current link, or the wait for the next
+   * retry, and connect there at once. A working link on that port stays.
+   */
+  followPort(): void {
+    void this.ports.current().then((port) => {
+      if (this.status.connection === "connected" && this.status.port === port) return;
+      clearTimeout(this.retry);
+      const old = this.ws;
+      this.ws = undefined;
+      this.drop();
+      old?.close(1000, "port changed");
+      // What the Daemon on the old port said no longer holds.
+      this.update({ connection: "connecting", notice: undefined });
+      void this.connect(FIRST_RETRY_MS);
+    });
   }
 
   getStatus(): LinkStatus {
@@ -95,13 +124,14 @@ export class DaemonLink {
   }
 
   private async connect(retryMs: number): Promise<void> {
-    const port = await this.port();
-    const stored = await loadStored();
+    const attempt = ++this.attempt;
+    const [port, defaultPort, stored] = await Promise.all([this.ports.current(), this.ports.default(), loadStored()]);
+    if (attempt !== this.attempt) return;
     const nonce = randomHex(16);
     const ws = new WebSocket(`ws://127.0.0.1:${port}`);
     this.ws = ws;
     this.mode = "greeting";
-    this.update({ port, paired: stored.key !== undefined });
+    this.update({ port, defaultPort, paired: stored.key !== undefined });
     let greeted = false;
 
     ws.addEventListener("open", () => {
@@ -129,19 +159,25 @@ export class DaemonLink {
         .catch(() => ws.close(1011, "internal error"));
     });
     ws.addEventListener("close", () => {
-      this.peer?.close("NOT_CONNECTED", "Daemon disconnected");
-      this.peer = undefined;
-      this.signed = undefined;
-      this.pendingPair?.({ ok: false, reason: "Lost the connection to the Daemon. Try again." });
-      this.pendingPair = undefined;
+      // Already left for another port: a newer link may be up.
       if (this.ws !== ws) return;
       this.ws = undefined;
+      this.drop();
       // A refused profile keeps its notice while it retries, slowly.
       const refused = this.status.connection === "refused";
       if (!refused) this.update({ connection: "connecting" });
       const delay = refused ? MAX_RETRY_MS : greeted ? FIRST_RETRY_MS : retryMs;
-      setTimeout(() => void this.connect(Math.min(delay * 2, MAX_RETRY_MS)), delay);
+      this.retry = setTimeout(() => void this.connect(Math.min(delay * 2, MAX_RETRY_MS)), delay);
     });
+  }
+
+  /** End what depended on the link that has just gone. */
+  private drop(): void {
+    this.peer?.close("NOT_CONNECTED", "Daemon disconnected");
+    this.peer = undefined;
+    this.signed = undefined;
+    this.pendingPair?.({ ok: false, reason: "Lost the connection to the Daemon. Try again." });
+    this.pendingPair = undefined;
   }
 
   /** Handle the Daemon's answer to hello. Returns true once the link is up. */
@@ -158,7 +194,7 @@ export class DaemonLink {
     const channel = channelId(nonce, message.nonce);
     this.channel = channel;
     if (message.paired === true && stored.key) {
-      await this.startSigning(ws, stored.key, channel);
+      if (!(await this.startSigning(ws, stored.key, channel))) return false;
       this.update({ connection: "connected", paired: true, notice: undefined });
     } else {
       this.mode = "unpaired";
@@ -186,13 +222,15 @@ export class DaemonLink {
       return this.refuse(ws, "unexpected message on an unpaired link");
     }
     await browser.storage.local.set({ pairingKey: message.key });
-    await this.startSigning(ws, message.key, this.channel!);
+    if (!(await this.startSigning(ws, message.key, this.channel!))) return;
     this.update({ paired: true, notice: undefined });
     settle({ ok: true });
   }
 
-  private async startSigning(ws: WebSocket, key: string, channel: string): Promise<void> {
+  /** Sign every message from here on. Returns false when the link was left meanwhile for another port. */
+  private async startSigning(ws: WebSocket, key: string, channel: string): Promise<boolean> {
     const signer = await Signer.create(key, channel, "extension");
+    if (this.ws !== ws) return false;
     const signed = new SignedChannel(
       signer,
       (text) => ws.send(text),
@@ -206,6 +244,7 @@ export class DaemonLink {
     this.signed = signed;
     this.peer = peer;
     this.mode = "paired";
+    return true;
   }
 
   private refuse(ws: WebSocket, why: string): void {
