@@ -55,6 +55,16 @@ export class Marionette {
     return value;
   }
 
+  /** As `script`, for a script that uses `await`. */
+  async async(script: string, ...args: unknown[]): Promise<void> {
+    const { value: failure } = await this.send<{ value: string | null }>("WebDriver:ExecuteAsyncScript", {
+      script: `const done = arguments[arguments.length - 1];
+        (async function () { ${script} }).apply(window, [...arguments].slice(0, -1)).then(() => done(null), (error) => done(String(error)));`,
+      args,
+    });
+    if (failure !== null) throw new Error(failure);
+  }
+
   close(): void {
     this.socket.destroy();
   }

@@ -26,6 +26,8 @@ The MCP server is the [`@dulanh/quickbrownfox`](https://www.npmjs.com/package/@d
 
 Install [QuickBrownFox from addons.mozilla.org](https://addons.mozilla.org/firefox/addon/quickbrownfox-mcp/). Firefox keeps it up to date.
 
+After the first install it opens a page with these same steps, which shows when your AI app connects and when Pairing is done. While nothing is connected, **How to set up** in the popup opens it again.
+
 ### 3. Pair
 
 The first time an agent uses the browser, the call fails with a short Pairing code. Click the QuickBrownFox button in the Firefox toolbar and type the code into the popup. Firefox then asks if QuickBrownFox may collect browsing activity and website content: allow it, so that the extension can share them with your AI app. Pairing is done once per computer and Firefox profile. After you reinstall the add-on, or to move to another Firefox profile, pair again the same way: the new code replaces the old Pairing.
@@ -244,7 +246,7 @@ pnpm dev
 
 This opens a Firefox with the extension loaded, its own profile and its own Daemon on port 8099, so it never touches your own Firefox or Daemon. Each change in `packages/extension/src` rebuilds the extension and Firefox reloads it. The profile and Daemon home live in `.dev/`, so the dev Firefox stays paired between runs. Delete `.dev/` to start over. The command prints the MCP server settings to connect an AI app to this dev Daemon. Daemon code is built once at start: restart `pnpm dev` after changing it.
 
-To work on the popup, open the extension's debugger (**Inspect** on `about:debugging`) and turn on **Disable popup auto-hide** in its ⋯ menu, or open `moz-extension://<Internal UUID>/popup.html` in a tab.
+To work on the popup, open the extension's debugger (**Inspect** on `about:debugging`) and turn on **Disable popup auto-hide** in its ⋯ menu, or open `moz-extension://<Internal UUID>/popup.html` in a tab. The welcome page is `welcome.html` at the same address. It doesn't open by itself for a temporary add-on.
 
 ```bash
 pnpm typecheck

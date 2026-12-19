@@ -17,7 +17,7 @@ import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import webExt from "web-ext";
 import { Marionette } from "./marionette.ts";
-import { ADDON_ID, openPopup, WIDGET_ID, type Popup } from "./popup.ts";
+import { ADDON_ID, openPopup, welcomePage, WIDGET_ID, type Popup, type WelcomePage } from "./popup.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const CLI = join(root, "packages/daemon/dist/cli.js");
@@ -84,8 +84,15 @@ export interface Firefox {
   /**
    * Remove the extension and install it again, as a user does. Firefox then clears its storage,
    * as it does for an add-on from the store: the harness otherwise keeps it (see launchFirefox).
+   * With `fromStore`, Firefox also tells the extension that the install is a lasting one.
    */
-  reinstallExtension(): Promise<void>;
+  reinstallExtension(options?: { fromStore?: boolean }): Promise<void>;
+  /** Install the extension over the one there, as Firefox does with a new version from the store. */
+  updateExtension(): Promise<void>;
+  /** Wait for the extension's welcome page to be in the tab in front, and return it. */
+  welcomePage(): Promise<WelcomePage>;
+  /** The text on Firefox's clipboard. Headless, as the tests run, it is Firefox's own and not the user's. */
+  copiedText(): Promise<string>;
   /**
    * Install one of our own test add-ons (a folder of `e2e/add-ons/`) next to the
    * extension, as a user who has other add-ons does.
@@ -110,6 +117,28 @@ export interface Firefox {
   badgeText(): Promise<string>;
   exit(): Promise<void>;
 }
+
+/**
+ * Installs the extension, for `marionette.async` with its id, its folder and whether it is a lasting install.
+ * Firefox installs an unsigned add-on only as a temporary one. For a lasting one, this has it leave
+ * that word out of what it tells the extension: the rest is the same.
+ */
+const INSTALL_EXTENSION = `
+  {
+    const { AddonManager } = ChromeUtils.importESModule("resource://gre/modules/AddonManager.sys.mjs");
+    const { ExtensionParent } = ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs");
+    const { FileUtils } = ChromeUtils.importESModule("resource://gre/modules/FileUtils.sys.mjs");
+    const [id, folder, lasting] = arguments;
+    const onStartup = (_event, extension) => {
+      if (extension.id === id) extension.addonData.temporarilyInstalled = false;
+    };
+    if (lasting) ExtensionParent.apiManager.on("startup", onStartup);
+    try {
+      await AddonManager.installTemporaryAddon(new FileUtils.File(folder));
+    } finally {
+      if (lasting) ExtensionParent.apiManager.off("startup", onStartup);
+    }
+  }`;
 
 export interface LaunchOptions {
   /**
@@ -308,22 +337,31 @@ export async function startHarness(): Promise<Harness> {
           });
           if (failure !== null) throw new Error(`could not allow the extension in private windows: ${failure}`);
         },
-        async reinstallExtension() {
-          const { value: failure } = await marionette.send<{ value: string | null }>("WebDriver:ExecuteAsyncScript", {
-            script: `const done = arguments[arguments.length - 1];
-              (async () => {
-                const { AddonManager } = ChromeUtils.importESModule("resource://gre/modules/AddonManager.sys.mjs");
-                const { FileUtils } = ChromeUtils.importESModule("resource://gre/modules/FileUtils.sys.mjs");
-                const keep = ["extensions.webextensions.keepStorageOnUninstall", "extensions.webextensions.keepUuidOnUninstall"];
-                for (const pref of keep) Services.prefs.setBoolPref(pref, false);
-                await (await AddonManager.getAddonByID(arguments[0])).uninstall();
-                await AddonManager.installTemporaryAddon(new FileUtils.File(arguments[1]));
-                for (const pref of keep) Services.prefs.setBoolPref(pref, true);
-              })().then(() => done(null), (error) => done(String(error)));`,
-            args: [ADDON_ID, sourceDir],
-          });
-          if (failure !== null) throw new Error(`could not reinstall the extension: ${failure}`);
+        async reinstallExtension({ fromStore = false } = {}) {
+          await marionette.async(
+            `const { AddonManager } = ChromeUtils.importESModule("resource://gre/modules/AddonManager.sys.mjs");
+             const keep = ["extensions.webextensions.keepStorageOnUninstall", "extensions.webextensions.keepUuidOnUninstall"];
+             for (const pref of keep) Services.prefs.setBoolPref(pref, false);
+             await (await AddonManager.getAddonByID(arguments[0])).uninstall();
+             ${INSTALL_EXTENSION}
+             for (const pref of keep) Services.prefs.setBoolPref(pref, true);`,
+            ADDON_ID,
+            sourceDir,
+            fromStore,
+          );
         },
+        updateExtension: () => marionette.async(INSTALL_EXTENSION, ADDON_ID, sourceDir, true),
+        welcomePage: () => welcomePage(marionette),
+        copiedText: () =>
+          marionette.script<string>(
+            `const transfer = Cc["@mozilla.org/widget/transferable;1"].createInstance(Ci.nsITransferable);
+             transfer.init(null);
+             transfer.addDataFlavor("text/plain");
+             Services.clipboard.getData(transfer, Services.clipboard.kGlobalClipboard);
+             const data = {};
+             transfer.getTransferData("text/plain", data);
+             return data.value.QueryInterface(Ci.nsISupportsString).data;`,
+          ),
         async installAddOn(name) {
           const { value: failure } = await marionette.send<{ value: string | null }>("WebDriver:ExecuteAsyncScript", {
             script: `const done = arguments[arguments.length - 1];

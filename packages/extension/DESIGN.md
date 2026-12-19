@@ -1,6 +1,6 @@
 ---
 name: QuickBrownFox
-description: The Firefox extension popup where the user pairs, answers agents' requests, and controls what agents may read.
+description: The Firefox extension popup where the user pairs, answers agents' requests, and controls what agents may read, and the welcome page that leads there.
 colors:
   fox: "#E8501A"
   fox-cream: "#FFF4E8"
@@ -214,7 +214,7 @@ A warm, near-neutral ground with one saturated fox orange and a small green/ochr
 - **Fox Cream** (fox-cream) and **Fox Brown** (fox-brown): the mark's tile and eyes. They live in the logo, not in the UI.
 
 ### Named Rules
-**The One Accent Rule.** Orange appears only on the primary action of a request or form (Allow Read, Allow Interact this session, Pair), the focus ring, and the urgent group's border and label. Everything else is neutral or a state tone.
+**The One Accent Rule.** Orange appears only on the primary action of a request or form (Allow Read, Allow Interact this session, Pair), the welcome page's first Copy button, the focus ring, and the urgent group's border and label. Everything else is neutral or a state tone.
 
 **The Mark Keeps Its Orange Rule.** #E8501A belongs to the logo. Any orange that carries or sits behind text uses the accent tokens, which pass WCAG AA.
 
@@ -239,7 +239,7 @@ A warm, near-neutral ground with one saturated fox orange and a small green/ochr
 - **Mono** (12px): the audit command itself; the Site and result after it stay in the body font.
 
 ### Named Rules
-**The Code Is Code Rule.** Monospace appears only on the command an agent ran, set as `code`. The Site and the result beside it stay prose; nothing else is set in mono.
+**The Code Is Code Rule.** Monospace appears only on the command an agent ran, set as `code`, and on the commands and JSON the welcome page gives to copy. The Site and the result beside an agent's command stay prose, as does the request a user makes of an app; nothing else is set in mono.
 
 ## Layout
 
@@ -309,6 +309,14 @@ Unstyled lists of rows divided by hairlines (none above the first), 6px vertical
 
 ### Audit log
 Newest first. Each entry: a meta line (time · app · Session) at 11px soft grey with tabular numerals, then a line with the command in 12px mono followed by the Site and the result in the body font. A failed entry's line turns ochre.
+
+### Welcome page
+A tab, not a panel: the popup's header, groups, state line and buttons in one column of at most 720px, down to 320px wide with nothing cut off. `welcome.css` holds only what differs from `popup.css`.
+- **Type:** 14px body. A step's heading is 16px in Ink, as it is read in order and not scanned. The small uppercase label stays for the parts inside a step.
+- **State:** one state line at the top, announced when it changes. A finished step carries an ok pill, "Done", after its heading.
+- **App tabs:** secondary buttons in a wrapping tab list, the selected one with Idle Tint and an Ink border. The arrow keys, Home and End move between them.
+- **Text to copy:** in full, wrapped, on Warm Ground with a hairline border and 7px radius, its Copy button beside it or below it in a narrow window. The button says "Copied" for 4 seconds, with a Check icon, at the same width, so nothing moves. Only the first Copy button, for the setup command, is primary.
+- **Links:** Ink, underlined.
 
 ## Do's and Don'ts
 

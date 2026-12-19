@@ -25,6 +25,7 @@ import type { ConsentLevel } from "./policy.ts";
 import { Stop } from "./stop.ts";
 import { AgentTabs } from "./tabs.ts";
 import type { PopupNotice, PopupRequest } from "./popup-messages.ts";
+import { WelcomePage } from "./welcome-page.ts";
 
 /** Tell an open popup; with none open there is nobody to tell. */
 const notifyPopup = (notice: PopupNotice) => browser.runtime.sendMessage(notice).catch(() => {});
@@ -59,6 +60,12 @@ const dialogs = new Dialogs(hooks, (params) => tabs.requireInteract(params));
 const evalSetting = new EvalSetting((on) => notifyPopup({ type: "eval-changed", on }));
 const consoleCapture = new ConsoleCapture(hooks);
 hooks.listen(POPUP_HOOK, (frame, event) => tabs.popupBlocked(frame, event));
+const welcome = new WelcomePage(async () => {
+  const dataConsent = await hasDataConsent();
+  const { connection, paired } = link.getStatus();
+  return { connection, paired, dataConsent };
+});
+welcome.start();
 
 watchDataConsent((given) => {
   // Nothing more may be shared: what was captured goes too.
@@ -68,6 +75,7 @@ watchDataConsent((given) => {
     consent.askAgain();
   }
   notifyPopup({ type: "data-consent-changed", given });
+  welcome.changed();
 });
 
 /** With no Session left, the page hooks leave the user's pages alone. */
@@ -148,6 +156,7 @@ const link = new DaemonLink(handlers, { current: daemonPort, default: defaultPor
     void afterSessionsEnd();
   }
   notifyPopup({ type: "status-changed", status });
+  welcome.changed();
 });
 
 /** How many of the newest audit entries the popup lists. */

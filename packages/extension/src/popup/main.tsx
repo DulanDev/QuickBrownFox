@@ -1,4 +1,7 @@
 /**
+ * The script of the extension's two pages, the popup and the welcome page (see
+ * welcome.tsx).
+ *
  * The popup: shows the connection and Pairing state, takes the Pairing code,
  * and un-pairs. It lists agents' requests to read a Site, with Allow Read, Allow
  * Interact for this session and Deny, and to act on one, with Allow Interact this session or always, and Deny;
@@ -9,31 +12,14 @@
  */
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import type { LinkStatus } from "../daemon-link.ts";
+import { Welcome } from "../welcome/welcome.tsx";
 import { Audit } from "./audit.tsx";
 import { useBackground } from "./background.ts";
 import { Blocked, Grants, InteractGrants, ReadAnySite, Requests, Waiting } from "./consent.tsx";
 import { EvalControl } from "./eval.tsx";
 import { Connection } from "./pairing.tsx";
 import { StopControl } from "./stop.tsx";
-
-/** The header's short word for how the link to the Daemon stands; the Connection group says it in full. */
-function StatusPill({ status, stopped }: { status?: LinkStatus; stopped: boolean }) {
-  const [tone, word] = stopped
-    ? ["warn", "Stopped"]
-    : !status
-      ? ["idle", "Looking…"]
-      : status.connection === "connected"
-        ? ["ok", "Connected"]
-        : status.connection === "refused"
-          ? ["warn", "Refused"]
-          : ["idle", "Not connected"];
-  return (
-    <span className="pill" data-tone={tone}>
-      {word}
-    </span>
-  );
-}
+import { StatusPill } from "./ui.tsx";
 
 function Popup() {
   const { status, consent, audit, stopped, evalOn, dataConsent, showStopped, showConsent, showEval } = useBackground();
@@ -45,7 +31,7 @@ function Popup() {
       <header>
         <img src="icon.svg" alt="" width="22" height="22" />
         <h1>QuickBrownFox</h1>
-        <StatusPill status={status} stopped={stopped} />
+        <StatusPill connection={status.connection} stopped={stopped} />
       </header>
       <main>
         {/* Stop comes first, where the user finds it at once. */}
@@ -67,9 +53,11 @@ function Popup() {
 
 const root = document.getElementById("root");
 if (root) {
+  // welcome.html loads this script too, so that the extension ships React once.
+  const Page = root.dataset.page === "welcome" ? Welcome : Popup;
   createRoot(root).render(
     <StrictMode>
-      <Popup />
+      <Page />
     </StrictMode>,
   );
 }

@@ -50,7 +50,7 @@ export const extensionOut = `${root}packages/extension/dist`;
 export const extensionScripts = {
   entryPoints: [
     `${extensionSrc}/background.ts`,
-    // The popup, in React.
+    // The popup and the welcome page, in React.
     { in: `${extensionSrc}/popup/main.tsx`, out: "popup" },
     // The Snapshot engine, injected into pages by the background page.
     { in: `${extensionSrc}/snapshot/content.ts`, out: "snapshot" },
@@ -68,7 +68,7 @@ export const extensionScripts = {
 };
 
 /** The files the extension ships as they are, copied from its source folder. */
-export const extensionStaticFiles = ["popup.html", "popup.css", "icon.svg"];
+export const extensionStaticFiles = ["popup.html", "popup.css", "welcome.html", "welcome.css", "icon.svg"];
 
 /** Writes the manifest, config and static files next to the built scripts. */
 export async function writeExtensionFiles(port = daemonPort()) {
