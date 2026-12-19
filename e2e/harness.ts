@@ -84,6 +84,11 @@ export interface Firefox {
   openWindow(kind: "normal" | "private"): Promise<void>;
   /** Click the link with this text in the tab in front, with a real mouse click, as a user does. */
   clickLink(text: string): Promise<void>;
+  /**
+   * Allow pop-ups for the site in the tab showing `url`, in the bar Firefox shows
+   * there once it blocks one, as a user does: Preferences, then Allow pop-ups.
+   */
+  allowPopups(url: string): Promise<void>;
   /** Firefox's downloads folder: a temporary folder of the harness's own, so tests never touch the user's. */
   downloadDir: string;
   /** Wait for a tab to show Firefox's own dialog (alert, confirm, prompt), answer it as a user does, and return its message. */
@@ -188,6 +193,8 @@ export async function startHarness(): Promise<Harness> {
           keepProfileChanges: true,
           pref: {
             "marionette.port": marionettePort,
+            // Firefox's popup blocker, as users have it: web-ext's profile turns it off.
+            "dom.disable_open_during_load": true,
             // The test Sites resolve to this computer, where the fixture server listens.
             "network.dns.localDomains": TEST_HOSTS.join(","),
             // Run extension pages in the parent process, so the chrome window can reach the popup.
@@ -240,6 +247,30 @@ export async function startHarness(): Promise<Harness> {
           ) {
             if (Date.now() > deadline) throw new Error(`the tab did not load ${url}`);
             await new Promise((resolve) => setTimeout(resolve, 100));
+          }
+        },
+        async allowPopups(url) {
+          const deadline = Date.now() + 10_000;
+          // Each step is tried until it works: the bar and its menu take a moment to show.
+          for (const step of [
+            `const tab = win.gBrowser.tabs.find((t) => t.linkedBrowser.currentURI.spec === arguments[0]);
+             if (!tab) return false;
+             win.gBrowser.selectedTab = tab;
+             const bar = win.gBrowser.getNotificationBox(tab.linkedBrowser).getNotificationWithValue("popup-blocked");
+             const button = bar?.buttonContainer.querySelector(".notification-button");
+             button?.click();
+             return button != null;`,
+            `const menu = win.document.getElementById("blockedPopupOptions");
+             const item = win.document.getElementById("blockedPopupAllowSite");
+             if (menu?.state !== "open" || !/^Allow pop-ups/.test(item.label)) return false;
+             menu.activateItem(item);
+             return true;`,
+            `return Services.perms.testPermissionFromPrincipal(win.gBrowser.selectedBrowser.contentPrincipal, "popup") === Services.perms.ALLOW_ACTION;`,
+          ]) {
+            while (!(await marionette.script<boolean>(`const win = Services.wm.getMostRecentWindow("navigator:browser"); ${step}`, url))) {
+              if (Date.now() > deadline) throw new Error(`Firefox did not offer to allow pop-ups in the tab on ${url}`);
+              await new Promise((resolve) => setTimeout(resolve, 100));
+            }
           }
         },
         async allowInPrivateWindows() {
@@ -494,12 +525,23 @@ export function isProcessAlive(pid: number): boolean {
   }
 }
 
+/**
+ * A free port for something that starts listening later. It is below the ports
+ * that Linux (from 32768) and macOS (from 49152) give to outgoing connections:
+ * one of those could take the port meanwhile, and then the Daemon can't start.
+ */
 export async function freePort(): Promise<number> {
-  const server = createNetServer();
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const { port } = server.address() as AddressInfo;
-  await new Promise((resolve) => server.close(resolve));
-  return port;
+  for (;;) {
+    const port = 20_000 + Math.floor(Math.random() * 12_000);
+    const server = createNetServer();
+    const free = await new Promise<boolean>((resolve) => {
+      server.once("error", () => resolve(false));
+      server.listen(port, "127.0.0.1", () => resolve(true));
+    });
+    if (!free) continue;
+    await new Promise((resolve) => server.close(resolve));
+    return port;
+  }
 }
 
 const CONTENT_TYPES: Record<string, string> = {
@@ -512,7 +554,12 @@ const CONTENT_TYPES: Record<string, string> = {
 async function serveFixtures(): Promise<{ url: string; signals: Set<string>; close(): Promise<void> }> {
   const signals = new Set<string>();
   const server: Server = createServer(async (req, res) => {
-    const path = new URL(req.url ?? "/", "http://x").pathname;
+    let path = new URL(req.url ?? "/", "http://x").pathname;
+    if (path.startsWith("/private/")) {
+      // Any fixture, from a site that asks for no referrer to be sent.
+      path = path.slice("/private".length);
+      res.setHeader("referrer-policy", "no-referrer");
+    }
     if (path === "/hang") {
       // A page that never arrives, such as a frame that hasn't loaded yet. Closing the server ends it.
       return;
@@ -521,6 +568,18 @@ async function serveFixtures(): Promise<{ url: string; signals: Set<string>; clo
       const raised = signals.delete(path.slice("/signal/".length));
       res.writeHead(200, { "content-type": "text/plain", "cache-control": "no-store" });
       res.end(raised ? "yes" : "no");
+      return;
+    }
+    if (path === "/referrer") {
+      // A page that shows what its request came with: the referrer, the query, and
+      // the cookie the page gave before, which only requests from its own Site may carry.
+      const shown = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "set-cookie": "visited=yes; SameSite=Strict" });
+      res.end(
+        `<!doctype html><title>Referrer</title><p id="cookie">${shown(req.headers.cookie ?? "none")}</p>` +
+          `<p id="referrer">${shown(req.headers.referer ?? "none")}</p>` +
+          `<p id="query">${shown(decodeURIComponent(new URL(req.url ?? "/", "http://x").search))}</p>`,
+      );
       return;
     }
     if (path === "/slow-image") {

@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+  <head><meta charset="utf-8"><title>Popups</title></head>
+  <body>
+    <h1>Popups</h1>
+    <p id="status">Not signed in</p>
+    <p><a href="/referrer?plain" target="_blank">Plain</a></p>
+    <p><a href="/referrer?quiet" target="_blank" rel="noreferrer">Quiet</a></p>
+    <p><a id="away" href="/referrer?away" target="_blank">Away</a></p>
+    <p><a id="sister" href="/referrer?sister" target="_blank">Sister</a></p>
+    <p><a href="/referrer?one" target="help">Help one</a></p>
+    <p><a href="/referrer?two" target="help">Help two</a></p>
+    <p><a id="cancelled" href="/referrer?cancelled" target="_blank">Cancelled</a></p>
+    <p><a id="store" href="https://addons.mozilla.org/" target="_blank">Add-ons</a></p>
+    <p><a href="/download/report.csv" target="_blank">Report</a></p>
+    <p><button id="alone">Open alone</button> <button id="several">Open several</button> <button id="slow">Open slowly</button></p>
+    <p><a href="/after/signin.html" target="_blank" rel="opener">With opener</a> <a href="/referrer?two#part" target="help">Part of help</a></p>
+    <p><button id="file">Get the file</button> <button id="inner">Through the frame</button></p>
+    <p><button id="signin">Sign in</button> <button id="write">Write</button></p>
+    <form action="/referrer" target="_blank">
+      <label>Search <input name="q"></label>
+      <button name="go" value="1">Search</button>
+    </form>
+    <form action="/upload-echo" target="_blank" method="post">
+      <label>Order <input name="order"></label>
+      <button>Order</button>
+    </form>
+    <div id="host"></div>
+    <iframe title="Inside" srcdoc="<a href='/referrer?inside' target='_blank'>Inside link</a>"></iframe>
+    <script>
+      const on = (id, listener) => document.getElementById(id).addEventListener("click", listener);
+      document.getElementById("away").hostname = "other.test";
+      document.getElementById("sister").hostname = "www.qbf.test";
+      on("cancelled", (event) => event.preventDefault());
+      on("alone", () => window.open("/referrer?alone", "_blank", "noopener"));
+      on("several", () => {
+        for (const n of [1, 2]) {
+          const link = document.createElement("a");
+          link.href = `/referrer?several${n}`;
+          link.target = "_blank";
+          document.body.append(link);
+          link.click();
+        }
+      });
+      // Asks the server first, as many buttons do: the window comes after the step.
+      on("slow", () => setTimeout(() => window.open("/referrer?slow", "slow"), 1500));
+      on("file", () => window.open("/download/report.csv"));
+      on("inner", () => document.querySelector("iframe").contentWindow.open("/referrer?inner"));
+      // As a sign-in flow does: the popup tells this page who signed in, and this page closes it.
+      let popup;
+      on("signin", () => {
+        popup = window.open("/after/signin.html", "signin", "popup,width=480,height=600");
+        if (popup === null) document.getElementById("status").textContent = "The popup did not open";
+      });
+      // As a print preview does: a blank window that this page fills.
+      on("write", () => {
+        const blank = window.open("", "preview");
+        if (blank === null) return;
+        blank.document.write("<h1>Preview</h1>");
+        document.getElementById("status").textContent = `Wrote ${blank.document.body.textContent}, opener ${blank.opener === window}`;
+      });
+      window.addEventListener("message", (event) => {
+        if (event.source !== popup || event.origin !== location.origin) return;
+        document.getElementById("status").textContent = `Signed in as ${event.data}`;
+        popup.close();
+      });
+      document.getElementById("host").attachShadow({ mode: "closed" }).innerHTML =
+        '<a href="/referrer?closed" target="_blank">In a closed shadow root</a>';
+    </script>
+  </body>
+</html>

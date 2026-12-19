@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head><meta charset="utf-8"><title>Pushy</title></head>
+  <body>
+    <h1>Pushy</h1>
+    <p id="tries">0</p>
+    <p id="menu">Menu</p>
+    <button id="off" disabled>Off</button>
+    <a id="link" href="/nav/b.html" target="_blank">An offer</a>
+    <script>
+      // Tries to open tabs on its own, as an ad does: as it loads, and again and again.
+      let tries = 0;
+      const push = () => {
+        document.getElementById("link").click();
+        window.open("/nav/a.html", "_blank", "noopener");
+        document.getElementById("tries").textContent = String(++tries);
+      };
+      push();
+      setInterval(push, 200);
+      document.getElementById("menu").addEventListener("mouseover", push);
+    </script>
+  </body>
+</html>
