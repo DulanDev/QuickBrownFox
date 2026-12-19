@@ -21,3 +21,24 @@ export function redact(text: string, secrets: readonly string[]): string {
   }
   return text;
 }
+
+/** What a redacted value reads, in a URL or a header. */
+export const REDACTED = "[redacted]";
+
+/**
+ * The URL parameters whose values are secrets (a sign-in's token or code, and
+ * the signature of a signed URL), in any case. Whole names only, and only
+ * these: each name added breaks links that use it for something else.
+ */
+const SECRET_URL_PARAMS = ["access_token", "code", "sig", "signature", "x-amz-signature", "x-goog-signature"];
+
+/** A secret parameter of the query or the fragment, or of a URL in another parameter's value, up to the next one. */
+const SECRET_IN_URL = new RegExp(`([?&#](?:${SECRET_URL_PARAMS.join("|")})=)[^&#]+`, "gi");
+
+/**
+ * A URL as an agent may see it: the value of each secret parameter reads
+ * `[redacted]`. The one rule for every command that shows a page's URLs.
+ */
+export function redactUrl(url: string): string {
+  return url.replace(SECRET_IN_URL, `$1${REDACTED}`);
+}

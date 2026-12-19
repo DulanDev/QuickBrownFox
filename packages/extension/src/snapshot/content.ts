@@ -15,6 +15,7 @@ import { isVisible, perform, pressFocused, scrollIntoView, scrollPage, scrollWit
 import { drag } from "./drag.ts";
 import { evaluateInPage, type EvalAnswer } from "./evaluate.ts";
 import { findMatches, formatElementMatch, formatMatch, narrowTo, nodeElements, normalizeQuery } from "./find.ts";
+import { readLinks, type PageLinks } from "./links.ts";
 import { locate, textOf } from "./locate.ts";
 import { compactOutline, formatOutline, keepInteractive, limitDepth, type OutlineChild } from "./outline.ts";
 import { renderedOrder, renderedText } from "./rendered.ts";
@@ -89,6 +90,8 @@ export interface PageEngine {
   find(options: FindOptions): { lines: string[]; total: number; document: string };
   /** The visible text of the target, or of the whole page. */
   text(target?: Target): PageAnswer<string>;
+  /** The links shown in the target, or in the whole page. */
+  links(target?: Target): PageAnswer<PageLinks>;
   value(target: Target): PageAnswer<FieldValue>;
   /** How many elements the target matches. */
   count(target: Target): PageAnswer<number>;
@@ -242,6 +245,11 @@ if (globalThis.qbfPage === undefined) {
       if (target === undefined) return { ok: visibleText(document.body ?? document.documentElement) };
       const found = resolve(target);
       return "failed" in found ? found : { ok: visibleText(found.element) };
+    },
+    links(target) {
+      if (target === undefined) return { ok: readLinks(document.body ?? document.documentElement) };
+      const found = resolve(target);
+      return "failed" in found ? found : { ok: readLinks(found.element) };
     },
     value(target) {
       const found = resolve(target);

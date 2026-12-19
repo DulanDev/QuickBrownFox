@@ -28,6 +28,8 @@ describe("describeCall", () => {
     ["page.text", { session, tabId: 3, target: { kind: "ref", ref: "e12; rm -rf" } }, "get text ?"],
     ["page.value", { session, tabId: 3, target: { kind: "ref", ref: "e5" } }, "get value e5"],
     ["page.value", { session, tabId: 3 }, "get value ?"],
+    ["page.links", { session, tabId: 3 }, "get links"],
+    ["page.links", { session, tabId: 3, target: { kind: "css", selector: "#results" } }, "get links #results"],
     ["page.text", { session, tabId: 3, target: { kind: "role", role: "button", name: "Go" } }, "get text getByRole('button', {name: 'Go'})"],
     ["page.value", { session, tabId: 3, target: { kind: "css", selector: "#email" } }, "get value #email"],
     ["page.count", { session, tabId: 3, target: { kind: "label", text: "Email" } }, "get count getByLabel('Email')"],

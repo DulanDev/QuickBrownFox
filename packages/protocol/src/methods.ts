@@ -11,6 +11,8 @@ export const ExtensionMethods = {
   tabInfo: "tab.info",
   /** A page's visible text, or one element's, capped. Needs Read consent for its Site. */
   text: "page.text",
+  /** The links a page shows, or one element's, with their URLs, capped. Needs Read consent for its Site. */
+  links: "page.links",
   /** A form field's current value, capped. Needs Read consent for its Site. */
   value: "page.value",
   /** How many elements a target matches. Needs Read consent for its Site. */
