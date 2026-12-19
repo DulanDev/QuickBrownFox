@@ -71,16 +71,24 @@ export interface PairingRecord {
   key: string;
 }
 
-export const pairingPath = () => join(homeDir(), "pairing.json");
+const pairingPath = () => join(homeDir(), "pairing.json");
 
+/** The stored Pairing, or undefined when there is none. Throws when the file is there but can't be read. */
 export async function readPairing(): Promise<PairingRecord | undefined> {
+  let text: string;
   try {
-    const record = JSON.parse(await readFile(pairingPath(), "utf8")) as Partial<PairingRecord>;
+    text = await readFile(pairingPath(), "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+  try {
+    const record = JSON.parse(text) as Partial<PairingRecord>;
     if (typeof record.profileId === "string" && typeof record.key === "string") {
       return { profileId: record.profileId, key: record.key };
     }
   } catch {
-    // No Pairing yet, or an unreadable file: either way, not paired.
+    // Not a Pairing record: not paired.
   }
   return undefined;
 }

@@ -6,7 +6,11 @@
  *    whether it holds a Pairing key.
  * 2. The Daemon answers `refused` (another Firefox profile has the link) and
  *    closes, or `welcome` with its own nonce and whether the link is paired.
- * 3. On a paired link every later message is a `signed` envelope. On an
+ *    While the paired profile is away, another one is welcome too: `replaces`
+ *    then says that a good code replaces that profile's Pairing.
+ * 3. On a paired link every later message is a `signed` envelope. The Daemon
+ *    calls the extension at once: the answer, signed, proves that it is the
+ *    paired profile, and only then does the link carry agents' calls. On an
  *    unpaired link only `pair` (the code the user typed) and its answer,
  *    `paired` or `pair-failed`, may pass. A good code turns the same link
  *    into a paired one.
@@ -32,6 +36,8 @@ export interface Welcome {
   nonce: string;
   /** Both sides hold the key: everything from now on is signed. */
   paired: boolean;
+  /** Another Firefox profile, not connected now, is paired: a good code replaces that Pairing. */
+  replaces?: boolean;
 }
 
 export interface Refused {
