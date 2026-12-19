@@ -21,6 +21,8 @@ import {
 const FIRST_RETRY_MS = 250;
 const MAX_RETRY_MS = 5_000;
 const UNPAIR_TIMEOUT_MS = 2_000;
+/** How long the Daemon has to answer hello. */
+const ANSWER_TIMEOUT_MS = 5_000;
 
 /** Why a profile the Daemon let in has to pair. So that nobody replaces a Pairing by accident, it says when the code does that. */
 function pairingNotice(replaces: boolean, hadKey: boolean): string | undefined {
@@ -144,18 +146,41 @@ export class DaemonLink {
     const [port, defaultPort, stored] = await Promise.all([this.ports.current(), this.ports.default(), loadStored()]);
     if (attempt !== this.attempt) return;
     const nonce = randomHex(16);
-    const ws = new WebSocket(`ws://127.0.0.1:${port}`);
+    const ws = new WebSocket(daemonUrl(port));
     this.ws = ws;
     this.mode = "greeting";
     this.update({ port, defaultPort, paired: stored.key !== undefined });
     let greeted = false;
+    let answerTimer: ReturnType<typeof setTimeout> | undefined;
+
+    const lost = () => {
+      clearTimeout(answerTimer);
+      // Already left, for another port or for want of an answer: a newer link may be up.
+      if (this.ws !== ws) return;
+      this.ws = undefined;
+      this.drop();
+      // A refused profile keeps its notice while it retries, slowly.
+      const refused = this.status.connection === "refused";
+      if (!refused) this.update({ connection: "connecting" });
+      const delay = refused ? MAX_RETRY_MS : greeted ? FIRST_RETRY_MS : retryMs;
+      this.retry = setTimeout(() => void this.connect(Math.min(delay * 2, MAX_RETRY_MS)), delay);
+    };
 
     ws.addEventListener("open", () => {
       this.sendPlain({ type: "hello", profileId: stored.profileId, nonce, hasKey: stored.key !== undefined });
+      // Any answer will do. A Daemon older than 0.2.1 sends a paired extension nothing after its welcome, so there is no more to wait for.
+      answerTimer = setTimeout(() => {
+        ws.close(1000, "no answer to hello");
+        // The wait was a pause long enough: try again at once.
+        retryMs = FIRST_RETRY_MS;
+        // Firefox reports the close only once the Daemon agrees or a while has passed: one that hangs never agrees.
+        lost();
+      }, ANSWER_TIMEOUT_MS);
     });
     // Handle messages one at a time: switching to signed mode awaits crypto work.
     let queue = Promise.resolve();
     ws.addEventListener("message", (event) => {
+      clearTimeout(answerTimer);
       queue = queue
         .then(async () => {
           if (ws.readyState !== WebSocket.OPEN) return;
@@ -174,17 +199,7 @@ export class DaemonLink {
         })
         .catch(() => ws.close(1011, "internal error"));
     });
-    ws.addEventListener("close", () => {
-      // Already left for another port: a newer link may be up.
-      if (this.ws !== ws) return;
-      this.ws = undefined;
-      this.drop();
-      // A refused profile keeps its notice while it retries, slowly.
-      const refused = this.status.connection === "refused";
-      if (!refused) this.update({ connection: "connecting" });
-      const delay = refused ? MAX_RETRY_MS : greeted ? FIRST_RETRY_MS : retryMs;
-      this.retry = setTimeout(() => void this.connect(Math.min(delay * 2, MAX_RETRY_MS)), delay);
-    });
+    ws.addEventListener("close", lost);
   }
 
   /** End what depended on the link that has just gone. */
@@ -275,6 +290,16 @@ export class DaemonLink {
     this.onStatus(this.getStatus());
   }
 }
+
+/**
+ * The Daemon's address, with a path of its own for each attempt. After a failed
+ * attempt Firefox holds back the next one to the same address, port and path,
+ * longer each time, up to a minute: too long to wait once the Daemon starts.
+ * The Daemon takes any path. Firefox leaves a query out, so that would not do.
+ * Asking the port with fetch first would also do, but makes two requests of each
+ * attempt, and the WebSocket can still fail after it.
+ */
+const daemonUrl = (port: number) => `ws://127.0.0.1:${port}/${randomHex(8)}`;
 
 /** This profile's id (made on first run) and its Pairing key, if any. */
 async function loadStored(): Promise<Stored> {
