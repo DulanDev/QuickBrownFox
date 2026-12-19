@@ -56,6 +56,26 @@ describe("markdownPart", () => {
     });
   });
 
+  it("says so too when the cut is in the table's header, or just under it", () => {
+    expect(at(TABLE, "\n| ---").inside).toEqual({ kind: "table", opening: "| Name | Age |" });
+    expect(at(TABLE, "ame | Age").inside).toEqual({ kind: "table" });
+  });
+
+  it("never starts or ends inside code within a text, where the page could write a note of its own", () => {
+    const line = "Run `go [note]` now, or \\`no [code]";
+    expect(markdownPart(line, line.indexOf("[note]"), 100)).toEqual({ offset: 4, text: line.slice(4), cut: 0 });
+    expect(markdownPart(line, 0, 10)).toMatchObject({ offset: 0, text: "Run " });
+    expect(markdownPart(line, 16, 100).offset).toBe(16);
+    expect(markdownPart(line, line.indexOf("[code]"), 100).offset).toBe(line.indexOf("[code]"));
+    // In a code block every sign is the page's own.
+    expect(at("```\na `b [c]` d\n```", "[c]").offset).toBe(9);
+  });
+
+  it("leaves out a fence too long to repeat, or reading on would never get past it", () => {
+    const fence = "`".repeat(2000);
+    expect(at(`${fence}\none\ntwo\n${fence}`, "two").inside).toEqual({ kind: "code" });
+  });
+
   it("leaves out a header too long to repeat", () => {
     const wide = `| ${"x".repeat(2000)} |\n| --- |\n| 1 |\n| 2 |`;
     expect(at(wide, "| 2").inside).toEqual({ kind: "table" });

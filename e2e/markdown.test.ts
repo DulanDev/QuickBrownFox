@@ -159,6 +159,42 @@ Script Mail
     expect((await app.browser("get markdown")).text).toBe(
       "✓ get markdown\n[this page marks 2 main parts: the whole page was read]\nMenu\n\nFirst post\n\nA comment on it\n\nSecond post",
     );
+
+    // A target in a frame is read from there, as get text reads it.
+    await app.browser(`goto ${at("/links/framed.html")}`);
+    await app.waitForBrowser("snapshot", (r) => r.text.includes("Site reliability engineer"));
+    expect((await app.browser("get markdown getByRole('list', {name: 'Results'})")).text).toContain(`\n- ## [Data engineer](${at("/links/job.html?id=102")})\n`);
+  });
+
+  it("reads lists and tables made with roles, loses no text or link in them, and no name gives a field away", async () => {
+    const { app, at } = await onPage("/markdown/roles.html");
+
+    expect((await app.browser("get markdown")).text).toBe(`✓ get markdown
+${MAIN_ONLY}
+- [Engineer](${at("/jobs/1")})
+- ### [Designer](${at("/jobs/2")})
+
+  Berlin
+
+No results yet
+
+- Fruit: fresh
+- Apple
+
+| Job | City |
+| --- | --- |
+| [Nurse](${at("/jobs/3")}) | Oslo |
+| [Cook](${at("/jobs/4")}) | Rome |
+
+![Tickets] Sold out [more](${at("/more")})
+
+\`\`\`
+a
+
+b
+\`\`\`
+
+<${at("/nested")}> <${at("/owned")}>`);
   });
 
   it("gives a long page in parts that join up, each saying when it starts inside code or a table", async () => {

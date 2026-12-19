@@ -10,9 +10,10 @@ export interface PartParams {
 export interface PartResult {
   /**
    * Where the part starts: the offset asked for, or the end if that is past
-   * it, or one less if that is inside a surrogate pair. The next part starts
-   * at this plus the part's length. Left out by an extension from before
-   * `--offset` (0.2.0 and older), which ignores the offset and gives the start.
+   * it, or a little less if that would split what belongs together: a surrogate
+   * pair, or in Markdown code within a text or a `\` and the sign it escapes.
+   * The next part starts at this plus the part's length. Left out by an extension from before `--offset` (0.2.0 and older),
+   * which ignores the offset and gives the start.
    */
   offset?: number;
 }

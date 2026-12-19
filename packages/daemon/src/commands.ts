@@ -298,9 +298,10 @@ const get: CommandSpec = {
     "                    images as ![their alternative text]. The main part is the page's one <main>, or\n" +
     "                    else its one <article>. If it marks none, or several, the whole page is read. The\n" +
     "                    first line says which. `get text` always reads the whole page.\n" +
-    "                    Not shown: bold and italics, form fields, images without a text, and links inside\n" +
-    "                    code blocks. A link that get links leaves out is its text alone, and secrets in\n" +
-    "                    URLs are hidden as they are there. A frame is the line [iframe \"name\"].\n" +
+    "                    Not shown: bold and italics, form fields, audio and video, images without a text,\n" +
+    "                    and the links, images and buttons in a code block. A link that get links leaves\n" +
+    "                    out is its text alone, and secrets in URLs are hidden as they are there. A frame\n" +
+    "                    is the line [iframe \"name\"].\n" +
     "                    A \\ before a sign means that the sign is the page's own text. Outside of code, a\n" +
     "                    line in [ ] without a \\ is a note of this tool, never the page's.\n" +
     "get markdown <target>  that element as Markdown\n" +

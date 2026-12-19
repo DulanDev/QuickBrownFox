@@ -7,19 +7,15 @@
  * Form fields are left out with their values. Text typed into an editor
  * (`contenteditable`) is there, as it is in `get text`.
  */
+import type { MarkdownResult } from "@quickbrownfox/protocol";
 import { getRole } from "dom-accessibility-api";
 import { shownLinkUrl } from "./links.ts";
 import { writeMarkdown, type Block, type Inline, type ListItem, type TableCell } from "./markdown.ts";
-import { renderedChildren, renderedElementChildren, renderedElements } from "./rendered.ts";
+import { flowsInline, renderedChildren, renderedElementChildren, renderedElements } from "./rendered.ts";
 import { hidesContents, isInvisible, isShown, nodeOf } from "./walk.ts";
 
-export interface PageMarkdown {
-  text: string;
-  /** What was read: the element asked for, the page's one main part, or the whole page. */
-  read: "target" | "main" | "page";
-  /** For a whole page: how many main parts it marks, when that is why it was read whole. 0 if none has any content. */
-  mainParts?: number;
-}
+/** The whole text, and what was read. */
+export type PageMarkdown = Pick<MarkdownResult, "text" | "read" | "mainParts">;
 
 /** One element as Markdown. Empty if it is hidden. */
 export function elementMarkdown(element: Element): PageMarkdown {
@@ -102,27 +98,28 @@ function isLeftOut(element: Element): boolean {
   return LEFT_OUT.has(element.localName) || (element instanceof SVGElement && NOT_DRAWN.has(element.localName));
 }
 
-/** What an element holds, as blocks. */
+/** What an element holds, as blocks, in a link if the element is one itself. */
 function blocksIn(element: Element): Block[] {
   const out = new Blocks();
-  walkChildren(element, out, false);
+  const url = shownLinkUrl(element);
+  if (url === undefined) walkChildren(element, out, false);
+  else walkLink(element, url, out, false);
   return out.done();
 }
 
 /** `code` is true inside an element that shows its text as code. */
 function walkChildren(parent: Element, out: Blocks, code: boolean): void {
-  const shown = !isInvisible(parent);
-  const keepsLines = shown && preservesLines(parent);
-  for (const child of renderedChildren(parent)) {
-    if (child.nodeType === Node.ELEMENT_NODE) {
-      walkElement(child as Element, out, code);
-    } else if (child.nodeType === Node.TEXT_NODE && shown) {
-      const text = child.textContent ?? "";
-      for (const [i, line] of (keepsLines ? text.split("\n") : [text]).entries()) {
-        if (i > 0) out.addBreak();
-        out.add(code ? { kind: "code", text: line } : line);
-      }
-    }
+  for (const child of renderedChildren(parent)) walkChild(parent, child, out, code);
+}
+
+/** One of the nodes that `parent` shows. */
+function walkChild(parent: Element, child: Node, out: Blocks, code: boolean): void {
+  if (child.nodeType === Node.ELEMENT_NODE) return walkElement(child as Element, out, code);
+  const text = child.textContent ?? "";
+  if (child.nodeType !== Node.TEXT_NODE || text === "" || isInvisible(parent)) return;
+  for (const [i, line] of (preservesLines(parent) ? text.split("\n") : [text]).entries()) {
+    if (i > 0) out.addBreak();
+    out.add(code ? { kind: "code", text: line } : line);
   }
 }
 
@@ -130,7 +127,7 @@ function walkElement(element: Element, out: Blocks, code: boolean): void {
   // An image map's area has no box of its own, so it would read as hidden.
   if (element instanceof HTMLAreaElement) {
     const url = shownLinkUrl(element);
-    if (url !== undefined) out.add(" ", { kind: "link", url, children: [nameOf(element)] }, " ");
+    if (url !== undefined) out.add(" ", { kind: "link", url, children: [safeNameOf(element)] }, " ");
     return;
   }
   if (hidesContents(element) || isLeftOut(element)) return;
@@ -147,7 +144,7 @@ function walkElement(element: Element, out: Blocks, code: boolean): void {
 
 function walkShown(element: Element, out: Blocks, code: boolean): void {
   if (element instanceof HTMLIFrameElement || element instanceof HTMLFrameElement) {
-    if (!isInvisible(element)) out.push({ kind: "paragraph", inline: [{ kind: "frame", name: nameOf(element) }] });
+    if (!isInvisible(element)) out.push({ kind: "paragraph", inline: [{ kind: "frame", name: safeNameOf(element) }] });
     return;
   }
   if (isCodeBlock(element)) return out.push({ kind: "code", text: codeIn(element), language: languageOf(element) });
@@ -156,16 +153,14 @@ function walkShown(element: Element, out: Blocks, code: boolean): void {
   if (url !== undefined) return walkLink(element, url, out, code);
 
   const role = getRole(element);
-  if (role === "img" || role === "image") {
-    if (!isInvisible(element)) out.add({ kind: "image", alt: nameOf(element) });
-  } else if (element instanceof SVGSVGElement) {
-    walkDrawing(element, out, code);
+  if (role === "img" || role === "image" || element instanceof SVGSVGElement) {
+    walkImage(element, out, code);
   } else if (role === "heading") {
     out.push({ kind: "heading", level: headingLevel(element), inline: inlineIn(element) });
   } else if (role === "blockquote" || element.localName === "blockquote") {
     out.push({ kind: "quote", blocks: blocksIn(element) });
   } else if (role === "list") {
-    out.push({ kind: "list", items: itemsIn(element) });
+    walkList(element, out);
   } else if (element.localName === "dl" && element.querySelector("dt") !== null) {
     out.push({ kind: "list", items: definitionsIn(element) });
   } else if (role !== null && TABLE_ROLES.has(role)) {
@@ -181,7 +176,7 @@ function walkShown(element: Element, out: Blocks, code: boolean): void {
  */
 function flowOf(element: Element): "inline" | "box" | "block" {
   const display = styleOf(element)?.display ?? "inline";
-  if (display === "inline" || display === "contents" || display.startsWith("ruby")) return "inline";
+  if (flowsInline(display) || display.startsWith("ruby")) return "inline";
   return display.startsWith("inline") || display === "table-cell" ? "box" : "block";
 }
 
@@ -218,48 +213,56 @@ function inlineOf(block: Block): Inline[] {
 }
 
 /**
- * The element's accessible name, or "" if it may hold what a field holds: a
- * name can be made of the fields inside the element or the ones it points to.
+ * The element's accessible name, or "" if it may hold what a field holds. A
+ * name can be made of the fields inside the element, and of those that it or
+ * anything inside it points to.
  */
-function nameOf(element: Element): string {
-  const tree = element.getRootNode() as Document | ShadowRoot;
-  const labels = (element.getAttribute("aria-labelledby") ?? "").split(/\s+/).map((id) => (id === "" ? null : tree.getElementById(id)));
-  const sources = [element, ...labels].filter((e) => e !== null);
-  return sources.some((source) => renderedElements(source).some(isField)) ? "" : nodeOf(element).name;
+function safeNameOf(element: Element): string {
+  const seen = new Set<Element>();
+  const holdsField = (at: Element): boolean => {
+    if (seen.has(at)) return false;
+    seen.add(at);
+    if (isField(at)) return true;
+    const ids = `${at.getAttribute("aria-labelledby") ?? ""} ${at.getAttribute("aria-owns") ?? ""}`.split(/\s+/).filter((id) => id !== "");
+    const tree = at.getRootNode() as Document | ShadowRoot;
+    const named = ids.map((id) => tree.getElementById(id)).filter((e) => e !== null);
+    return [...at.children, ...renderedElementChildren(at), ...named].some(holdsField);
+  };
+  return holdsField(element) ? "" : nodeOf(element).name;
 }
 
 function isField(element: Element): boolean {
   return ["input", "textarea", "select"].includes(element.localName) || (element instanceof HTMLElement && element.isContentEditable);
 }
 
-/**
- * A link. Around several blocks, as a card's is, it goes on the heading in it,
- * or else on its first text: the rest follows as it is.
- */
 function walkLink(element: Element, url: string, out: Blocks, code: boolean): void {
   const inner = new Blocks();
   walkChildren(element, inner, code);
-  const link = (children: Inline[]): Inline => ({ kind: "link", url, children });
-  if (inner.blocks.length === 0) {
-    // One that shows no text, such as an icon, has its name.
-    out.add(link(writeMarkdown([{ kind: "paragraph", inline: inner.open }]) === "" ? [nameOf(element)] : inner.open));
-    return;
-  }
-  const blocks = inner.done().filter((block) => writeMarkdown([block]) !== "");
-  const texts = blocks.filter((block) => block.kind === "heading" || block.kind === "paragraph");
-  const linked = texts.find((block) => block.kind === "heading") ?? texts[0];
-  if (linked === undefined) out.push({ kind: "paragraph", inline: [link([nameOf(element)])] });
-  else linked.inline = [link(linked.inline)];
-  out.push(...blocks);
+  if (inner.blocks.length > 0) return out.push(...linkBlocks(inner.done(), url, element));
+  // One that shows no text, such as an icon, has its name.
+  const children = writeMarkdown([{ kind: "paragraph", inline: inner.open }]) === "" ? [safeNameOf(element)] : inner.open;
+  out.add({ kind: "link", url, children });
 }
 
-/** An inline SVG image: the text and links drawn in it, or else its name. */
-function walkDrawing(element: Element, out: Blocks, code: boolean): void {
+/**
+ * The blocks in a link, such as a card's. The link goes on the heading among
+ * them, or else on the first text: the rest follows as it is.
+ */
+function linkBlocks(inner: readonly Block[], url: string, element: Element): Block[] {
+  const blocks = inner.filter((block) => writeMarkdown([block]) !== "");
+  const texts = blocks.filter((block) => block.kind === "heading" || block.kind === "paragraph");
+  const linked = texts.find((block) => block.kind === "heading") ?? texts[0];
+  if (linked === undefined) return [{ kind: "paragraph", inline: [{ kind: "link", url, children: [safeNameOf(element)] }] }, ...blocks];
+  linked.inline = [{ kind: "link", url, children: linked.inline }];
+  return blocks;
+}
+
+/** An image's name, and the text and links in it if it is drawn by other elements, as an SVG image is. */
+function walkImage(element: Element, out: Blocks, code: boolean): void {
+  if (!isInvisible(element)) out.add({ kind: "image", alt: safeNameOf(element) });
   const inner = new Blocks();
   walkChildren(element, inner, code);
-  const blocks = inner.done();
-  if (writeMarkdown(blocks) !== "") out.add(...blocks.flatMap((block) => [" ", ...inlineOf(block)]), " ");
-  else if (!isInvisible(element)) out.add({ kind: "image", alt: nameOf(element) });
+  out.add(...inner.done().flatMap((block) => [" ", ...inlineOf(block)]));
 }
 
 function headingLevel(element: Element): number {
@@ -275,11 +278,11 @@ function isCodeBlock(element: Element): boolean {
 /** The text of a code block with its lines, without the buttons pages put in one. */
 function codeIn(element: Element): string {
   let text = "";
-  /** A block ended or started since the last text: the next is on a line of its own. */
-  let newLine = false;
+  /** The last block to start or end since the last text: the next text is on a line of its own. */
+  let edge: "start" | "end" | undefined;
   const startLine = () => {
-    if (newLine && text !== "" && !text.endsWith("\n")) text += "\n";
-    newLine = false;
+    if (edge !== undefined && text !== "" && !text.endsWith("\n")) text += "\n";
+    edge = undefined;
   };
   const visit = (parent: Element) => {
     const shown = !isInvisible(parent);
@@ -287,8 +290,9 @@ function codeIn(element: Element): string {
       if (child.nodeType === Node.TEXT_NODE) {
         const piece = child.textContent ?? "";
         if (!shown || piece === "") continue;
-        if (!piece.startsWith("\n")) startLine();
-        newLine = false;
+        // A line break between two blocks is the one that parts them. One in a block is a line of its own.
+        if (edge === "end" && piece.startsWith("\n")) edge = undefined;
+        startLine();
         text += piece;
       } else if (child.nodeType === Node.ELEMENT_NODE) {
         const inner = child as Element;
@@ -299,9 +303,9 @@ function codeIn(element: Element): string {
           continue;
         }
         const block = flowOf(inner) === "block";
-        newLine ||= block;
+        if (block) edge = "start";
         visit(inner);
-        newLine ||= block;
+        if (block) edge = "end";
       }
     }
   };
@@ -320,56 +324,76 @@ function languageOf(element: Element): string | undefined {
 }
 
 /**
- * The elements a list or a table is made of: those `isPart` says, also where
- * wrappers of no meaning stand between, and the others it holds.
+ * What a list or a table is made of: the elements `isPart` says, also where
+ * wrappers of no meaning stand between, and as blocks what it holds beside them.
  */
-function partsOf(container: Element, isPart: (element: Element) => boolean): { element: Element; part: boolean }[] {
-  return renderedElementChildren(container).flatMap((element) => {
-    if (hidesContents(element)) return [];
-    if (isPart(element)) return [{ element, part: true }];
-    const role = getRole(element);
-    const wraps = role === null || role === "generic" || role === "none" || role === "presentation" || role === "rowgroup";
-    const enter = (e: Element) => !hidesContents(e) && !isPart(e) && !["list", "table", "grid", "treegrid"].includes(getRole(e) ?? "");
-    return wraps && renderedElements(element, enter).some(isPart) ? partsOf(element, isPart) : [{ element, part: false }];
-  });
-}
-
-/** An element's own blocks, as a part of a list or table that holds it. */
-function blocksOf(element: Element): Block[] {
-  const out = new Blocks();
-  walkElement(element, out, false);
-  return out.done();
-}
-
-function itemsIn(list: Element): ListItem[] {
-  const parts = partsOf(list, (e) => getRole(e) === "listitem" || e.localName === "li");
-  const step = list instanceof HTMLOListElement && list.reversed ? -1 : 1;
-  let number = list instanceof HTMLOListElement ? (list.reversed && !list.hasAttribute("start") ? parts.filter((p) => p.part).length : list.start) : undefined;
-  const items: ListItem[] = [];
-  for (const { element, part } of parts) {
-    const last = items.at(-1);
-    // Something else in a list, such as a list that is not in an item, belongs to the item before it.
-    if (!part && last !== undefined) {
-      last.blocks.push(...blocksOf(element));
+function partsOf(container: Element, isPart: (element: Element) => boolean): (Element | Block[])[] {
+  const parts: (Element | Block[])[] = [];
+  let beside = new Blocks();
+  const endBeside = () => {
+    const blocks = beside.done();
+    if (writeMarkdown(blocks) !== "") parts.push(blocks);
+    beside = new Blocks();
+  };
+  for (const child of renderedChildren(container)) {
+    const element = child.nodeType === Node.ELEMENT_NODE ? (child as Element) : undefined;
+    if (element === undefined || hidesContents(element) || !(isPart(element) || wrapsParts(element, isPart))) {
+      walkChild(container, child, beside, false);
       continue;
     }
-    if (number !== undefined && element instanceof HTMLLIElement && element.hasAttribute("value")) number = element.value;
+    endBeside();
+    if (isPart(element)) parts.push(element);
+    else parts.push(...partsOf(element, isPart));
+  }
+  endBeside();
+  return parts;
+}
+
+const WRAPPER_ROLES = new Set(["generic", "none", "presentation", "rowgroup"]);
+
+/** Whether the element only stands between a list or table and its parts. Those of another one in it don't count. */
+function wrapsParts(element: Element, isPart: (element: Element) => boolean): boolean {
+  const role = getRole(element);
+  if (role !== null && !WRAPPER_ROLES.has(role)) return false;
+  const enter = (e: Element) => !hidesContents(e) && !isPart(e) && getRole(e) !== "list" && !TABLE_ROLES.has(getRole(e) ?? "");
+  return renderedElements(element, enter).some((e) => isPart(e) && !hidesContents(e));
+}
+
+/** A list, or just what it holds if it has no items. */
+function walkList(list: Element, out: Blocks): void {
+  const parts = partsOf(list, (e) => getRole(e) === "listitem" || e.localName === "li");
+  const count = parts.filter((part) => part instanceof Element).length;
+  if (count === 0) return walkChildren(list, out, false);
+
+  const ordered = list instanceof HTMLOListElement ? list : undefined;
+  let number = ordered === undefined ? undefined : ordered.reversed && !ordered.hasAttribute("start") ? count : ordered.start;
+  const items: ListItem[] = [];
+  for (const part of parts) {
+    const last = items.at(-1);
+    if (!(part instanceof Element)) {
+      // Something else in a list, such as a list that is not in an item, belongs to the item before it.
+      if (last !== undefined) last.blocks.push(...part);
+      else items.push({ marker: "-", blocks: part });
+      continue;
+    }
+    if (number !== undefined && part instanceof HTMLLIElement && part.hasAttribute("value")) number = part.value;
     // Markdown has numbers of up to nine digits, from 0.
     const marker = number === undefined || number < 0 || number > 999_999_999 ? "-" : `${number}.`;
-    items.push({ marker, blocks: part ? blocksIn(element) : blocksOf(element) });
-    if (number !== undefined) number += step;
+    items.push({ marker, blocks: blocksIn(part) });
+    if (number !== undefined) number += ordered?.reversed ? -1 : 1;
   }
-  return items;
+  out.push({ kind: "list", items });
 }
 
 /** A `<dl>` as a list: each term with what is said of it on the next line. */
 function definitionsIn(list: Element): ListItem[] {
   const items: ListItem[] = [];
   let previous = "";
-  for (const { element } of partsOf(list, (e) => e.localName === "dt" || e.localName === "dd")) {
-    const blocks = blocksIn(element);
+  for (const part of partsOf(list, (e) => e.localName === "dt" || e.localName === "dd")) {
+    const name = part instanceof Element ? part.localName : "";
+    const blocks = part instanceof Element ? blocksIn(part) : part;
     const last = items.at(-1);
-    if (last === undefined || (element.localName === "dt" && previous !== "dt")) {
+    if (last === undefined || (name === "dt" && previous !== "dt")) {
       items.push({ marker: "-", blocks });
     } else {
       const [before, after] = [last.blocks.at(-1), blocks[0]];
@@ -379,7 +403,7 @@ function definitionsIn(list: Element): ListItem[] {
       }
       last.blocks.push(...blocks);
     }
-    previous = element.localName;
+    previous = name;
   }
   return items;
 }
@@ -388,10 +412,12 @@ const TABLE_ROLES = new Set(["table", "grid", "treegrid"]);
 const HEADER_ROLES = new Set(["columnheader", "rowheader"]);
 const CELL_ROLES = new Set(["cell", "gridcell", ...HEADER_ROLES]);
 
-/** A table's row, and what it holds: its cells, or whatever stands in for them. */
+/** A cell, or what stands in a row in the place of one. */
+type Cell = Element | Block[];
+
 interface TableRow {
   element: Element;
-  cells: Element[];
+  cells: Cell[];
 }
 
 /**
@@ -401,36 +427,50 @@ interface TableRow {
 function walkTable(table: Element, out: Blocks): void {
   const parts = partsOf(table, (e) => getRole(e) === "row");
   const rows = parts
-    .filter(({ part }) => part)
-    .map(({ element }): TableRow => ({ element, cells: partsOf(element, (e) => CELL_ROLES.has(getRole(e) ?? "")).map((cell) => cell.element) }))
+    .filter((part) => part instanceof Element)
+    .map((element): TableRow => ({ element, cells: partsOf(element, (e) => CELL_ROLES.has(getRole(e) ?? "")) }))
     .filter(({ cells }) => cells.length > 0);
   if (rows.length === 0) return walkChildren(table, out, false);
 
-  for (const { element, part } of parts) if (!part) out.push(...blocksOf(element));
+  for (const part of parts) if (!(part instanceof Element)) out.push(...part);
   if (isLayout(table, rows)) return out.push(...rows.flatMap(layoutRow));
   const lines = placeCells(rows);
   const header = isHeader(rows[0]!) ? lines.shift() : undefined;
   out.push({ kind: "table", header, rows: lines });
 }
 
+/** Each cell's blocks. Where the whole row is a link, it goes on the first cell that holds something. */
+function cellBlocks({ element, cells }: TableRow): Block[][] {
+  const all = cells.map((cell) => (cell instanceof Element ? blocksIn(cell) : cell));
+  const url = shownLinkUrl(element);
+  if (url === undefined) return all;
+  const first = Math.max(0, all.findIndex((blocks) => writeMarkdown(blocks) !== ""));
+  return all.map((blocks, i) => (i === first ? linkBlocks(blocks, url, element) : blocks));
+}
+
 /** A row of a table that only lays out the page: one text if its cells hold no more than a text each. */
-function layoutRow({ cells }: TableRow): Block[] {
-  const blocks = cells.map(blocksIn);
+function layoutRow(row: TableRow): Block[] {
+  const blocks = cellBlocks(row);
   if (blocks.some((cell) => cell.length > 1 || (cell[0] !== undefined && cell[0].kind !== "paragraph"))) return blocks.flat();
   return [{ kind: "paragraph", inline: blocks.flat().flatMap((block) => [" ", ...inlineOf(block)]) }];
 }
 
+function isHeaderCell(cell: Cell): boolean {
+  return cell instanceof Element && HEADER_ROLES.has(getRole(cell) ?? "");
+}
+
 function isHeader({ element, cells }: TableRow): boolean {
-  return element.parentElement?.localName === "thead" || cells.every((cell) => HEADER_ROLES.has(getRole(cell) ?? ""));
+  return element.parentElement?.localName === "thead" || cells.every(isHeaderCell);
 }
 
 /** Whether a table says nothing of being one, and isn't as regular as data is. */
 function isLayout(table: Element, rows: readonly TableRow[]): boolean {
-  if (TABLE_ROLES.has(table.getAttribute("role") ?? "") || rows.some((row) => row.cells.some((cell) => HEADER_ROLES.has(getRole(cell) ?? "")))) return false;
+  if (TABLE_ROLES.has(table.getAttribute("role") ?? "") || rows.some((row) => row.cells.some(isHeaderCell))) return false;
   if (renderedElementChildren(table).some((e) => e.localName === "caption" || e.localName === "thead")) return false;
   const width = rows[0]!.cells.length;
-  const regular = rows.every(({ cells }) => cells.length === width && cells.every((cell) => spanOf(cell).columns === 1 && spanOf(cell).rows === 1));
-  return rows.length < 2 || width < 2 || !regular || rows.some(({ cells }) => cells.some((cell) => cell.querySelector("table") !== null));
+  const isPlain = (cell: Cell) =>
+    cell instanceof Element && spanOf(cell).columns === 1 && spanOf(cell).rows === 1 && cell.querySelector("table") === null;
+  return rows.length < 2 || width < 2 || !rows.every(({ cells }) => cells.length === width && cells.every(isPlain));
 }
 
 /**
@@ -441,14 +481,15 @@ function placeCells(rows: readonly TableRow[]): TableCell[][] {
   const placed: Map<number, TableCell>[] = [];
   /** For each column, up to which row a cell from above covers it. */
   const coveredTo = new Map<number, number>();
-  for (const [y, { cells }] of rows.entries()) {
+  for (const [y, tableRow] of rows.entries()) {
     const row = new Map<number, TableCell>();
+    const blocks = cellBlocks(tableRow);
     let x = 0;
-    for (const cell of cells) {
+    for (const [i, cell] of tableRow.cells.entries()) {
       while ((coveredTo.get(x) ?? 0) > y) x++;
       const span = spanOf(cell);
-      row.set(x, blocksIn(cell));
-      for (let i = 0; i < span.columns; i++) coveredTo.set(x + i, y + span.rows);
+      row.set(x, blocks[i]!);
+      for (let n = 0; n < span.columns; n++) coveredTo.set(x + n, y + span.rows);
       x += span.columns;
     }
     placed.push(row);
@@ -458,7 +499,7 @@ function placeCells(rows: readonly TableRow[]): TableCell[][] {
   return placed.map((row) => columns.map((x) => row.get(x) ?? []));
 }
 
-function spanOf(cell: Element): { columns: number; rows: number } {
+function spanOf(cell: Cell): { columns: number; rows: number } {
   if (!(cell instanceof HTMLTableCellElement)) return { columns: 1, rows: 1 };
   // A row span of 0 is all the rows left.
   return { columns: cell.colSpan, rows: cell.rowSpan === 0 ? Number.MAX_SAFE_INTEGER : cell.rowSpan };

@@ -7,7 +7,7 @@
  * An unescaped `[` is therefore always one of ours, outside of code: a page
  * can't write a line that reads like one of the output's own notes.
  */
-import { describeLink, MAX_LINK_URL_CHARS, redactUrl } from "@quickbrownfox/protocol";
+import { describeLink, MAX_LINK_URL_CHARS, redactUrl, type PartInside } from "@quickbrownfox/protocol";
 
 /** A piece of a text. A plain string is the page's own text, as the page has it. */
 export type Inline =
@@ -140,8 +140,8 @@ function writeInCell(block: Block): string {
 
 /** Where a text goes, which says what it must not hold. */
 interface Place {
-  /** In a link's text: no link in it, and a `]` would end it. */
-  inLink?: boolean;
+  /** Between our own `[` and `]`, such as in a link's text: a `]` would end it, and no link can be in it. */
+  inBrackets?: boolean;
   /** In a table cell: a `|` would end it, and it has one line. */
   inCell?: boolean;
   /** A line break is a space. */
@@ -156,46 +156,49 @@ function writeText(inline: readonly Inline[], place: Place = {}): string {
 /** As `writeText`, but with one space left where white space was at either end. */
 function writePieces(inline: readonly Inline[], place: Place): string {
   let out = "";
+  /** The last thing written is a line break. */
+  let broken = false;
   /** Adds text, with one space at most where two pieces meet, and none at the start of a line. */
   const add = (text: string) => {
-    out += /(\s|<br>)$/.test(out) ? text.trimStart() : text;
+    const added = broken || /\s$/.test(out) ? text.trimStart() : text;
+    out += added;
+    if (added !== "") broken = false;
   };
   /** Adds something of ours that starts with `[`: a `!` before it would make it an image. */
   const addBracket = (text: string) => {
     if (out.endsWith("!")) out = `${out.slice(0, -1)}\\!`;
     add(text);
   };
-  for (const [i, piece] of inline.entries()) {
+  for (const piece of inline) {
     if (typeof piece === "string") {
-      const text = escapeText((place.inLink ? redactUrl(piece) : piece).replace(/\s+/g, " "), place);
-      const before = inline[i - 1];
-      // After `![alt]` or `[iframe]`, text in brackets would make a link of it.
-      const makesLink = typeof before === "object" && (before.kind === "image" || before.kind === "frame") && /^[(:]/.test(text);
-      add(makesLink ? `\\${text}` : text);
+      const text = escapeText((place.inBrackets ? redactUrl(piece) : piece).replace(/\s+/g, " "), place);
+      // After `![alt]` or `[iframe]`, text in parentheses would make a link of it.
+      add(out.endsWith("]") && /^[(:]/.test(text) ? `\\${text}` : text);
     } else if (piece.kind === "code") {
-      const text = (place.inLink ? redactUrl(piece.text) : piece.text).replace(/\s+/g, " ");
+      const text = (place.inBrackets ? redactUrl(piece.text) : piece.text).replace(/\s+/g, " ");
       const code = writeCodeSpan(text.trim(), place);
       add(`${/^\s/.test(text) ? " " : ""}${code}${/\s$/.test(text) && code !== "" ? " " : ""}`);
     } else if (piece.kind === "link") {
-      const text = writePieces(joinPieces(piece.children), { ...place, inLink: true });
+      const text = writePieces(joinPieces(piece.children), { ...place, inBrackets: true });
       const url = writeUrl(piece.url);
-      if (place.inLink || url.length > MAX_LINK_URL_CHARS) add(text);
+      if (place.inBrackets || url.length > MAX_LINK_URL_CHARS) add(text);
       else if (text.trim() === "") add(`<${url}>`);
       else {
         if (/^\s/.test(text)) add(" ");
         addBracket(`[${text.trim()}](${url})${/\s$/.test(text) ? " " : ""}`);
       }
     } else if (piece.kind === "image") {
-      const alt = (place.inLink ? redactUrl(piece.alt) : piece.alt).replace(/\s+/g, " ").trim();
-      if (alt !== "") add(`![${escapeText(alt, { ...place, inLink: true })}]`);
+      const alt = (place.inBrackets ? redactUrl(piece.alt) : piece.alt).replace(/\s+/g, " ").trim();
+      if (alt !== "") add(`![${escapeText(alt, { ...place, inBrackets: true })}]`);
     } else if (piece.kind === "frame") {
       const name = piece.name.replace(/\s+/g, " ").trim();
-      addBracket(name === "" ? "[iframe]" : `[iframe "${escapeText(name, { ...place, inLink: true })}"]`);
-    } else if (place.inLink || place.oneLine) {
+      addBracket(name === "" ? "[iframe]" : `[iframe "${escapeText(name, { ...place, inBrackets: true })}"]`);
+    } else if (place.inBrackets || place.oneLine) {
       add(" ");
-    } else if (!/(\n|<br>)$/.test(out)) {
+    } else if (!broken) {
       // A break in Markdown is two spaces at the end of the line.
       out = `${out.trimEnd()}${place.inCell ? "<br>" : "  \n"}`;
+      broken = true;
     }
   }
   return out;
@@ -221,9 +224,16 @@ function trimBreaks(inline: readonly Inline[]): readonly Inline[] {
   return inline.slice(Math.max(0, inline.findIndex(says)), inline.findLastIndex(says) + 1);
 }
 
+/**
+ * The longest code written as code within a text. A part of the Markdown
+ * never starts inside such code (`unitStart`), so a part must have room for it.
+ */
+const MAX_CODE_SPAN_CHARS = 500;
+
 /** Code within a text, between marks of a length it does not hold. */
 function writeCodeSpan(code: string, place: Place): string {
   if (code === "") return "";
+  if (code.length > MAX_CODE_SPAN_CHARS) return escapeText(code, place);
   // Markdown has no way to write a `\` and then a `|` as code in a table.
   if (place.inCell && code.includes("\\|")) return escapeText(code, place);
   const runs = backtickRuns(code);
@@ -253,7 +263,7 @@ function hasBalancedParentheses(text: string): boolean {
  * formatting where it stands. Signs that mean something only at the start of
  * a line are left to `escapeLineStart`.
  */
-function escapeText(text: string, { inLink, inCell }: Place): string {
+function escapeText(text: string, { inBrackets, inCell }: Place): string {
   return text.replace(/[\\`*[\]<&~|]|_+/g, (sign, at: number) => {
     const before = text[at - 1] ?? "";
     const after = text[at + sign.length] ?? "";
@@ -264,7 +274,7 @@ function escapeText(text: string, { inLink, inCell }: Place): string {
       case "_":
         return isWordCharacter(before) && isWordCharacter(after) ? sign : "\\_".repeat(sign.length);
       case "]":
-        return inLink ? "\\]" : sign;
+        return inBrackets ? "\\]" : sign;
       case "|":
         return inCell ? "\\|" : sign;
       case "<":
@@ -290,4 +300,85 @@ function escapeLineStart(line: string): string {
   return line
     .replace(/^(?=#{1,6}(?:\s|$)|>|\||[-+](?:\s|$)|[-=:|\s]+$)(?=\S)/, "\\")
     .replace(/^(\d{1,9})([.)])(?=\s|$)/, "$1\\$2");
+}
+
+/** The longest line or header that `blockAround` gives: a longer one could fill the output by itself. */
+const MAX_OPENING_CHARS = 1_000;
+
+/** What may stand before a block on its line: the marks of the quotes and lists it is in. */
+const MARKS = /^(?:>(?: |$)|\s+|- |\d{1,9}\. )*/;
+
+/**
+ * The code block or table that goes on at `at` in what `writeMarkdown` wrote:
+ * a line there that looks like a fence or a row is one, as a page's own would
+ * be escaped.
+ */
+export function blockAround(markdown: string, at: number): PartInside | undefined {
+  // A part that starts with a line break starts with the line after it.
+  const from = markdown[at] === "\n" ? at + 1 : at;
+  let block: { kind: "code"; opening: string; fence: string } | { kind: "table"; lines: string[] } | undefined;
+  let start = 0;
+  for (const line of markdown.slice(0, lineEnd(markdown, from)).split("\n")) {
+    const marks = MARKS.exec(line)![0];
+    const rest = line.slice(marks.length);
+    // The line that `from` is on is the last one here.
+    const isLast = start + line.length >= from;
+    if (block?.kind === "code") {
+      if (isLast) return { kind: "code", ...openingOf([block.opening]) };
+      if (rest === block.fence) block = undefined;
+    } else {
+      const fence = /^(`{3,})[^`]*$/.exec(rest)?.[1];
+      if (fence !== undefined) {
+        block = { kind: "code", opening: indented(marks) + rest, fence };
+        if (isLast && from > start) return { kind: "code", ...openingOf([block.opening]) };
+      } else if (rest.startsWith("|")) {
+        const lines: string[] = block?.lines ?? [];
+        if (isLast) return lines.length === 0 && from === start ? undefined : { kind: "table", ...openingOf(lines) };
+        if (lines.length < 2) lines.push(indented(marks) + rest);
+        block = { kind: "table", lines };
+      } else {
+        block = undefined;
+      }
+    }
+    start += line.length + 1;
+  }
+  return undefined;
+}
+
+function openingOf(lines: readonly string[]): { opening?: string } {
+  const opening = lines.join("\n");
+  return opening === "" || opening.length > MAX_OPENING_CHARS ? {} : { opening };
+}
+
+/** The marks as they are on a block's later lines: a list's mark is only on the first. */
+function indented(marks: string): string {
+  return marks.replace(/[^>]/g, " ");
+}
+
+function lineEnd(text: string, at: number): number {
+  const end = text.indexOf("\n", at);
+  return end === -1 ? text.length : end;
+}
+
+/**
+ * Where what stands at `at` starts in what `writeMarkdown` wrote, if it can't
+ * be read without its start: code within a text, or a sign and the `\` that
+ * escapes it. Else `at` itself. What follows the start would otherwise read as
+ * our own, such as a note in brackets.
+ */
+export function unitStart(markdown: string, at: number): number {
+  if (at <= 0 || at >= markdown.length || blockAround(markdown, at)?.kind === "code") return at;
+  for (let i = markdown.lastIndexOf("\n", at - 1) + 1; i < at; ) {
+    let end = i + 1;
+    if (markdown[i] === "\\") end = i + 2;
+    else if (markdown[i] === "`") {
+      const mark = /^`+/.exec(markdown.slice(i, i + MAX_CODE_SPAN_CHARS))![0];
+      const rest = markdown.slice(i + mark.length, lineEnd(markdown, i));
+      const close = new RegExp(`(?<!\`)${mark}(?!\`)`).exec(rest);
+      end = i + mark.length + (close === null ? 0 : close.index + mark.length);
+    }
+    if (end > at) return i;
+    i = end;
+  }
+  return at;
 }

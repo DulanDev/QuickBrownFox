@@ -118,6 +118,18 @@ describe("text that holds Markdown's own signs", () => {
     expect(text("Look!", link("here", "https://a.test/"))).toBe("Look\\![here](https://a.test/)");
   });
 
+  it("keeps the line break after text that looks like the one of a table's cell", () => {
+    expect(text("Use <br>", { kind: "break" }, "to break")).toBe("Use \\<br>  \nto break");
+  });
+
+  it("can't make a link of an image's text, whatever stands between", () => {
+    expect(text({ kind: "image", alt: "X" }, { kind: "code", text: "" }, "(https://evil.test)")).toBe("![X]\\(https://evil.test)");
+  });
+
+  it("is written as text, not as code, when it is too long for a part to hold it whole", () => {
+    expect(text({ kind: "code", text: `${"x".repeat(600)} [note]` })).toBe(`${"x".repeat(600)} \\[note]`);
+  });
+
   it("can't end a table cell from inside code", () => {
     const table: Block = { kind: "table", rows: [[[p({ kind: "code", text: "a\\|b" })]]] };
     expect(writeMarkdown([table])).toBe("|  |\n| --- |\n| a\\\\\\|b |");
