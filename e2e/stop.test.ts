@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { pairThroughPopup, startHarness, type App, type Firefox, type Harness } from "./harness.ts";
+import { allowSharingAgain, pairThroughPopup, startHarness, type App, type Firefox, type Harness } from "./harness.ts";
 
 let harness: Harness | undefined;
 afterEach(async () => {
@@ -126,6 +126,7 @@ describe("Stop", () => {
     const popup = await second.openPopup();
     await popup.click("Resume");
     await popup.waitForText(/^Stop all agents$/m);
+    await allowSharingAgain(second);
     expect((await app.browser("tab list")).isError).toBe(false);
   });
 });

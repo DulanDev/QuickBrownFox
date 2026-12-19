@@ -72,10 +72,12 @@ describe("Pairing", () => {
 
     await popup.waitForText(/That code is not right/);
     expect((await app.browser("status")).text).toMatch(/not paired/i);
+    await firefox.answerDataPrompt(true);
     // The right code still works after a wrong one.
-    await popup.fill("Pairing code", code);
-    await popup.click("Pair");
-    await popup.waitForText(/Paired\. AI apps/);
+    const again = await firefox.openPopup();
+    await again.fill("Pairing code", code);
+    await again.click("Pair");
+    await again.waitForText(/Paired\. AI apps/);
     expect(connected(await app.browser("status"))).toBe(true);
   });
 

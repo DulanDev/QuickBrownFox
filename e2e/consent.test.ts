@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  allowSharingAgain,
   isProcessAlive,
   pairThroughPopup,
   startHarness,
@@ -138,6 +139,8 @@ describe("Read consent", () => {
     process.kill(pid, "SIGTERM");
     await expect.poll(() => isProcessAlive(pid)).toBe(false);
     const second = await harness.launchFirefox({ profileDir });
+    await app.waitForBrowser("status", (r) => !r.isError);
+    await allowSharingAgain(second);
 
     const reply = await app.waitForBrowser(`goto ${url}\nget text`, (r) => !/not (connected|paired)/i.test(r.text));
     expect(reply.text).toMatch(/✓ get text\nThe quick brown fox/);

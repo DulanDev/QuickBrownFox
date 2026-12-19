@@ -18,6 +18,8 @@ export interface PopupState {
   audit?: AuditView;
   /** The user pressed Stop and not Resume. */
   stopped?: boolean;
+  /** The user has let the extension share data with AI apps. */
+  dataConsent?: boolean;
   /** The user has turned `eval` on. */
   evalOn?: boolean;
   /** Shows the `eval` setting the background page answered with. */
@@ -34,6 +36,7 @@ export function useBackground(): PopupState {
   const [audit, setAudit] = useState<AuditView>();
   const [stopped, setStopped] = useState<boolean>();
   const [evalOn, setEvalOn] = useState<boolean>();
+  const [dataConsent, setDataConsent] = useState<boolean>();
 
   useEffect(() => {
     const refreshAudit = () => void ask<AuditView>({ type: "audit" }).then(setAudit);
@@ -43,6 +46,7 @@ export function useBackground(): PopupState {
       if (message?.type === "audit-changed") refreshAudit();
       if (message?.type === "stop-changed") setStopped(message.stopped);
       if (message?.type === "eval-changed") setEvalOn(message.on);
+      if (message?.type === "data-consent-changed") setDataConsent(message.given);
     };
     browser.runtime.onMessage.addListener(listener);
     void ask<LinkStatus>({ type: "status" }).then(setStatus);
@@ -50,8 +54,9 @@ export function useBackground(): PopupState {
     refreshAudit();
     void ask<boolean>({ type: "stop-state" }).then(setStopped);
     void ask<boolean>({ type: "eval-state" }).then(setEvalOn);
+    void ask<boolean>({ type: "data-consent" }).then(setDataConsent);
     return () => browser.runtime.onMessage.removeListener(listener);
   }, []);
 
-  return { status, consent, audit, stopped, evalOn, showStopped: setStopped, showConsent: setConsent, showEval: setEvalOn };
+  return { status, consent, audit, stopped, evalOn, dataConsent, showStopped: setStopped, showConsent: setConsent, showEval: setEvalOn };
 }

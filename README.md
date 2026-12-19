@@ -84,7 +84,7 @@ For GitHub Copilot in VS Code, add it to `~/.copilot/mcp-config.json` for every 
 
 ### 3. Pair
 
-The first time an agent uses the browser, the call fails with a short Pairing code. Click the QuickBrownFox button in the Firefox toolbar and type the code into the popup. Pairing is done once per computer and Firefox profile.
+The first time an agent uses the browser, the call fails with a short Pairing code. Click the QuickBrownFox button in the Firefox toolbar and type the code into the popup. Firefox then asks if QuickBrownFox may collect browsing activity and website content: allow it, so that the extension can share them with your AI app. Pairing is done once per computer and Firefox profile.
 
 ## Commands
 
@@ -146,6 +146,7 @@ Actions use synthetic events, because Firefox gives extensions no way to send tr
 The extension enforces these rules, whatever the Daemon or an agent asks:
 
 - **Pairing.** The extension talks only to the Daemon you paired it with, and refuses any message that is not correctly signed.
+- **Data consent.** Nothing about your tabs or pages is shared until you accept Firefox's prompt when you pair. You can take that back in `about:addons`.
 - **Per-site consent.** Agents read a site's pages only after you allow that site in the popup. You can instead turn on *Read any site*, until Firefox closes or always. Only you can widen consent, in the popup.
 - **Interact consent.** Acting on a site needs its own permission, for one session or always. *Read any site* never gives it.
 - **Stop.** *Stop all agents* in the popup halts every session at once, until you press Resume.
@@ -154,7 +155,7 @@ The extension enforces these rules, whatever the Daemon or an agent asks:
 - **Scripts.** `eval` is off until you turn it on in the popup.
 - **Off-limits pages.** QuickBrownFox works only on `http(s)` pages. It never touches `about:` pages, extension pages or the add-ons store.
 - **Audit log.** Every call is recorded with the app and session that made it. You can view the log from the popup.
-- **Local only.** Nothing leaves your computer. The Daemon and the extension talk over loopback, and QuickBrownFox collects no data.
+- **Local link.** The extension sends data only to the Daemon on your computer, over loopback. The Daemon gives your AI app what its agent asks for, and that app may send it to its AI provider. QuickBrownFox has no servers or analytics of its own.
 
 The Daemon adds two more:
 

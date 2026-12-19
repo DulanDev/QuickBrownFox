@@ -77,6 +77,8 @@ export interface Firefox {
   downloadDir: string;
   /** Wait for a tab to show Firefox's own dialog (alert, confirm, prompt), answer it as a user does, and return its message. */
   answerDialog(accept: boolean): Promise<string>;
+  /** Wait for Firefox's prompt to share data with the extension, click its Allow or Cancel button as a user does, and return its text. */
+  answerDataPrompt(accept: boolean): Promise<string>;
   /** The text on the QuickBrownFox toolbar button's badge, "" when it shows none. */
   badgeText(): Promise<string>;
   exit(): Promise<void>;
@@ -275,6 +277,27 @@ export async function startHarness(): Promise<Harness> {
             await marionette.send("Marionette:SetContext", { value: "chrome" });
           }
         },
+        async answerDataPrompt(accept) {
+          const deadline = Date.now() + 10_000;
+          const find = (what: string) =>
+            marionette.script<never>(
+              `const prompt = document.getElementById("addon-webext-permissions-notification");
+               if (!prompt || document.getElementById("notification-popup").state !== "open") return null;
+               ${what}`,
+            );
+          for (;;) {
+            const text = (await find(`return prompt.innerText || prompt.textContent;`)) as string | null;
+            if (text !== null) {
+              // Firefox ignores clicks on a prompt that has only just opened.
+              await new Promise((resolve) => setTimeout(resolve, 1_000));
+              // Marionette's element click can't reach into this panel, so press the button itself.
+              await find(`prompt.${accept ? "button" : "secondaryButton"}.click();`);
+              return text;
+            }
+            if (Date.now() > deadline) throw new Error("Firefox did not ask to share data");
+            await new Promise((resolve) => setTimeout(resolve, 100));
+          }
+        },
         badgeText: () =>
           marionette.script<string>(
             `const node = CustomizableUI.getWidget(arguments[0])?.forWindow(window)?.node;
@@ -368,9 +391,25 @@ function mcpApp(client: Client): App {
 export async function pairThroughPopup(app: App, firefox: Firefox): Promise<void> {
   const code = await pairingCode(app);
   const popup = await firefox.openPopup();
+  // Firefox asks once: after an un-pair it still has the user's answer.
+  const asks = /Firefox then asks/.test(await popup.text());
   await popup.fill("Pairing code", code);
   await popup.click("Pair");
-  await popup.waitForText(/^Paired\. AI apps/m);
+  if (asks) await firefox.answerDataPrompt(true);
+  await (await firefox.openPopup()).waitForText(/^Paired\. AI apps/m);
+}
+
+/**
+ * Let a restarted Firefox share data again, through Allow sharing in the popup.
+ * Firefox uninstalls the temporary add-on web-ext installs when it exits, and the
+ * user's answer goes with it; there is no pref to keep it, as there is for storage.
+ */
+export async function allowSharingAgain(firefox: Firefox): Promise<void> {
+  const popup = await firefox.openPopup();
+  await popup.waitForText(/Paired, but AI apps can't use/);
+  await popup.click("Allow sharing");
+  await firefox.answerDataPrompt(true);
+  await (await firefox.openPopup()).waitForText(/^Paired\. AI apps/m);
 }
 
 /** Call the browser tool until it fails for want of Pairing, and return the code it gives. */
