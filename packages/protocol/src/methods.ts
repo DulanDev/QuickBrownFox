@@ -679,7 +679,7 @@ export const ErrorCodes = {
 export const STOPPED_MESSAGE =
   "Stopped by the user. They pressed Stop in QuickBrownFox, and every call fails until they press Resume. Tell the user, and don't retry until they say so.";
 
-/** Methods the Daemon answers for a thin forwarder. */
+/** Methods the Daemon answers for a thin forwarder, and for `doctor`. */
 export const DaemonMethods = {
   listTools: "tools.list",
   callTool: "tools.call",
@@ -700,11 +700,14 @@ export type ExtensionState =
   | { state: "refused"; reason: string }
   /** It says it is the paired profile, but the two hold different Pairing keys. */
   | { state: "different-key" }
-  /** Connected, and not paired. `anotherPaired`: another Firefox profile is. */
-  | { state: "unpaired"; anotherPaired: boolean }
+  /**
+   * Connected, and not paired. `anotherPaired`: another Firefox profile is.
+   * `otherRefused`: another one was turned away a moment ago, as this one has the link.
+   */
+  | { state: "unpaired"; anotherPaired: boolean; otherRefused: boolean }
   /** Paired, but it doesn't answer. */
   | { state: "silent" }
-  | ({ state: "paired" } & VersionCheck);
+  | ({ state: "paired"; otherRefused: boolean } & VersionCheck);
 
 /** The two halves of QuickBrownFox on this computer. */
 export type Half = "extension" | "daemon";

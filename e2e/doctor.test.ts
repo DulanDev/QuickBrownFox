@@ -9,7 +9,7 @@ import { createServer, type AddressInfo, type Server } from "node:net";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { WebSocketServer } from "ws";
+import { WebSocket, WebSocketServer } from "ws";
 import { allowSharingAgain, freePort, isProcessAlive, pairingCode, startHarness, type Harness } from "./harness.ts";
 
 const CLI = fileURLToPath(new URL("../packages/daemon/dist/cli.js", import.meta.url));
@@ -66,6 +66,16 @@ describe("the home folder", () => {
 
     expect(code).toBe(1);
     expect(text).toMatch(/^✗ This user account can't read and write ~\/\.quickbrownfox\.$/m);
+  });
+
+  it("is named without its full path when a folder is in the log's place", async () => {
+    await mkdir(join(home, ".quickbrownfox/daemon.log"), { recursive: true });
+
+    const { code, text } = await doctor();
+
+    expect(code).toBe(1);
+    expect(text).toMatch(/^✗ ~\/\.quickbrownfox\/daemon\.log is not a file\.$/m);
+    expect(text).not.toContain(home);
   });
 
   it("is not shown in full when it is outside the user's home folder", async () => {
@@ -153,6 +163,22 @@ describe("the Daemon", () => {
 
     expect((await checked).code).toBe(130);
     await expect.poll(() => isProcessAlive(pid)).toBe(false);
+  });
+
+  it("stays when the user leaves with Ctrl-C after an App has come to use it", async () => {
+    const leaving = new AbortController();
+    const checked = doctor({ QUICKBROWNFOX_HOME: harness.home }, leaving.signal);
+    await expect.poll(() => harness.daemonInfo().catch(() => undefined), { timeout: 10_000 }).toBeDefined();
+    const { pid } = await harness.daemonInfo();
+    await (await harness.connectApp("Test App")).browser("help");
+    // doctor hears of the App the next time it asks.
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+
+    leaving.abort();
+
+    expect((await checked).code).toBe(130);
+    expect((await harness.daemonInfo()).pid).toBe(pid);
+    expect(isProcessAlive(pid)).toBe(true);
   });
 
   it("is named when it runs but doesn't answer", async () => {
@@ -265,6 +291,15 @@ describe("with Firefox", () => {
     expect(healthy.text).toMatch(/^✓ It is paired, and may share data with AI apps$/m);
     expect(healthy.text).toMatch(/^✓ The add-on and the Daemon work together$/m);
     expect(healthy.text).toMatch(/^All is well\./m);
+
+    // Another profile's add-on, which the Daemon turns away while this one holds the link.
+    const other = new WebSocket(`ws://127.0.0.1:${harness.extensionPort}`, { origin: "moz-extension://other" });
+    await once(other, "open");
+    other.send(JSON.stringify({ type: "hello", payload: {}, profileId: "other-profile", nonce: "0".repeat(32), hasKey: false }));
+    await once(other, "close");
+    const withOther = await check();
+    expect(withOther.code).toBe(0);
+    expect(withOther.text).toMatch(/^ +The Daemon refused another Firefox profile a moment ago/m);
 
     // With no Daemon, the one it starts is given the time to be found.
     await app.close();

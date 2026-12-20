@@ -1,20 +1,21 @@
 /**
  * `npx @dulanh/quickbrownfox doctor`: finds the first step of the connection
- * that fails, and says what to do. It looks at each step only once the ones
- * before it are in order.
+ * that fails, and says what to do. It asks the Daemon only once the steps
+ * before that are in order.
  */
+import type { ChildProcess } from "node:child_process";
 import { constants } from "node:fs";
 import { access, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative } from "node:path";
-import { DaemonMethods, RpcError, type ExtensionState, type InspectResult } from "@quickbrownfox/protocol";
+import { DaemonMethods, DEFAULT_EXTENSION_PORTS, RpcError, type ExtensionState, type InspectResult } from "@quickbrownfox/protocol";
 import type { WebSocket } from "ws";
 import { DOCTOR_HEADER } from "./app-header.ts";
 import { diagnose, type DaemonFacts, type Facts, type HomeFacts } from "./diagnosis.ts";
 import { daemonInfoPath, daemonLogPath, extensionPorts, homeDir, pairingPath, readDaemonInfo, type DaemonInfo } from "./home.ts";
 import { peerOver } from "./link.ts";
 import { findPortHolder } from "./port-holder.ts";
-import { findRunningDaemon, openSocket } from "./running-daemon.ts";
+import { findRunningDaemon, isAlive, openSocket } from "./running-daemon.ts";
 import { spawnDaemon, waitForDaemon, waitForExit, type StartFailure } from "./start-daemon.ts";
 
 /**
@@ -24,6 +25,9 @@ import { spawnDaemon, waitForDaemon, waitForExit, type StartFailure } from "./st
 const CONNECT_MS = 15_000;
 /** How long a Daemon may take to answer: longer than it waits for the extension's own answer. */
 const ANSWER_MS = 10_000;
+
+/** The user presses Ctrl-C, ends the process or closes the terminal. */
+const LEAVING = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
 export async function runDoctor(): Promise<void> {
   console.error("Checking the connection. This can take a few seconds.\n");
@@ -40,11 +44,12 @@ async function findFacts(): Promise<Facts> {
   const recorded = await readDaemonInfo();
   if (!recorded) return { ...facts, ...(await inspectNewDaemon()) };
   const running = await within(ANSWER_MS, findRunningDaemon()).catch(() => "silent" as const);
-  if (running === "silent") return { ...facts, daemon: { problem: "silent", pid: recorded.pid } };
-  return { ...facts, ...(running ? await inspectDaemon(running) : await inspectNewDaemon()) };
+  // The record of a Daemon that was killed may name a port that another program has by now.
+  if (running === "silent" && isAlive(recorded.pid)) return { ...facts, daemon: { problem: "silent", pid: recorded.pid } };
+  return { ...facts, ...(running && running !== "silent" ? await inspectDaemon(running) : await inspectNewDaemon()) };
 }
 
-type DaemonAndExtension = Pick<Facts, "daemon" | "extension">;
+type DaemonAndExtension = Partial<Pick<Facts, "home" | "daemon" | "extension">>;
 
 /** Start a Daemon for the check, and stop it again. */
 async function inspectNewDaemon(): Promise<DaemonAndExtension> {
@@ -54,13 +59,22 @@ async function inspectNewDaemon(): Promise<DaemonAndExtension> {
   } catch {
     return { daemon: { problem: "bad-port-setting" } };
   }
-  const child = spawnDaemon();
+  let child: ChildProcess;
+  try {
+    child = spawnDaemon();
+  } catch {
+    // Its home folder or log can't be made after all. The error itself would show the full path.
+    return { home: { path: shown(homeDir()), problem: "no-access" } };
+  }
+  // Left running, it would keep this terminal's settings, such as its port, from the Apps that come later.
+  // But one that an App has come to use stays. Another App's Daemon may have won the race: then ours is of no use.
+  let inUse = false;
+  const stop = () => void (inUse || child.kill());
   const interrupted = () => {
-    child.kill();
+    stop();
     process.exit(130);
   };
-  process.once("SIGINT", interrupted);
-  let inUse = false;
+  for (const signal of LEAVING) process.once(signal, interrupted);
   try {
     const start = await waitForDaemon(child);
     if ("info" in start) {
@@ -69,13 +83,9 @@ async function inspectNewDaemon(): Promise<DaemonAndExtension> {
     }
     return { daemon: await explainFailure(start.failed, ports) };
   } finally {
-    // Left running, it would keep this terminal's settings, such as its port, from the Apps that come later.
-    // But one that an App has come to use stays. Another App's Daemon may have won the race: then ours is of no use.
-    if (!inUse) {
-      child.kill();
-      if (child.pid !== undefined) await waitForExit(child.pid);
-    }
-    process.off("SIGINT", interrupted);
+    stop();
+    if (!inUse && child.pid !== undefined) await waitForExit(child.pid);
+    for (const signal of LEAVING) process.off(signal, interrupted);
   }
 }
 
@@ -106,7 +116,11 @@ async function inspectDaemon(info: DaemonInfo, startedHere = false, onApps?: (ap
       const { apps, extension } = await peer.call<InspectResult>(DaemonMethods.inspect);
       onApps?.(apps);
       if (isSettled(extension) || Date.now() > deadline) {
-        return { daemon: { version: info.version, port: info.extensionPort, startedHere }, extension };
+        const { version, extensionPort: port } = info;
+        // An older add-on looks only there.
+        const firstPortHolder =
+          extension.state === "absent" && port !== DEFAULT_EXTENSION_PORTS[0] ? await findPortHolder(DEFAULT_EXTENSION_PORTS[0]!) : undefined;
+        return { daemon: { version, port, startedHere, firstPortHolder }, extension };
       }
       await new Promise((resolve) => setTimeout(resolve, 500));
     }
@@ -147,6 +161,7 @@ async function inspectHome(): Promise<HomeFacts> {
   if (!(await may(home, constants.R_OK | constants.W_OK | constants.X_OK))) return { path, problem: "no-access" };
   for (const file of [daemonInfoPath(), pairingPath(), daemonLogPath()]) {
     const there = await stat(file).catch(() => undefined);
+    if (there && !there.isFile()) return { path: shown(file), problem: "not-a-file" };
     if (there && !(await may(file, constants.R_OK | constants.W_OK))) return { path: shown(file), problem: "no-access" };
   }
   return { path };

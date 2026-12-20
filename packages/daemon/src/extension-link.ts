@@ -20,6 +20,7 @@ import {
   type LinkMessage,
 } from "@quickbrownfox/protocol";
 import { WebSocket } from "ws";
+import { DIFFERENT_KEY, TRIES_AGAIN } from "./advice.ts";
 import { checkVersions, ping } from "./compatibility.ts";
 import { readPairing, removePairing, writePairing, type PairingRecord } from "./home.ts";
 import { PairingCodes, type CodeCheck } from "./pairing-codes.ts";
@@ -62,7 +63,7 @@ interface Connection {
 }
 
 /** Why the last extension that tried to connect was turned away: with a reason that its popup shows, or for its key. */
-type Refusal = { state: "refused"; reason: string } | { state: "different-key" };
+type Refusal = Extract<ExtensionState, { state: "refused" | "different-key" }>;
 
 /** Who is at the other end of the link. */
 type Situation =
@@ -81,7 +82,7 @@ export class ExtensionLink {
   /** The connection that holds the link: the one Firefox profile the Daemon talks to. */
   private holder: Connection | undefined;
   /** Why the last extension that tried to connect was refused, if it was. */
-  private refusal: { why: Refusal; at: number } | undefined;
+  private refusal: { why: Refusal; at: number; profileId?: string } | undefined;
   /** The last change of holder or Pairing: they run one at a time, as each awaits file or crypto work. */
   private lastChange: Promise<unknown> = Promise.resolve();
 
@@ -108,13 +109,12 @@ export class ExtensionLink {
         return situation.peer;
       case "different-key":
         throw new ExtensionUnusableError(
-          "The QuickBrownFox add-on and the Daemon hold a different Pairing key. Ask the user to click Un-pair in the " +
-            "QuickBrownFox popup. Then try again, to get a new code.",
+          `${DIFFERENT_KEY} Ask the user to click Un-pair in the QuickBrownFox popup. Then try again, to get a new code.`,
         );
       case "refused":
         throw new ExtensionUnusableError(
           `The Daemon refused the QuickBrownFox add-on a moment ago: "${situation.reason}" ` +
-            "The add-on tries again by itself. Wait a few seconds, then try again.",
+            `${TRIES_AGAIN} then try again.`,
         );
     }
     const { code, expiresAt } = this.codes.current();
@@ -142,12 +142,12 @@ export class ExtensionLink {
     switch (situation.state) {
       case "paired":
         try {
-          return { state: "paired", ...(await checkVersions(situation.peer)) };
+          return { state: "paired", otherRefused: this.hasRefusedOther(), ...(await checkVersions(situation.peer)) };
         } catch (error) {
           return { state: error instanceof RpcError && error.code === "NOT_CONNECTED" ? "absent" : "silent" };
         }
       case "unpaired":
-        return { state: "unpaired", anotherPaired: situation.anotherPaired };
+        return { state: "unpaired", anotherPaired: situation.anotherPaired, otherRefused: this.hasRefusedOther() };
       default:
         return situation;
     }
@@ -156,8 +156,7 @@ export class ExtensionLink {
   private situation(): Situation {
     const conn = this.holder;
     if (!conn) {
-      const { refusal } = this;
-      return refusal && Date.now() - refusal.at <= REFUSAL_LASTS_MS ? refusal.why : { state: "absent" };
+      return this.recentRefusal()?.why ?? { state: "absent" };
     }
     if (conn.mode === "paired" && conn.peer && this.pairing?.profileId === conn.profileId) return { state: "paired", peer: conn.peer };
     return { state: "unpaired", anotherPaired: this.isAnotherPaired(conn.profileId), port: conn.port };
@@ -357,8 +356,18 @@ export class ExtensionLink {
     return this.pairing !== undefined && this.pairing.profileId !== profileId;
   }
 
-  private noteRefusal(why: Refusal): void {
-    this.refusal = { why, at: Date.now() };
+  private noteRefusal(why: Refusal, profileId?: string): void {
+    this.refusal = { why, at: Date.now(), profileId };
+  }
+
+  private recentRefusal() {
+    return this.refusal && Date.now() - this.refusal.at <= REFUSAL_LASTS_MS ? this.refusal : undefined;
+  }
+
+  /** Whether a Firefox profile other than the one that holds the link was refused a moment ago. A reloaded add-on is refused too, until its old connection closes. */
+  private hasRefusedOther(): boolean {
+    const refusal = this.recentRefusal();
+    return refusal?.why.state === "refused" && refusal.profileId !== this.holder?.profileId;
   }
 
   private refuse(holder: Connection, conn: Connection, hello: Hello): void {
@@ -370,7 +379,7 @@ export class ExtensionLink {
             "Another Firefox profile was paired with QuickBrownFox in place of this one, and only one " +
             "profile at a time can use it. To go back to this one, close the profile that is connected now, then pair here with a new code."
           : "Another Firefox profile is connected to QuickBrownFox. Only one profile at a time can use it.";
-    this.noteRefusal({ state: "refused", reason });
+    this.noteRefusal({ state: "refused", reason }, hello.profileId);
     send(conn.ws, { type: "refused", reason });
     conn.ws.close(CLOSE_REFUSED, "refused");
     this.options.log(`refused an extension connection: ${reason}`);

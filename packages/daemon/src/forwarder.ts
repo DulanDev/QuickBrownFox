@@ -6,8 +6,6 @@
 import {
   DAEMON_METHOD_TIMEOUTS,
   DaemonMethods,
-  MAX_EXTENSION_PORT,
-  MIN_EXTENSION_PORT,
   namePorts,
   type RpcPeer,
 } from "@quickbrownfox/protocol";
@@ -15,7 +13,7 @@ import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { CallToolRequestSchema, InitializeRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { APP_HEADER, encodeAppName } from "./app-header.ts";
-import { RUN_DOCTOR } from "./advice.ts";
+import { howToChangePort, RUN_DOCTOR } from "./advice.ts";
 import { daemonLogPath, extensionPorts, readDaemonInfo, removeDaemonInfo, type DaemonInfo } from "./home.ts";
 import { peerOver } from "./link.ts";
 import { isDaemonUp, openSocket } from "./running-daemon.ts";
@@ -108,8 +106,7 @@ async function ensureDaemon(): Promise<DaemonInfo> {
     const ports = extensionPorts();
     throw new Error(
       `QuickBrownFox could not start its Daemon: ${namePorts(ports, "and")} ${ports.length > 1 ? "are all" : "is already"} in use. ` +
-        `Set QUICKBROWNFOX_PORT in this App's MCP config to a free port from ${MIN_EXTENSION_PORT} to ${MAX_EXTENSION_PORT}, ` +
-        `and the same port in the QuickBrownFox popup in Firefox. ${RUN_DOCTOR}`,
+        `${howToChangePort("agent")} ${RUN_DOCTOR}`,
     );
   }
   throw new Error(`QuickBrownFox could not start its Daemon. See ${daemonLogPath()}. ${RUN_DOCTOR}`);

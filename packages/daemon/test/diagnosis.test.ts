@@ -8,7 +8,7 @@ const HEALTHY: Facts = {
   platform: "darwin",
   home: { path: "~/.quickbrownfox" },
   daemon: { version: "0.3.0", port: 8089, startedHere: false },
-  extension: { state: "paired", extensionVersion: "0.3.0", browserVersion: "151.0", dataConsent: true },
+  extension: { state: "paired", otherRefused: false, extensionVersion: "0.3.0", browserVersion: "151.0", dataConsent: true },
 };
 
 const diagnosed = (facts: Partial<Facts>) => diagnose({ ...HEALTHY, ...facts });
@@ -44,7 +44,7 @@ describe("the Daemon", () => {
   it.each([
     ["stopping", { problem: "stopping" }, /^✗ The Daemon is stopping\./m, /Wait half a minute/],
     ["too old to answer", { problem: "older", version: "0.2.0" }, /^✗ The Daemon \(0\.2\.0\) is too old for doctor/m, /Restart your AI app/],
-    ["hanging", { problem: "silent", pid: 123 }, /^✗ The Daemon doesn't answer/m, /kill -9 123\b.*restart your AI app/],
+    ["hanging", { problem: "silent", pid: 123 }, /^✗ The Daemon doesn't answer/m, /Check that process 123 is QuickBrownFox.*kill -9 123\b.*restart your AI app.*delete daemon\.json/s],
     ["failing to start", { problem: "cannot-start", log: "~/.quickbrownfox/daemon.log" }, /^✗ The Daemon can't start\.$/m, /end of ~\/\.quickbrownfox\/daemon\.log/],
     ["given a port that is none", { problem: "bad-port-setting" }, /^✗ QUICKBROWNFOX_PORT is not a port number\.$/m, /from 1024 to 65535/],
   ] as const)("is named when it is %s", (_, daemon, problem, next) => {
@@ -71,8 +71,8 @@ describe("the add-on", () => {
     ["refused", { state: "refused", reason: "Another one is here." }, /^✗ The Daemon refused the QuickBrownFox add-on: "Another one is here\."$/m, /run doctor again/],
     ["holding another key", { state: "different-key" }, /^✗ The QuickBrownFox add-on and the Daemon hold a different Pairing key\.$/m, /^Click Un-pair in the QuickBrownFox popup/],
     ["silent", { state: "silent" }, /^✗ The QuickBrownFox add-on is connected, but doesn't answer\.$/m, /^Restart Firefox/],
-    ["not paired", { state: "unpaired", anotherPaired: false }, /^✗ This Firefox is not paired yet\.$/m, /Ask your AI app to use the browser.*type the code/],
-    ["not the paired one", { state: "unpaired", anotherPaired: true }, /^✗ This Firefox profile is not paired: another one is, and it is not connected\.$/m, /open the other profile.*new code/],
+    ["not paired", { state: "unpaired", anotherPaired: false, otherRefused: false }, /^✗ This Firefox is not paired yet\.$/m, /Ask your AI app to use the browser.*type the code/],
+    ["not the paired one", { state: "unpaired", anotherPaired: true, otherRefused: false }, /^✗ This Firefox profile is not paired: another one is, and it is not connected\.$/m, /open the other profile.*new code/],
     ["without data consent", { ...paired, dataConsent: false }, /^✗ .*may not share data with AI apps/m, /press Allow sharing in its popup/],
     ["older than the Daemon", { ...paired, extensionVersion: "0.2.1", older: "extension" }, /^✗ .*add-on in Firefox \(0\.2\.1\) is older than the Daemon \(0\.3\.0\)\.$/m, /^Update it: in Firefox open about:addons/],
     ["newer than the Daemon", { ...paired, extensionVersion: "0.4.0", older: "daemon" }, /^✗ .*Daemon \(0\.3\.0\) is older than the add-on in Firefox \(0\.4\.0\)\.$/m, /^Restart your AI app/],
@@ -92,6 +92,13 @@ describe("the add-on", () => {
 
     expect(healthy).toBe(true);
     expect(text).toMatch(/^✓ It is paired\. Its version doesn't say whether it may share data with AI apps$/m);
+  });
+
+  it("names the program on the first port when the Daemon had to take another, and an older add-on looks only there", () => {
+    const daemon = { version: "0.3.0", port: 14089, startedHere: false, firstPortHolder: "node (process 7)" };
+
+    expect(diagnosed({ daemon, extension: { state: "absent" } }).text).toMatch(/Port 8089 is in use by node \(process 7\)\./);
+    expect(diagnosed({ daemon }).text).not.toMatch(/process 7/);
   });
 
   it("is told its port when it may look only on the first one", () => {

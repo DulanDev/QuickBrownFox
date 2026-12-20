@@ -4,8 +4,8 @@
  * The text is safe to paste into a public issue, so a fact that is a secret,
  * a Site or a path outside the user's home folder never gets in here.
  */
-import { MAX_EXTENSION_PORT, MIN_EXTENSION_PORT, type ExtensionState } from "@quickbrownfox/protocol";
-import { howToConnect, howToUpdate } from "./advice.ts";
+import { DEFAULT_EXTENSION_PORTS, MAX_EXTENSION_PORT, MIN_EXTENSION_PORT, type ExtensionState } from "@quickbrownfox/protocol";
+import { DIFFERENT_KEY, howToChangePort, howToConnect, howToUpdate, TRIES_AGAIN } from "./advice.ts";
 import { nameOlder } from "./compatibility.ts";
 
 /** What `doctor` found. A step that was not looked at, because one before it failed, is left out. */
@@ -22,12 +22,16 @@ export interface Facts {
 export interface HomeFacts {
   /** QuickBrownFox's home folder, or the file in it that has the problem, as the user may show it to others. */
   path: string;
-  problem?: "not-a-folder" | "cannot-make" | "no-access";
+  problem?: "not-a-folder" | "not-a-file" | "cannot-make" | "no-access";
 }
 
 export type DaemonFacts =
-  /** `startedHere`: none ran, and `doctor` started this one for the check. */
-  | { problem?: undefined; version: string; port: number; startedHere: boolean }
+  /**
+   * `startedHere`: none ran, and `doctor` started this one for the check.
+   * `firstPortHolder`: the program on the first default port, when the Daemon
+   * is on another one and no add-on found it there.
+   */
+  | { problem?: undefined; version: string; port: number; startedHere: boolean; firstPortHolder?: string }
   /** None can start. `program` is left out when the system doesn't say which one listens there. */
   | { problem: "ports-in-use"; ports: { port: number; program?: string }[] }
   /** The log, as the user may show its path to others, says why. */
@@ -69,7 +73,7 @@ export function diagnose(facts: Facts): Diagnosis {
       ...lines,
       "",
       "All is well. If an agent still can't use the browser, restart its AI app. To add QuickBrownFox to one, run: npx @dulanh/quickbrownfox setup",
-      ...(started ? [`No Daemon was running, so doctor started one for the check. ${SAME_SETTINGS}`] : []),
+      ...(started ? [SAME_SETTINGS] : []),
     ].join("\n"),
   };
 }
@@ -91,6 +95,8 @@ function homeStep({ home: { path, problem } }: Facts): Finding {
         problem: `${path} is not a folder, and QuickBrownFox keeps its files there.`,
         next: "Move that file away. QuickBrownFox makes the folder itself.",
       };
+    case "not-a-file":
+      return { problem: `${path} is not a file.`, next: "Move it away. QuickBrownFox makes the file itself." };
     case "no-access":
       return {
         problem: `This user account can't read and write ${path}.`,
@@ -115,8 +121,8 @@ function daemonStep({ daemon, platform }: Facts): Finding | undefined {
       return {
         problem: ["The Daemon can't start: other programs use every port it may take.", ...holders].join("\n"),
         next:
-          "Quit one of those programs. Or choose a port that is free: set QUICKBROWNFOX_PORT to it in your AI app's MCP config, " +
-          `and save the same port in the QuickBrownFox popup in Firefox.${unnamed ? ` ${howToFindHolder(unnamed.port, platform)}` : ""}`,
+          `Quit one of those programs. Or use another port: ${howToChangePort("user")}` +
+          (unnamed ? ` ${howToFindHolder(unnamed.port, platform)}` : ""),
       };
     }
     case "cannot-start":
@@ -137,7 +143,7 @@ function daemonStep({ daemon, platform }: Facts): Finding | undefined {
     case "silent":
       return {
         problem: `The Daemon doesn't answer (process ${daemon.pid}).`,
-        next: `End it with: ${platform === "win32" ? `taskkill /F /PID ${daemon.pid}` : `kill -9 ${daemon.pid}`}. Then restart your AI app.`,
+        next: howToEndDaemon(daemon.pid, platform),
       };
     case "older":
       return {
@@ -155,16 +161,17 @@ function extensionStep({ daemon, extension }: Facts): Finding | undefined {
         problem: "No QuickBrownFox add-on is connected to the Daemon.",
         next:
           howToConnect(daemon.port, "user") +
-          (daemon.startedHere ? ` No Daemon was running, so doctor started one for the check. ${SAME_SETTINGS}` : ""),
+          (daemon.firstPortHolder ? ` Port ${DEFAULT_EXTENSION_PORTS[0]} is in use by ${daemon.firstPortHolder}.` : "") +
+          (daemon.startedHere ? ` ${SAME_SETTINGS}` : ""),
       };
     case "refused":
       return {
         problem: `The Daemon refused the QuickBrownFox add-on: "${extension.reason}"`,
-        next: "The add-on tries again by itself. Wait a few seconds, then run doctor again.",
+        next: `${TRIES_AGAIN} then run doctor again.`,
       };
     case "different-key":
       return {
-        problem: "The QuickBrownFox add-on and the Daemon hold a different Pairing key.",
+        problem: DIFFERENT_KEY,
         next: `Click Un-pair in the QuickBrownFox popup. Then pair again. ${HOW_TO_PAIR}`,
       };
     case "silent":
@@ -173,9 +180,13 @@ function extensionStep({ daemon, extension }: Facts): Finding | undefined {
         next: "Restart Firefox, or turn the add-on off and on again in about:addons.",
       };
     case "unpaired":
-      return { ok: "A QuickBrownFox add-on is connected" };
+      return { ok: `A QuickBrownFox add-on is connected${extension.otherRefused ? OTHER_REFUSED : ""}` };
     case "paired":
-      return { ok: `The QuickBrownFox add-on (${extension.extensionVersion}) is connected, in Firefox ${extension.browserVersion}` };
+      return {
+        ok:
+          `The QuickBrownFox add-on (${extension.extensionVersion}) is connected, in Firefox ${extension.browserVersion}` +
+          (extension.otherRefused ? OTHER_REFUSED : ""),
+      };
   }
 }
 
@@ -212,11 +223,23 @@ function versionStep({ daemon, extension }: Facts): Finding | undefined {
   };
 }
 
+const OTHER_REFUSED =
+  "\n  The Daemon refused another Firefox profile a moment ago: only one at a time can use it. To use that one, close the connected one first.";
+
 const HOW_TO_PAIR =
   "Ask your AI app to use the browser: it gives you a code. Click the QuickBrownFox button in the Firefox toolbar, and type the code into the popup.";
 
 const SAME_SETTINGS =
-  "It used this terminal's settings: if your AI app's MCP config sets QUICKBROWNFOX_PORT or QUICKBROWNFOX_HOME, run doctor with the same ones.";
+  "No Daemon was running, so doctor started one for the check. It used this terminal's settings: if your AI app's MCP config sets QUICKBROWNFOX_PORT or QUICKBROWNFOX_HOME, run doctor with the same ones.";
+
+/** The process id comes from a file, so it may be another program's by now. */
+function howToEndDaemon(pid: number, platform: string): string {
+  const [look, end] = platform === "win32" ? [`tasklist /FI "PID eq ${pid}"`, `taskkill /F /PID ${pid}`] : [`ps -o command= -p ${pid}`, `kill -9 ${pid}`];
+  return (
+    `Check that process ${pid} is QuickBrownFox's Daemon, with: ${look}\nIf it is, end it with: ${end}\nThen restart your AI app. ` +
+    "If it is another program, leave it alone, delete daemon.json in QuickBrownFox's home folder and restart your AI app."
+  );
+}
 
 const howToFindHolder = (port: number, platform: string) =>
   `To see which program uses a port, run: ${

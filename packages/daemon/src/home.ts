@@ -17,7 +17,7 @@ export interface DaemonInfo {
   draining?: boolean;
 }
 
-/** The exit codes of a Daemon that can't start, by which the forwarder that started it learns why. */
+/** The exit codes of a Daemon that can't start, by which the one that started it learns why. */
 export const PORT_IN_USE_EXIT_CODE = 98;
 export const ALREADY_RUNNING_EXIT_CODE = 99;
 
@@ -76,7 +76,6 @@ export interface PairingRecord {
   /** The Pairing key, hex. */
   key: string;
 }
-
 
 /** The stored Pairing, or undefined when there is none. Throws when the file is there but can't be read. */
 export async function readPairing(): Promise<PairingRecord | undefined> {
