@@ -1,0 +1,102 @@
+diff --git a/dist/accessible-name-and-description.d.ts b/dist/accessible-name-and-description.d.ts
+index f5bfea79de6551676dd87961eeaadb8f9a4d25f7..41e3e0c2ead025662e5c8f232e62970be2b9202c 100644
+--- a/dist/accessible-name-and-description.d.ts
++++ b/dist/accessible-name-and-description.d.ts
+@@ -19,6 +19,11 @@ export interface ComputeTextAlternativeOptions {
+      * @default false
+      */
+     hidden?: boolean;
++    /**
++     * Whether an element is a secret field: names never hold its value or what is in it.
++     * Added by QuickBrownFox's patch.
++     */
++    isSecret?: (element: Element) => boolean;
+ }
+ /**
+  * implements https://w3c.github.io/accname/#mapping_additional_nd_te
+diff --git a/dist/accessible-name-and-description.mjs b/dist/accessible-name-and-description.mjs
+index cf686f70937b0ab24a3a2a5642e0b83a53390da6..653062d3eb09978b8e0ba398fcf654b3a65772bb 100644
+--- a/dist/accessible-name-and-description.mjs
++++ b/dist/accessible-name-and-description.mjs
+@@ -111,12 +111,27 @@ function isDescendantOfNativeHostLanguageTextAlternativeElement(
+ node) {
+   return false;
+ }
+-function getValueOfTextbox(element) {
++function getValueOfTextbox(element, isSecret) {
+   if (isHTMLInputElement(element) || isHTMLTextAreaElement(element)) {
+     return element.value;
+   }
+   // https://github.com/eps1lon/dom-accessibility-api/issues/4
+-  return element.textContent || "";
++  return getTextWithoutSecrets(element, isSecret);
++}
++
++/**
++ * The node's textContent, without that of the secret fields in it.
++ */
++function getTextWithoutSecrets(node, isSecret) {
++  if (!isElement(node)) {
++    return node.nodeType === node.TEXT_NODE || node.nodeType === node.CDATA_SECTION_NODE ? node.nodeValue : "";
++  }
++  if (isSecret(node)) {
++    return "";
++  }
++  return ArrayFrom(node.childNodes).map(function (child) {
++    return getTextWithoutSecrets(child, isSecret);
++  }).join("");
+ }
+ function getTextualContent(declaration) {
+   var content = declaration.getPropertyValue("content");
+@@ -231,7 +246,11 @@ export function computeTextAlternative(root) {
+     _options$getComputedS = options.getComputedStyle,
+     uncachedGetComputedStyle = _options$getComputedS === void 0 ? window.getComputedStyle.bind(window) : _options$getComputedS,
+     _options$hidden = options.hidden,
+-    hidden = _options$hidden === void 0 ? false : _options$hidden;
++    hidden = _options$hidden === void 0 ? false : _options$hidden,
++    _options$isSecret = options.isSecret,
++    isSecret = _options$isSecret === void 0 ? function () {
++      return false;
++    } : _options$isSecret;
+   var getComputedStyle = function getComputedStyle(el, pseudoElement) {
+     // We don't cache the pseudoElement styles and calls with psuedo elements
+     // should use the uncached version instead
+@@ -255,6 +274,10 @@ export function computeTextAlternative(root) {
+ 
+   // 2F.i
+   function computeMiscTextAlternative(node, context) {
++    // A secret field's contents are its value.
++    if (isElement(node) && isSecret(node)) {
++      return "";
++    }
+     var accumulatedText = "";
+     if (isElement(node) && computedStyleSupportsPseudoElements) {
+       var pseudoBefore = uncachedGetComputedStyle(node, "::before");
+@@ -346,7 +369,7 @@ export function computeTextAlternative(root) {
+       for (var _i2 = 0; _i2 < _children2.length; _i2 += 1) {
+         var _child2 = _children2[_i2];
+         if (isSVGTitleElement(_child2)) {
+-          return _child2.textContent;
++          return getTextWithoutSecrets(_child2, isSecret);
+         }
+       }
+       return null;
+@@ -480,7 +503,8 @@ export function computeTextAlternative(root) {
+     }
+ 
+     // 2E
+-    if (skipToStep2E || context.isEmbeddedInLabel || context.isReferenced) {
++    // A secret field's value is never read.
++    if ((skipToStep2E || context.isEmbeddedInLabel || context.isReferenced) && !(isElement(current) && isSecret(current))) {
+       if (hasAnyConcreteRoles(current, ["combobox", "listbox"])) {
+         consultedNodes.add(current);
+         var selectedOptions = querySelectedOptions(current);
+@@ -511,7 +535,7 @@ export function computeTextAlternative(root) {
+       }
+       if (hasAnyConcreteRoles(current, ["textbox"])) {
+         consultedNodes.add(current);
+-        return getValueOfTextbox(current);
++        return getValueOfTextbox(current, isSecret);
+       }
+     }
+ 
