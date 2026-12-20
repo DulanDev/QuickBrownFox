@@ -12,6 +12,7 @@ import {
   MAX_FIND_QUERY_CHARS,
   MAX_SELECT_OPTIONS,
   MAX_SCROLL_PIXELS,
+  DEFAULT_EXTENSION_PORTS,
   DEFAULT_WAIT_MS,
   MAX_WAIT_MS,
   MAX_TYPED_CHARS,
@@ -72,6 +73,7 @@ export interface EngineContext {
    * Throws, with what to tell the user, when it is connected but not paired, or was refused.
    */
   extension(): RpcPeer | undefined;
+  /** The port the extension connects to, which messages name. */
   extensionPort: number;
   /** The Session making the call. */
   session: Session;
@@ -234,7 +236,7 @@ const status: CommandSpec = {
     if (!extension) throw notConnected(engine);
     try {
       const { extensionVersion, browserVersion, older } = await checkVersions(extension);
-      const connected = `extension connected (QuickBrownFox ${extensionVersion}, browser ${browserVersion}), Daemon ${VERSION}`;
+      const connected = `extension connected (QuickBrownFox ${extensionVersion}, browser ${browserVersion}), Daemon ${VERSION} on port ${engine.extensionPort}`;
       return older ? `${connected}\nSome commands won't work. ${describeMismatch(older, extensionVersion)}` : connected;
     } catch (error) {
       throw orNotConnected(engine, error);
@@ -1295,7 +1297,11 @@ function orNotConnected(engine: EngineContext, error: unknown): unknown {
 function notConnected(engine: EngineContext): Error {
   return new Error(
     "extension not connected. Ask the user to open Firefox with the QuickBrownFox add-on " +
-      `installed and enabled. It connects to the Daemon on port ${engine.extensionPort}.`,
+      `installed and enabled. This Daemon is on port ${engine.extensionPort}: if the add-on's popup looks on another port, ` +
+      "they click Use default ports there, or save this port under Daemon port." +
+      (engine.extensionPort === DEFAULT_EXTENSION_PORTS[0]
+        ? ""
+        : ` An add-on older than 0.2.1 looks only on port ${DEFAULT_EXTENSION_PORTS[0]}: they update it first.`),
   );
 }
 

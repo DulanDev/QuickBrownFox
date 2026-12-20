@@ -76,7 +76,7 @@ describe("status", () => {
     const reply = await browser("status");
 
     expect(reply).toEqual({
-      text: "✓ status\nextension connected (QuickBrownFox 0.2.1, browser 151.0), Daemon 0.2.1",
+      text: "✓ status\nextension connected (QuickBrownFox 0.2.1, browser 151.0), Daemon 0.2.1 on port 1234",
       isError: false,
     });
   });
@@ -86,14 +86,14 @@ describe("status", () => {
 
     const reply = await browser("status");
 
-    expect(reply.text).toBe(`✓ status\nextension connected (QuickBrownFox ${extensionVersion}, browser 151.0), Daemon 0.2.1`);
+    expect(reply.text).toBe(`✓ status\nextension connected (QuickBrownFox ${extensionVersion}, browser 151.0), Daemon 0.2.1 on port 1234`);
   });
 
   it("stays a success with an extension that lacks a method, and says which half to update", async () => {
     const reply = await fixture(PING_0_2_0)("status");
 
     expect(reply.isError).toBe(false);
-    expect(reply.text).toMatch(/QuickBrownFox 0\.2\.0, browser 151\.0\), Daemon 0\.2\.1\n/);
+    expect(reply.text).toMatch(/QuickBrownFox 0\.2\.0, browser 151\.0\), Daemon 0\.2\.1 on port 1234\n/);
     expect(reply.text).toMatch(/add-on in Firefox \(0\.2\.0\) is older than the Daemon \(0\.2\.1\).*about:addons/);
   });
 });

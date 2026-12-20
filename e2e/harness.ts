@@ -3,12 +3,13 @@
  *
  * - Apps connect by starting the thin forwarder over stdio, as an MCP client would.
  * - Every harness has its own temporary QuickBrownFox home and random ports,
- *   so tests never touch the user's own Daemon, port 8089 or profile.
+ *   so tests never touch the user's own Daemon, the default ports or profile.
  * - Firefox runs with a temporary profile and the built extension, through web-ext.
  * - Fixture pages are served from a local HTTP server.
  */
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { DEFAULT_EXTENSION_PORTS } from "@quickbrownfox/protocol";
 import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { createServer as createNetServer, type AddressInfo } from "node:net";
@@ -126,13 +127,21 @@ export interface LaunchOptions {
  */
 export const TEST_HOSTS = ["qbf.test", "www.qbf.test", "a.b.qbf.test", "other.test", "notqbf.test"] as const;
 
+export interface HarnessOptions {
+  /** How many ports the Daemon and the extension have to choose from, in place of the default ones. One unless set. */
+  ports?: number;
+}
+
 export interface Harness {
   home: string;
+  /** The first of `extensionPorts`. */
   extensionPort: number;
+  /** The ports the Daemon and the extension meet on, first choice first. */
+  extensionPorts: number[];
   fixtureUrl(path?: string): string;
   /** A fixture page's URL on one of the TEST_HOSTS. */
   siteUrl(host: (typeof TEST_HOSTS)[number], path?: string): string;
-  /** Start an App. `port` is the QUICKBROWNFOX_PORT in its config, when not the harness's own. */
+  /** Start an App. `port` is the QUICKBROWNFOX_PORT in its config, when not the harness's own ports. */
   connectApp(name: string, port?: number): Promise<App>;
   launchFirefox(options?: LaunchOptions): Promise<Firefox>;
   /**
@@ -147,9 +156,13 @@ export interface Harness {
   close(): Promise<void>;
 }
 
-export async function startHarness(): Promise<Harness> {
+export async function startHarness({ ports = 1 }: HarnessOptions = {}): Promise<Harness> {
   const home = await mkdtemp(join(tmpdir(), "qbf-home-"));
-  const extensionPort = await freePort();
+  const extensionPorts: number[] = [];
+  while (extensionPorts.length < ports) {
+    const port = await freePort();
+    if (!extensionPorts.includes(port)) extensionPorts.push(port);
+  }
   const fixtures = await serveFixtures();
   const apps: App[] = [];
   const firefoxes: Firefox[] = [];
@@ -158,22 +171,23 @@ export async function startHarness(): Promise<Harness> {
   const env = {
     ...process.env,
     QUICKBROWNFOX_HOME: home,
-    QUICKBROWNFOX_PORT: String(extensionPort),
+    QUICKBROWNFOX_PORT: extensionPorts.join(","),
   } as Record<string, string>;
 
   const harness: Harness = {
     home,
-    extensionPort,
+    extensionPort: extensionPorts[0]!,
+    extensionPorts,
 
     fixtureUrl: (path = "/") => new URL(path, fixtures.url).href,
     siteUrl: (host, path = "/") => new URL(path, `http://${host}:${new URL(fixtures.url).port}/`).href,
     signal: (name) => fixtures.signals.add(name),
 
-    async connectApp(name, port = extensionPort) {
+    async connectApp(name, port) {
       const transport = new StdioClientTransport({
         command: process.execPath,
         args: [CLI],
-        env: { ...env, QUICKBROWNFOX_PORT: String(port) },
+        env: port === undefined ? env : { ...env, QUICKBROWNFOX_PORT: String(port) },
         stderr: "pipe",
       });
       const client = new Client({ name, version: "1.0.0" });
@@ -184,12 +198,12 @@ export async function startHarness(): Promise<Harness> {
     },
 
     async launchFirefox(options = {}) {
-      // The built extension, with its default Daemon port pointed at this harness.
+      // The built extension, with its default Daemon ports pointed at this harness.
       const sourceDir = await harness.tempDir("qbf-ext-");
       const profileDir = options.profileDir ?? (await harness.tempDir("qbf-profile-"));
       const downloadDir = await harness.tempDir("qbf-downloads-");
       await cp(EXTENSION_DIST, sourceDir, { recursive: true });
-      await writeFile(join(sourceDir, "config.json"), JSON.stringify({ daemonPort: extensionPort }));
+      await writeFile(join(sourceDir, "config.json"), JSON.stringify({ daemonPorts: extensionPorts }));
       const marionettePort = await freePort();
       // Lets Marionette reach the browser's chrome window, where the popup lives (see popup.ts).
       process.env.MOZ_REMOTE_ALLOW_SYSTEM_ACCESS = "1";
@@ -576,10 +590,12 @@ export function isProcessAlive(pid: number): boolean {
  * A free port for something that starts listening later. It is below the ports
  * that Linux (from 32768) and macOS (from 49152) give to outgoing connections:
  * one of those could take the port meanwhile, and then the Daemon can't start.
+ * It is never a default port, where the user's own Daemon may be.
  */
 export async function freePort(): Promise<number> {
   for (;;) {
     const port = 20_000 + Math.floor(Math.random() * 12_000);
+    if (DEFAULT_EXTENSION_PORTS.includes(port)) continue;
     const server = createNetServer();
     const free = await new Promise<boolean>((resolve) => {
       server.once("error", () => resolve(false));

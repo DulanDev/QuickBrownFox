@@ -13,6 +13,7 @@ import {
   channelId,
   isLinkMessage,
   randomHex,
+  type DaemonPort,
   type Hello,
   type LinkMessage,
 } from "@quickbrownfox/protocol";
@@ -44,6 +45,8 @@ export class ExtensionUnusableError extends Error {
 
 interface Connection {
   ws: WebSocket;
+  /** The Daemon's port it came in on. */
+  port: number;
   /** "proving": it says it is the paired profile, but has not signed a message yet. */
   mode: "greeting" | "unpaired" | "proving" | "paired";
   profileId?: string;
@@ -93,7 +96,9 @@ export class ExtensionLink {
     if (conn.mode === "paired" && conn.peer && this.pairing?.profileId === conn.profileId) return conn.peer;
     const { code, expiresAt } = this.codes.current();
     const minutes = Math.max(1, Math.ceil((expiresAt - Date.now()) / 60_000));
-    const expires = `The code expires in ${minutes} minute${minutes === 1 ? "" : "s"}. Then try again.`;
+    const expires =
+      `The code expires in ${minutes} minute${minutes === 1 ? "" : "s"}. ` +
+      `If the popup asks for the Daemon's port, it is ${conn.port}. Then try again.`;
     if (this.isAnotherPaired(conn.profileId)) {
       throw new ExtensionUnusableError(
         "This Firefox profile is not paired with QuickBrownFox. Another Firefox profile is paired, and it is not " +
@@ -108,9 +113,9 @@ export class ExtensionLink {
     );
   }
 
-  /** Take a new WebSocket from the extension port. */
-  accept(ws: WebSocket): void {
-    const conn: Connection = { ws, mode: "greeting" };
+  /** Take a new WebSocket from the extension's port. */
+  accept(ws: WebSocket, port: number): void {
+    const conn: Connection = { ws, port, mode: "greeting" };
     const helloTimer = setTimeout(() => ws.close(CLOSE_REFUSED, "no hello"), HELLO_TIMEOUT_MS);
     // Handle messages one at a time: the greeting and Pairing steps await file and crypto work.
     let queue = Promise.resolve();
@@ -264,7 +269,9 @@ export class ExtensionLink {
       signer,
       (text) => conn.ws.send(text),
       (message) => {
-        if (conn.mode === "proving") void this.oneAtATime(() => this.takeLink(conn));
+        // An extension that asks for the port hasn't chosen this connection yet: another program may be passing it on.
+        const asksPort = (message as { method?: unknown } | null)?.method === LinkMethods.port;
+        if (conn.mode === "proving" && !asksPort) void this.oneAtATime(() => this.takeLink(conn));
         peer.receive(message);
       },
       (error) => {
@@ -280,6 +287,7 @@ export class ExtensionLink {
             if (this.holder === conn) await this.forget();
             return {};
           }),
+        [LinkMethods.port]: (): DaemonPort => ({ port: conn.port }),
       },
       { timeouts: this.options.timeouts },
     );

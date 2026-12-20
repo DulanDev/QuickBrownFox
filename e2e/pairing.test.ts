@@ -478,7 +478,7 @@ describe("An extension and a Daemon of different versions", () => {
     const { pid } = await harness.daemonInfo();
     process.kill(pid, "SIGTERM");
     await expect.poll(() => isProcessAlive(pid)).toBe(false);
-    const old = await listen(harness.extensionPort);
+    const old = await listen(harness.extensionPort, { knowsItsPort: false });
     try {
       const link = await old.accept(key);
       const call = async (id: number, method: string, params: object) => {
@@ -509,7 +509,7 @@ interface ImpostorLink {
 }
 
 /** A stand-in Daemon on the extension port that greets a paired extension. */
-async function listen(port: number) {
+async function listen(port: number, { knowsItsPort = true } = {}) {
   let server: WebSocketServer | undefined;
   for (let tries = 0; !server; tries++) {
     try {
@@ -555,9 +555,15 @@ async function listen(port: number) {
       expect(hello).toMatchObject({ type: "hello", hasKey: true });
       const nonce = randomHex(16);
       const channel = channelId(hello.nonce, nonce);
+      const signer = await Signer.create(key, channel, "daemon");
       ws.send(JSON.stringify({ type: "welcome", nonce, paired: true }));
+      // Before it answers anything, the extension asks where the Daemon is. One of 0.2.0 doesn't know the question.
+      const question = (await signer.open(await nextRaw())) as { id: number; method: string };
+      expect(question.method).toBe("link.port");
+      const answer = knowsItsPort ? { result: { port } } : { error: { code: "UNKNOWN_METHOD", message: "unknown method link.port" } };
+      ws.send(JSON.stringify(await signer.seal({ id: question.id, ...answer })));
       return {
-        signer: await Signer.create(key, channel, "daemon"),
+        signer,
         channel,
         send: (message) => ws.send(JSON.stringify(message)),
         next: nextRaw,

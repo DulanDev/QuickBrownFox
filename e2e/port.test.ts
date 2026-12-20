@@ -146,7 +146,7 @@ describe("the Daemon port in the popup", () => {
     await app.waitForBrowser("status", reachesFirefox);
   });
 
-  it("leaves a working link for another port at once, and goes back to the default port on reset", async () => {
+  it("leaves a working link for another port at once, and goes back to the default ports on reset", async () => {
     harness = await startHarness();
     const port = await freePort();
     const app = await harness.connectApp("Test App");
@@ -158,10 +158,10 @@ describe("the Daemon port in the popup", () => {
     expect((await app.browser("status")).text).toMatch(/extension not connected/i);
 
     const popup = await firefox.openPopup();
-    await popup.click(`Use default port (${harness.extensionPort})`);
+    await popup.click("Use default ports");
     const back = await popup.waitForText(connectedOn(harness.extensionPort));
     expect(back).toMatch(/^Paired\. AI apps/m);
-    expect(back).not.toMatch(/Use default port/);
+    expect(back).not.toMatch(/Use default ports/);
     expect((await app.browser("status")).isError).toBe(false);
   });
 

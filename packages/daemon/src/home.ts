@@ -1,7 +1,7 @@
 import { readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { DEFAULT_EXTENSION_PORT } from "@quickbrownfox/protocol";
+import { DEFAULT_EXTENSION_PORTS } from "@quickbrownfox/protocol";
 
 /** What a running Daemon tells thin forwarders about itself. */
 export interface DaemonInfo {
@@ -17,8 +17,9 @@ export interface DaemonInfo {
   draining?: boolean;
 }
 
-/** The exit code of a Daemon that found the extension's port in use: how the forwarder that started it learns why. */
+/** The exit codes of a Daemon that can't start, by which the forwarder that started it learns why. */
 export const PORT_IN_USE_EXIT_CODE = 98;
+export const ALREADY_RUNNING_EXIT_CODE = 99;
 
 /** The longest a Daemon told to stop lets its running calls go on. */
 export const DRAIN_MS = 30_000;
@@ -28,15 +29,19 @@ export function homeDir(): string {
   return process.env.QUICKBROWNFOX_HOME || join(homedir(), ".quickbrownfox");
 }
 
-/** The port the extension connects to: 8089, or `QUICKBROWNFOX_PORT`. */
-export function extensionPort(): number {
+/**
+ * The ports for the extension's link, of which the Daemon takes the first free
+ * one: the default list, or only the user's `QUICKBROWNFOX_PORT`. That may also
+ * be a list of its own, separated by commas, for an extension built with the same one.
+ */
+export function extensionPorts(): readonly number[] {
   const raw = process.env.QUICKBROWNFOX_PORT;
-  if (!raw) return DEFAULT_EXTENSION_PORT;
-  const port = Number(raw);
-  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+  if (!raw) return DEFAULT_EXTENSION_PORTS;
+  const ports = raw.split(",").map(Number);
+  if (ports.some((port) => !Number.isInteger(port) || port < 1 || port > 65535)) {
     throw new Error(`QUICKBROWNFOX_PORT must be a port number, not "${raw}"`);
   }
-  return port;
+  return ports;
 }
 
 export const daemonInfoPath = () => join(homeDir(), "daemon.json");
@@ -58,7 +63,7 @@ export async function writeDaemonInfo(info: DaemonInfo): Promise<void> {
   await rename(tmp, path);
 }
 
-/** Remove daemon.json if it still describes this process. */
+/** Remove daemon.json if it still describes the Daemon with this process id. */
 export async function removeDaemonInfo(pid: number): Promise<void> {
   const info = await readDaemonInfo();
   if (info?.pid === pid) await rm(daemonInfoPath(), { force: true });

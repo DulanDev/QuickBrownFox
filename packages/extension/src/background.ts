@@ -13,7 +13,7 @@ import { AuditLog } from "./audit.ts";
 import { Consent, READ_ANY_SITE_MODES, type ConsentView, type ReadAnySite } from "./consent.ts";
 import { waitingForConsent } from "./consent-wait.ts";
 import { DaemonLink, type LinkStatus } from "./daemon-link.ts";
-import { choosePort, daemonPort, defaultPort, resetPort, type PortResult } from "./daemon-port.ts";
+import { choosePort, daemonPorts, resetPort, type PortResult } from "./daemon-port.ts";
 import { hasDataConsent, watchDataConsent, withDataConsent } from "./data-consent.ts";
 import { NetworkCapture } from "./network.ts";
 import { Dialogs } from "./dialogs.ts";
@@ -139,7 +139,7 @@ const handlers: RpcHandlers = {
   }),
 };
 
-const link = new DaemonLink(handlers, { current: daemonPort, default: defaultPort }, (status: LinkStatus) => {
+const link = new DaemonLink(handlers, daemonPorts, (status: LinkStatus) => {
   // Every Session lives on the Daemon's link: once it drops, they have all ended.
   if (status.connection !== "connected") {
     tabs.endAllSessions();
