@@ -13,7 +13,7 @@ import { mkdir, rm } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import {
   buildDaemon,
-  daemonPort,
+  daemonPorts,
   extensionOut,
   extensionScripts,
   extensionSrc,
@@ -26,10 +26,10 @@ const devDir = `${root}.dev`;
 const profileDir = `${devDir}/profile`;
 const cli = `${root}packages/daemon/dist/cli.js`;
 
-// Not 8089, so a Daemon of your own keeps its port.
+// Not a default port, so a Daemon of your own keeps its port.
 process.env.QUICKBROWNFOX_PORT ||= "8099";
 process.env.QUICKBROWNFOX_HOME ||= `${devDir}/home`;
-const port = daemonPort();
+const ports = daemonPorts();
 const home = process.env.QUICKBROWNFOX_HOME;
 
 await mkdir(profileDir, { recursive: true });
@@ -43,7 +43,7 @@ await mkdir(extensionOut, { recursive: true });
 // One save can fire several events: copy one at a time, so two copies never race.
 let writing = Promise.resolve();
 const writeFiles = () =>
-  (writing = writing.then(() => writeExtensionFiles(port)).catch((error) => console.error(error)));
+  (writing = writing.then(() => writeExtensionFiles(ports)).catch((error) => console.error(error)));
 const scripts = await context({
   ...extensionScripts,
   plugins: [
@@ -87,13 +87,13 @@ const runner = await webExt.cmd.run(
 console.log(`
 QuickBrownFox dev
   Extension: ${extensionOut} (rebuilt and reloaded on every change)
-  Daemon:    home ${home}, extension port ${port}${daemon ? "" : " (already running)"}
+  Daemon:    home ${home}, extension port ${ports.join(" or ")}${daemon ? "" : " (already running)"}
   Profile:   ${profileDir}
 
 To connect an AI app to this dev Daemon, give it this MCP server:
   command: ${process.execPath}
   args:    ["${cli}"]
-  env:     {"QUICKBROWNFOX_HOME": "${home}", "QUICKBROWNFOX_PORT": "${port}"}
+  env:     {"QUICKBROWNFOX_HOME": "${home}", "QUICKBROWNFOX_PORT": "${ports.join()}"}
 
 Press Ctrl+C or close Firefox to stop.
 `);

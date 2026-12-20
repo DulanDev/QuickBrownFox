@@ -1,10 +1,11 @@
 /**
  * The consent sections: agents' requests to read or act on a Site, the Read
- * any site switch, the Sites agents may read, the Sites agents may act on,
+ * any site switch, whether steps wait for an answer, the Sites agents may read, the Sites agents may act on,
  * and the Blocked sites. Only the user widens consent, here.
  */
 import { useEffect, useRef, useState } from "react";
 import { Check, Clock, Infinity as Always, MousePointerClick, Power } from "lucide-react";
+import { CONSENT_WAIT_MS } from "@quickbrownfox/protocol";
 import type { BlockResult, ConsentView, ReadAnySite as ReadAnyMode } from "../consent.ts";
 import type { SessionOwner } from "../policy.ts";
 import type { PopupRequest } from "../popup-messages.ts";
@@ -26,21 +27,32 @@ export function Requests({ view, show }: { view: ConsentView; show: Show }) {
             <Item
               key={`read ${site}`}
               text={`${apps.join(", ")} asks to read ${site}`}
+              note={sessions.length > 0 ? interactNote(sessions) : undefined}
               actions={[
                 { icon: Check, label: "Allow Read", name: `Allow Read for ${site}`, onClick: () => change({ type: "allow-read", site }, show), primary: true },
+                // "This session" covers the Sessions that wait: with none left, it would cover nobody.
+                ...(sessions.length > 0
+                  ? [
+                      {
+                        label: "Allow Interact",
+                        name: `Allow Interact and Read this session for ${site}`,
+                        onClick: () => change({ type: "allow-interact", site, duration: "session", shown: ids(sessions) }, show),
+                      },
+                    ]
+                  : []),
                 { label: "Deny", name: `Deny ${site}`, onClick: () => change({ type: "deny", site }, show) },
               ]}
             />
           ) : (
             <Item
               key={`interact ${site}`}
-              text={`${askers(sessions, apps)} asks to interact with ${site}. Allow Interact:`}
+              text={`${askers(sessions)} asks to interact with ${site}. Allow Interact:`}
               actions={[
                 {
                   icon: MousePointerClick,
                   label: "This session",
                   name: `Allow Interact this session for ${site}`,
-                  onClick: () => change({ type: "allow-interact", site, duration: "session" }, show),
+                  onClick: () => change({ type: "allow-interact", site, duration: "session", shown: ids(sessions) }, show),
                   primary: true,
                 },
                 { label: "Always", name: `Allow Interact always for ${site}`, onClick: () => change({ type: "allow-interact", site, duration: "always" }, show) },
@@ -54,14 +66,22 @@ export function Requests({ view, show }: { view: ConsentView; show: Show }) {
   );
 }
 
+/** The Sessions a "this session" answer covers: those the request names when the user presses. */
+const ids = (sessions: SessionOwner[]) => sessions.map(({ id }) => id);
+
+/** What Allow Interact on a Read request gives, to which Sessions and for how long. */
+function interactNote(sessions: SessionOwner[]): string {
+  const until = sessions.length === 1 ? "its session ends" : "their sessions end";
+  return `Allow Interact lets ${askers(sessions)} read, click, type and otherwise act there, until ${until}.`;
+}
+
 /**
- * Who waits on an Interact request: each App, and each Session's short id
- * where one App has several, so the user sees every Session "This session" covers.
+ * Who waits on a request: each App, and each Session's short id where one
+ * App has several, so the user sees every Session a "this session" answer covers.
  */
-function askers(sessions: SessionOwner[], apps: string[]): string {
-  if (sessions.length === 0) return apps.join(", ");
+function askers(sessions: SessionOwner[]): string {
   const several = (app: string) => sessions.filter((s) => s.app === app).length > 1;
-  return sessions.map(({ id, app }) => (several(app) ? `${app} (${shortSession(id)})` : app)).filter((t, i, all) => all.indexOf(t) === i).join(", ");
+  return sessions.map(({ id, app }) => (several(app) ? `${app} (${shortSession(id)})` : app)).join(", ");
 }
 
 const READ_ANY_TEXT: Record<ReadAnyMode, string> = {
@@ -96,6 +116,29 @@ export function ReadAnySite({ view, show }: { view: ConsentView; show: Show }) {
           Turn off
         </Button>
       )}
+    </Section>
+  );
+}
+
+/** Whether a step on a Site without consent waits for the user's answer (the default), or fails at once. */
+export function Waiting({ view, show }: { view: ConsentView; show: Show }) {
+  // A pressed button stays disabled until the background page answers with a new view.
+  const [busy, setBusy] = useState(false);
+  useEffect(() => setBusy(false), [view]);
+  const set = (on: boolean) => {
+    setBusy(true);
+    change({ type: "set-waits", on }, show);
+  };
+  return (
+    <Section id="waiting" title="Waiting for your answer">
+      <State tone="idle">
+        {view.waits
+          ? `On. On a site you have not allowed yet, an agent waits up to ${CONSENT_WAIT_MS / 1000} seconds for you to answer here, then goes on.`
+          : "Off. On a site you have not allowed yet, an agent's step fails at once, which suits agents that work without you. Its request still shows here."}
+      </State>
+      <Button icon={view.waits ? Power : Clock} disabled={busy} onClick={() => set(!view.waits)}>
+        {view.waits ? "Don't wait" : "Wait for me"}
+      </Button>
     </Section>
   );
 }

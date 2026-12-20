@@ -3,26 +3,31 @@
  * over stdio, makes sure a Daemon is running, and forwards `tools/list` and
  * `tools/call` to it. It holds no state of its own.
  */
-import { DAEMON_METHOD_TIMEOUTS, DaemonMethods, type RpcPeer } from "@quickbrownfox/protocol";
+import {
+  DAEMON_METHOD_TIMEOUTS,
+  DaemonMethods,
+  namePorts,
+  type RpcPeer,
+} from "@quickbrownfox/protocol";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
-import { spawn } from "node:child_process";
-import { mkdirSync, openSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import { WebSocket } from "ws";
-import { APP_HEADER, encodeAppName, PROBE_HEADER } from "./app-header.ts";
-import { daemonLogPath, DRAIN_MS, homeDir, readDaemonInfo, type DaemonInfo } from "./home.ts";
+import { CallToolRequestSchema, InitializeRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { APP_HEADER, encodeAppName } from "./app-header.ts";
+import { howToChangePort, RUN_DOCTOR } from "./advice.ts";
+import { daemonLogPath, extensionPorts, readDaemonInfo, removeDaemonInfo, type DaemonInfo } from "./home.ts";
 import { peerOver } from "./link.ts";
+import { isDaemonUp, openSocket } from "./running-daemon.ts";
+import { spawnDaemon, stopDaemon, waitForDaemon, waitForExit } from "./start-daemon.ts";
 import { isNewer, VERSION } from "./version.ts";
-
-const DAEMON_START_TIMEOUT_MS = 10_000;
-/** How long to wait for a Daemon to exit: a little more than it may drain. */
-const DAEMON_EXIT_TIMEOUT_MS = DRAIN_MS + 5_000;
 
 export async function runForwarder(): Promise<void> {
   // Start the Daemon before answering the App, so it is ready for the first call.
-  let info = await ensureDaemon();
+  let info: DaemonInfo;
+  try {
+    info = await ensureDaemon();
+  } catch (error) {
+    return refuseApp(error as Error);
+  }
   let link: Promise<RpcPeer> | undefined;
 
   const server = new Server(
@@ -60,6 +65,21 @@ export async function runForwarder(): Promise<void> {
 }
 
 /**
+ * Without a Daemon there is nothing to serve. Answer the App's first request with the
+ * reason, so that the App can show it: one whose server just exits says only that the
+ * connection closed. The App then quits by closing our stdin.
+ */
+async function refuseApp(error: Error): Promise<void> {
+  console.error(error.message);
+  const server = new Server({ name: "quickbrownfox", version: VERSION }, { capabilities: {} });
+  server.setRequestHandler(InitializeRequestSchema, () => {
+    throw error;
+  });
+  await server.connect(new StdioServerTransport());
+  process.stdin.once("end", () => process.exit(1));
+}
+
+/**
  * Return a running Daemon's info, starting a Daemon if none answers. One older
  * than this forwarder is replaced: it would go on serving the old version's
  * commands after an update.
@@ -69,6 +89,8 @@ async function ensureDaemon(): Promise<DaemonInfo> {
   if (existing?.draining) {
     // Already told to stop. It holds the extension's port until it exits.
     await waitForExit(existing.pid);
+    // Its record is still there if it was killed. Another program may have its process id by now, and would look like a Daemon that is stopping.
+    await removeDaemonInfo(existing.pid);
   } else if (existing && (await isDaemonUp(existing))) {
     if (!isNewer(VERSION, existing.version)) return existing;
     // It answered with the token from daemon.json, so the pid there is its own.
@@ -76,60 +98,18 @@ async function ensureDaemon(): Promise<DaemonInfo> {
     await waitForExit(existing.pid);
   }
 
-  startDaemon();
-  const deadline = Date.now() + DAEMON_START_TIMEOUT_MS;
-  while (Date.now() < deadline) {
-    await new Promise((r) => setTimeout(r, 100));
-    const info = await readDaemonInfo();
-    // Another forwarder may have won the race to start one: any live Daemon will do.
-    if (info && info.pid !== existing?.pid && (await isDaemonUp(info))) return info;
+  const start = await waitForDaemon(spawnDaemon(), existing?.pid);
+  if ("info" in start) return start.info;
+  // Wait for that one after all.
+  if (start.failed === "stopping") return ensureDaemon();
+  if (start.failed === "ports-in-use") {
+    const ports = extensionPorts();
+    throw new Error(
+      `QuickBrownFox could not start its Daemon: ${namePorts(ports, "and")} ${ports.length > 1 ? "are all" : "is already"} in use. ` +
+        `${howToChangePort("agent")} ${RUN_DOCTOR}`,
+    );
   }
-  throw new Error(`QuickBrownFox could not start its Daemon. See ${daemonLogPath()}.`);
-}
-
-function stopDaemon(pid: number): void {
-  try {
-    process.kill(pid, "SIGTERM");
-  } catch {
-    // It has just gone, as when another App's forwarder replaced it first.
-  }
-}
-
-/** Wait for a Daemon to exit, or until it has had long enough. */
-async function waitForExit(pid: number): Promise<void> {
-  const deadline = Date.now() + DAEMON_EXIT_TIMEOUT_MS;
-  while (isAlive(pid) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
-}
-
-function isAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function startDaemon(): void {
-  mkdirSync(homeDir(), { recursive: true, mode: 0o700 });
-  const logFd = openSync(daemonLogPath(), "a", 0o600);
-  const cli = fileURLToPath(import.meta.url);
-  const child = spawn(process.execPath, [cli, "daemon"], {
-    detached: true,
-    stdio: ["ignore", logFd, logFd],
-    env: process.env,
-  });
-  child.unref();
-}
-
-async function isDaemonUp(info: DaemonInfo): Promise<boolean> {
-  try {
-    const ws = await openSocket(info, { [PROBE_HEADER]: "1" });
-    ws.close();
-    return true;
-  } catch {
-    return false;
-  }
+  throw new Error(`QuickBrownFox could not start its Daemon. See ${daemonLogPath()}. ${RUN_DOCTOR}`);
 }
 
 async function connect(info: DaemonInfo, app: string, onClose: () => void): Promise<RpcPeer> {
@@ -138,15 +118,5 @@ async function connect(info: DaemonInfo, app: string, onClose: () => void): Prom
   return peerOver(ws, {}, {
     timeouts: DAEMON_METHOD_TIMEOUTS,
     closedMessage: "lost the link to the QuickBrownFox Daemon",
-  });
-}
-
-function openSocket(info: DaemonInfo, headers: Record<string, string>): Promise<WebSocket> {
-  return new Promise((resolve, reject) => {
-    const ws = new WebSocket(`ws://127.0.0.1:${info.port}`, {
-      headers: { authorization: `Bearer ${info.token}`, ...headers },
-    });
-    ws.once("open", () => resolve(ws));
-    ws.once("error", reject);
   });
 }

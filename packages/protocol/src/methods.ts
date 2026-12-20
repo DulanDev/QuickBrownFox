@@ -1,7 +1,8 @@
+import type { PartParams, PartResult } from "./parts.ts";
 import { DEFAULT_TIMEOUT_MS } from "./rpc.ts";
 /** Methods the extension answers for the Daemon. */
 export const ExtensionMethods = {
-  /** Round trip that proves the extension is alive. */
+  /** Round trip that proves the extension is alive, and tells each half the other's version. */
   ping: "extension.ping",
   /** Load a URL in the Session's agent tab, opening one if needed, and wait for the page to load. */
   navigate: "tab.navigate",
@@ -11,6 +12,10 @@ export const ExtensionMethods = {
   tabInfo: "tab.info",
   /** A page's visible text, or one element's, capped. Needs Read consent for its Site. */
   text: "page.text",
+  /** The links a page shows, or one element's, with their URLs, capped. Needs Read consent for its Site. */
+  links: "page.links",
+  /** A page's main part, or one element, as Markdown, capped. Needs Read consent for its Site. */
+  markdown: "page.markdown",
   /** A form field's current value, capped. Needs Read consent for its Site. */
   value: "page.value",
   /** How many elements a target matches. Needs Read consent for its Site. */
@@ -85,9 +90,18 @@ export const ExtensionMethods = {
   sessionEnded: "session.ended",
 } as const;
 
+export interface PingParams {
+  /** The Daemon's version. One older than 0.3.0 doesn't say it. */
+  daemonVersion?: string;
+}
+
 export interface PingResult {
   extensionVersion: string;
   browserVersion: string;
+  /** Every method the extension answers. One older than 0.3.0 doesn't say. */
+  methods?: string[];
+  /** Whether the user has given data consent. One older than 0.3 doesn't say. */
+  dataConsent?: boolean;
 }
 
 /** Who is asking: every tab method carries it, so the extension can apply its policy and log the call. */
@@ -183,6 +197,9 @@ export interface TextResult {
   /** How many characters were cut from the end, 0 if none. */
   cut: number;
 }
+
+/** A part of a text, from an offset on. */
+export interface TextPart extends TextResult, PartResult {}
 
 /** A Snapshot, and the documents its Refs belong to. */
 export interface SnapshotResult extends TextResult {
@@ -297,12 +314,17 @@ export interface FindResult {
   frames?: Record<string, string>;
 }
 
-export interface TextParams extends TabParams {
+export interface TextParams extends TabParams, PartParams {
   /** One element's text; the whole page's if left out. */
   target?: Target;
 }
 
-export interface ValueParams extends TabParams {
+export interface MarkdownParams extends TabParams, PartParams {
+  /** One element as Markdown; the page's main part, or else the whole page, if left out. */
+  target?: Target;
+}
+
+export interface ValueParams extends TabParams, PartParams {
   target: Target;
 }
 
@@ -320,8 +342,20 @@ export interface ActionResult {
   navigation?: ActionNavigation;
   /** The tabs the page opened, as `tab.list` would show them. */
   opened: ListedTab[];
+  /** The new tabs and windows the page asked for that did not open, if any. */
+  blockedPopups?: BlockedPopup[];
   /** The dialogs the page opened, in order, if any. */
   dialogs?: DialogReport[];
+}
+
+/** A new tab or window a page asked for, and did not get. */
+export interface BlockedPopup {
+  /** The URL it was for, if it is known and the policy lets the agent open it. */
+  url?: string;
+  /** Why QuickBrownFox would not open it. Left out if Firefox's popup blocker stopped it. */
+  refused?: string;
+  /** The page asked for it after the tab's last action had ended. */
+  late?: true;
 }
 
 /** A page dialog: what `alert`, `confirm` and `prompt` open. */
@@ -524,9 +558,9 @@ export interface AmbiguousTargetData {
 
 /** A form field's value: a textbox's text, a checkbox's or radio's state, or a select's chosen options. */
 export type ValueResult =
-  | { kind: "text"; text: string; cut: number }
+  | ({ kind: "text" } & TextPart)
   | { kind: "checked"; checked: boolean }
-  | { kind: "options"; selected: string[]; /** How many chosen options were left out, 0 if none. */ cut: number };
+  | ({ kind: "options"; selected: string[]; /** How many chosen options are left after these, 0 if none. */ cut: number } & PartResult);
 
 /**
  * `download`: click the target and catch the download the click starts, or
@@ -601,6 +635,8 @@ export const ErrorCodes = {
   tabClosed: "TAB_CLOSED",
   /** The user has not given the consent this needs for the page's Site. */
   noConsent: "NO_CONSENT",
+  /** The user pressed Deny while the step waited for their consent. */
+  denied: "DENIED",
   /** The user has blocked the page's Site: consent for it can never be granted. */
   blocked: "BLOCKED",
   /** The page failed to load. */
@@ -643,12 +679,48 @@ export const ErrorCodes = {
 export const STOPPED_MESSAGE =
   "Stopped by the user. They pressed Stop in QuickBrownFox, and every call fails until they press Resume. Tell the user, and don't retry until they say so.";
 
-/** Methods the Daemon answers for a thin forwarder. */
+/** Methods the Daemon answers for a thin forwarder, and for `doctor`. */
 export const DaemonMethods = {
   listTools: "tools.list",
   callTool: "tools.call",
+  /** What `doctor` asks: who is at the other end of the extension's link. */
+  inspect: "daemon.inspect",
 } as const;
 
+export interface InspectResult {
+  /** How many Apps are connected. */
+  apps: number;
+  extension: ExtensionState;
+}
+
+/** Who is at the other end of the extension's link. It names no Site, Pairing key or Pairing code. */
+export type ExtensionState =
+  | { state: "absent" }
+  /** Turned away a moment ago, with the reason its popup shows. */
+  | { state: "refused"; reason: string }
+  /** It says it is the paired profile, but the two hold different Pairing keys. */
+  | { state: "different-key" }
+  /**
+   * Connected, and not paired. `anotherPaired`: another Firefox profile is.
+   * `otherRefused`: another one was turned away a moment ago, as this one has the link.
+   */
+  | { state: "unpaired"; anotherPaired: boolean; otherRefused: boolean }
+  /** Paired, but it doesn't answer. */
+  | { state: "silent" }
+  | ({ state: "paired"; otherRefused: boolean } & VersionCheck);
+
+/** The two halves of QuickBrownFox on this computer. */
+export type Half = "extension" | "daemon";
+
+/** What the paired extension says of itself, and whether it fits the Daemon. */
+export interface VersionCheck {
+  extensionVersion: string;
+  browserVersion: string;
+  /** Whether the user lets it share data with Apps. One older than 0.3 doesn't say. */
+  dataConsent?: boolean;
+  /** The half to update, when the extension lacks a method the Daemon calls. */
+  older?: Half;
+}
 
 /** How long the extension waits for a page to load. */
 export const PAGE_LOAD_TIMEOUT_MS = 30_000;
@@ -656,8 +728,60 @@ export const PAGE_LOAD_TIMEOUT_MS = 30_000;
 /** How long an action waits for a navigation it started to load before it says the page is still loading. */
 export const ACTION_LOAD_WAIT_MS = 10_000;
 
-/** Per-method timeouts; anything not listed uses the 30 s default. */
-export const METHOD_TIMEOUTS: Record<string, number> = {
+/**
+ * How long a step waits for the user to answer a consent request (ADR 0011).
+ * Counted from when the `browser` call began, so that all its steps' waits end
+ * by then: some Apps give up on a tool call after 60 s.
+ */
+export const CONSENT_WAIT_MS = 45_000;
+
+/**
+ * The methods that wait for the user when they lack consent. Each asks the
+ * policy before it changes anything, so it can be run again from its start
+ * once the user has answered. `navigate` and `history` need no consent for a
+ * Site, and may fail only after the page has moved: they never wait.
+ */
+export const WAITS_FOR_CONSENT: ReadonlySet<string> = new Set([
+  ExtensionMethods.tabInfo,
+  ExtensionMethods.text,
+  ExtensionMethods.links,
+  ExtensionMethods.markdown,
+  ExtensionMethods.value,
+  ExtensionMethods.count,
+  ExtensionMethods.snapshot,
+  ExtensionMethods.find,
+  ExtensionMethods.click,
+  ExtensionMethods.dblclick,
+  ExtensionMethods.hover,
+  ExtensionMethods.drag,
+  ExtensionMethods.select,
+  ExtensionMethods.check,
+  ExtensionMethods.scroll,
+  ExtensionMethods.wait,
+  ExtensionMethods.fill,
+  ExtensionMethods.type,
+  ExtensionMethods.press,
+  ExtensionMethods.download,
+  ExtensionMethods.upload,
+  ExtensionMethods.screenshot,
+  ExtensionMethods.requests,
+  ExtensionMethods.dialog,
+  ExtensionMethods.evaluate,
+  ExtensionMethods.console,
+]);
+
+/** What the params of a WAITS_FOR_CONSENT method also hold. */
+export interface ConsentWaitParams {
+  /**
+   * How long the step may wait for the user, at most CONSENT_WAIT_MS. Without
+   * it the step fails at once: a Daemon older than 0.3 sends none, and would
+   * time out before the wait is over.
+   */
+  consentWaitMs?: number;
+}
+
+/** How long each method may work, without any wait for the user; anything not listed has the 30 s default. */
+const WORK_LIMITS: Record<string, number> = {
   [ExtensionMethods.ping]: 5_000,
   // Longer than the extension's own wait, so its clearer error arrives first.
   [ExtensionMethods.navigate]: PAGE_LOAD_TIMEOUT_MS + 5_000,
@@ -685,6 +809,19 @@ export const METHOD_TIMEOUTS: Record<string, number> = {
   [ExtensionMethods.evaluate]: DEFAULT_TIMEOUT_MS + MAX_EVAL_WAIT_MS,
 };
 
+/** How long `method` may work, without any wait for the user. */
+export const workLimit = (method: string): number => WORK_LIMITS[method] ?? DEFAULT_TIMEOUT_MS;
+
+/**
+ * Per-method timeouts of the Daemon's calls; anything not listed uses the 30 s
+ * default. A method that waits for the user keeps its whole work limit after
+ * the wait, and a little more, so that the extension's clearer error arrives first.
+ */
+export const METHOD_TIMEOUTS: Record<string, number> = {
+  ...WORK_LIMITS,
+  ...Object.fromEntries([...WAITS_FOR_CONSENT].map((method) => [method, CONSENT_WAIT_MS + workLimit(method) + 5_000])),
+};
+
 /**
  * How long a `browser` call may run before the Daemon starts no more of its
  * steps. A step already running when the cap passes still runs to its own limit.
@@ -700,6 +837,3 @@ export const MAX_CALL_MS = 120_000;
 export const DAEMON_METHOD_TIMEOUTS: Record<string, number> = {
   [DaemonMethods.callTool]: MAX_CALL_MS + Math.max(DEFAULT_TIMEOUT_MS, ...Object.values(METHOD_TIMEOUTS)) + 30_000,
 };
-
-/** Loopback port the extension connects to unless the user picks another. */
-export const DEFAULT_EXTENSION_PORT = 8089;

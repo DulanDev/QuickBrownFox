@@ -12,7 +12,7 @@ import type { OutlineChild, OutlineNode } from "./outline.ts";
 import { flowsInline, renderedChildren, renderedElements, renderedText, selectorMatcher } from "./rendered.ts";
 import { hidesContents, isInvisible, isShown, walkDocument } from "./walk.ts";
 
-/** The elements the locator matches, or "bad-selector" for CSS that Firefox rejects. */
+/** The elements the locator matches, or "bad-selector" for CSS that can't be used (see `selectorMatcher`). */
 export function locate(doc: Document, target: LocatorTarget): Element[] | "bad-selector" {
   switch (target.kind) {
     case "css": {

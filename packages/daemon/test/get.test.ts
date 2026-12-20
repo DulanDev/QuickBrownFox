@@ -186,12 +186,46 @@ describe("get value", () => {
   });
 });
 
+describe("get links", () => {
+  const links = (result: unknown) => fixture({ [ExtensionMethods.links]: result });
+  const AD = { text: "Data engineer", url: "https://jobs.test/2" };
+
+  it("gives one line per link, and a link with no name as its URL alone", async () => {
+    const { calls, browser } = links({ links: [AD, { text: "", url: "https://jobs.test/logo" }], total: 2, leftOut: 0 });
+
+    expect((await browser("get links e3")).text).toBe("✓ get links e3\nData engineer — https://jobs.test/2\nhttps://jobs.test/logo");
+    expect(calls.at(-1)).toEqual({
+      method: ExtensionMethods.links,
+      params: expect.objectContaining({ tabId: 7, target: { kind: "ref", ref: "e3" } }),
+    });
+  });
+
+  it("says when there are none, and how many were left out", async () => {
+    expect((await links({ links: [], total: 0, leftOut: 0 }).browser("get links")).text).toBe("✓ get links\n(no links)");
+    expect((await links({ links: [], total: 0, leftOut: 1 }).browser("get links")).text).toBe(
+      "✓ get links\n(no links)\n[1 link left out: a script, a jump within the page, not http(s), or a URL that is broken or over 10,000 characters]",
+    );
+  });
+
+  it("notes what was cut, then the secrets, then what was left out", async () => {
+    const secret = { text: "Sign in", url: "https://jobs.test/in?code=[redacted]" };
+    const { browser } = links({ links: [AD, secret, secret], total: 1503, leftOut: 1200 });
+
+    expect((await browser("get links")).text.split("\n").slice(4)).toEqual([
+      "[links cut at 129 characters: 1,500 more links not shown]",
+      "[2 links with a secret in the URL, shown as [redacted]: goto can't open such a URL, but `click` can open the link, in an agent tab]",
+      "[1,200 links left out: a script, a jump within the page, not http(s), or a URL that is broken or over 10,000 characters]",
+    ]);
+  });
+});
+
 describe("get's arguments are checked before any step runs", () => {
   it.each([
     ["get value", /get value: missing <target>/],
     ["get url e1", /get url: takes no target/],
     ["get title e1", /get title: takes no target/],
     ["get value e0", /"e0" is not a Ref/],
+    ["get links e0", /"e0" is not a Ref/],
     ["get value f0e1", /"f0e1" is not a Ref/],
     ["get count", /get count: missing <target>/],
     ["get text getByRole('buton')", /"buton" is not an ARIA role/],
@@ -208,12 +242,14 @@ describe("get's arguments are checked before any step runs", () => {
     expect(calls).toEqual([]);
   });
 
-  it("help get documents get value and get count, and points to help targets", async () => {
+  it("help get documents get links, get value and get count, and points to help targets", async () => {
     const { browser } = fixture();
 
     const { text } = await browser("help get");
 
     expect(text).toContain("Usage: get <what> [<target>]");
+    expect(text).toMatch(/get links <target>/);
+    expect(text).toMatch(/\[redacted\]/);
     expect(text).toMatch(/get value <target>/);
     expect(text).toMatch(/get count <target>/);
     expect(text).toMatch(/Run `help targets`/);

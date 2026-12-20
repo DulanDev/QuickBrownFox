@@ -14,12 +14,16 @@ import type { Region } from "../screenshot.ts";
 import { isVisible, perform, pressFocused, scrollIntoView, scrollPage, scrollWithin, type ActionFailure, type ActionSpec, type ScrollFailure } from "./actions.ts";
 import { drag } from "./drag.ts";
 import { evaluateInPage, type EvalAnswer } from "./evaluate.ts";
+import { leaveFocus } from "./focus.ts";
 import { findMatches, formatElementMatch, formatMatch, narrowTo, nodeElements, normalizeQuery } from "./find.ts";
+import { readLinks, type PageLinks } from "./links.ts";
 import { locate, textOf } from "./locate.ts";
+import { elementMarkdown, pageMarkdown, type PageMarkdown } from "./markdown-walk.ts";
 import { compactOutline, formatOutline, keepInteractive, limitDepth, type OutlineChild } from "./outline.ts";
 import { renderedOrder, renderedText } from "./rendered.ts";
 import { FrameNumbers, RefRegistry } from "./refs.ts";
-import { readValue, secretField, type FieldValue } from "./value.ts";
+import { secretField } from "./secret.ts";
+import { readValue, type FieldValue } from "./value.ts";
 import { nodeOf, walkDocument, walkScope } from "./walk.ts";
 
 export interface SnapshotOptions {
@@ -89,6 +93,10 @@ export interface PageEngine {
   find(options: FindOptions): { lines: string[]; total: number; document: string };
   /** The visible text of the target, or of the whole page. */
   text(target?: Target): PageAnswer<string>;
+  /** The links shown in the target, or in the whole page. */
+  links(target?: Target): PageAnswer<PageLinks>;
+  /** The target as Markdown, or the page's main part, or else the whole page. */
+  markdown(target?: Target): PageAnswer<PageMarkdown>;
   value(target: Target): PageAnswer<FieldValue>;
   /** How many elements the target matches. */
   count(target: Target): PageAnswer<number>;
@@ -104,6 +112,8 @@ export interface PageEngine {
   drag(arg: { target: Target; to: Target }): PageAnswer<true>;
   /** Press the key, such as `Enter`, on the element that has focus in this frame, or on the page. */
   pressFocused(key: string): PageAnswer<true>;
+  /** An action is about to move focus to another frame of the page: let this one know it loses it. */
+  leaveFocus(): void;
   /**
    * Scroll the page, or inside the one element the target names, up or down
    * by `pixels` or by a page; or, with a target and no direction, scroll that
@@ -243,6 +253,16 @@ if (globalThis.qbfPage === undefined) {
       const found = resolve(target);
       return "failed" in found ? found : { ok: visibleText(found.element) };
     },
+    links(target) {
+      if (target === undefined) return { ok: readLinks(document.body ?? document.documentElement) };
+      const found = resolve(target);
+      return "failed" in found ? found : { ok: readLinks(found.element) };
+    },
+    markdown(target) {
+      if (target === undefined) return { ok: pageMarkdown(document) };
+      const found = resolve(target);
+      return "failed" in found ? found : { ok: elementMarkdown(found.element) };
+    },
     value(target) {
       const found = resolve(target);
       if ("failed" in found) return found;
@@ -289,6 +309,9 @@ if (globalThis.qbfPage === undefined) {
     pressFocused(key) {
       const failed = pressFocused(document, key);
       return failed === undefined ? { ok: true } : { ...failed, target: "the focused element" };
+    },
+    leaveFocus() {
+      leaveFocus(document);
     },
     region({ target, full }) {
       if (target === undefined) return { ok: full === true ? pageRegion(document) : viewRegion(document) };

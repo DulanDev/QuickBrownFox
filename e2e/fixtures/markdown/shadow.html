@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<meta charset="utf-8" />
+<title>Shadow</title>
+<!-- An article built of web components: an open root with slots, with a closed one inside it. -->
+<p>Outside</p>
+<my-post>
+  <span slot="title">Slotted title</span>
+  <p>Slotted <a href="/text">text</a></p>
+  <p slot="nowhere">In no slot</p>
+</my-post>
+<script>
+  const post = document.querySelector("my-post").attachShadow({ mode: "open" });
+  post.innerHTML = `<article><h2><slot name="title"></slot></h2><slot></slot><my-list></my-list></article>`;
+  const list = post.querySelector("my-list").attachShadow({ mode: "closed" });
+  list.innerHTML = `<ul><li>Closed one</li><li>Closed two</li></ul>`;
+</script>

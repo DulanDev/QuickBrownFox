@@ -7,7 +7,8 @@
  *   the failed step and says how many later steps did not run.
  * - Each finished step is reported as `✓ <command>`, followed by its output.
  *   Secret arguments (typed text) are never echoed, not even in an error.
- * - The whole output is capped, and the cap is reported when it applies.
+ * - The whole output is capped, and the cap is reported when it applies, with
+ *   how to read on if it cuts a step that can.
  * - A step may also give an image, such as a screenshot. Images follow the
  *   text in the reply, at most MAX_CALL_IMAGES of them; each is capped by its maker.
  * - The Daemon owns every time limit: each step has its own, and the call as a
@@ -16,7 +17,7 @@
  * - When the App disconnects, the call stops before its next step.
  */
 import { MAX_CALL_MS, redact } from "@quickbrownfox/protocol";
-import { COMMANDS, describeStep, MAX_CALL_IMAGES, secretsOf, type EngineContext, type Registry, type StepImage } from "./commands.ts";
+import { COMMANDS, describeStep, MAX_CALL_IMAGES, secretsOf, type EngineContext, type Registry, type StepImage, type StepOutput } from "./commands.ts";
 import { parseCommandLine, type ParsedCommand } from "./parse.ts";
 
 export type { EngineContext } from "./commands.ts";
@@ -80,12 +81,19 @@ interface Step {
   command: ParsedCommand;
 }
 
+/** A piece of the output, on lines of its own: a step's `✓` line, or what it gave. */
+interface OutputBlock {
+  text: string;
+  /** How to read on, if the cap leaves only the first `shown` characters of `text`. */
+  readOn?: StepOutput["readOn"];
+}
+
 async function runSteps(
   engine: EngineContext,
   commands: Registry,
   text: string,
   maxCallMs: number,
-): Promise<{ output: string[]; failure?: string; images: StepImage[] }> {
+): Promise<{ output: OutputBlock[]; failure?: string; images: StepImage[] }> {
   const deadline = Date.now() + maxCallMs;
   const lines = text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l !== "");
   if (lines.length === 0) {
@@ -105,7 +113,7 @@ async function runSteps(
     }
   }
 
-  const output: string[] = [];
+  const output: OutputBlock[] = [];
   const images: StepImage[] = [];
   for (const [index, step] of steps.entries()) {
     const notRun = steps.length - index;
@@ -130,12 +138,12 @@ async function runSteps(
       const reason = redact(message(error), secretsOf(step.command, spec));
       return { output, failure: failedStep(index, steps.length, label, reason) + tail, images };
     }
-    output.push(`✓ ${label}`);
-    const { text: stepText, image } = typeof stepOutput === "object" ? stepOutput : { text: stepOutput };
+    output.push({ text: `✓ ${label}` });
+    const { text: stepText, image, readOn }: StepOutput = typeof stepOutput === "object" ? stepOutput : { text: stepOutput || "" };
     // A form sent with GET puts the text in the URL the step reports: it shows as *** there too.
-    if (stepText) output.push(redact(stepText, secretsOf(step.command, spec)));
+    if (stepText) output.push({ text: redact(stepText, secretsOf(step.command, spec)), readOn });
     if (image && images.length < MAX_CALL_IMAGES) images.push(image);
-    else if (image) output.push(`[image not sent: one call sends at most ${MAX_CALL_IMAGES} images]`);
+    else if (image) output.push({ text: `[image not sent: one call sends at most ${MAX_CALL_IMAGES} images]` });
   }
   return { output, images };
 }
@@ -146,17 +154,35 @@ function failedStep(index: number, total: number, label: string, error: string):
 }
 
 /** Joins the output, cutting the steps' part so that the failure and the note always fit. */
-function capOutput(output: string[], failure: string | undefined, max: number): string {
+function capOutput(output: OutputBlock[], failure: string | undefined, max: number): string {
   const tail = failure === undefined ? [] : [failure];
-  const full = [...output, ...tail].join("\n");
+  const shown = output.map((block) => block.text).join("\n");
+  const join = (...parts: string[]) => [...parts, ...tail].filter((p) => p !== "").join("\n");
+  const full = join(shown);
   if (full.length <= max) return full;
 
-  const shown = output.join("\n");
-  const note = (hidden: number) =>
-    `[output cut at ${max.toLocaleString("en-US")} characters: ${hidden.toLocaleString("en-US")} more not shown]`;
-  const reserved = note(shown.length).length + (failure ? failure.length + 1 : 0) + 1;
-  const kept = cutAtLineBreak(shown, Math.max(0, max - reserved));
-  return [kept, note(shown.length - kept.length), ...tail].filter((p) => p !== "").join("\n");
+  // The note depends on where the cut falls: cut further back until both fit.
+  for (let room = Math.min(max, shown.length); ; ) {
+    const kept = cutAtLineBreak(shown, room);
+    const next = readOnFrom(output, kept.length);
+    const note =
+      `[output cut at ${max.toLocaleString("en-US")} characters: ${(shown.length - kept.length).toLocaleString("en-US")} more not shown` +
+      `${next === undefined ? "" : `. Read on from there with ${next}`}]`;
+    const capped = join(kept, note);
+    if (capped.length <= max || room === 0) return capped;
+    room = Math.max(0, room - (capped.length - max));
+  }
+}
+
+/** How to read on when only the first `end` characters of the output are shown: undefined unless the cut is in a step's part of a longer read. */
+function readOnFrom(output: OutputBlock[], end: number): string | undefined {
+  let start = 0;
+  for (const { text, readOn } of output) {
+    // A cut at the line break before this block shows none of it, but all of the step's `✓` line.
+    if (end < start + text.length) return end >= start - 1 ? readOn?.(Math.max(0, end - start)) : undefined;
+    start += text.length + 1;
+  }
+  return undefined;
 }
 
 /** The start of `text`, at most `max` characters, ending at a line break if one is near. */

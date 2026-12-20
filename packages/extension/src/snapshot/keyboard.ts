@@ -6,7 +6,8 @@
  */
 import { parseKey, type KeyPress } from "@quickbrownfox/protocol";
 import { isVisible } from "./actions.ts";
-import { renderedElements, shadowRootOf } from "./rendered.ts";
+import { focusedElement, followFocus, moveFocus } from "./focus.ts";
+import { renderedElements } from "./rendered.ts";
 import { deleteAtCaret, editingHost, insertAtCaret, moveCaret, selectAll, textField } from "./editing.ts";
 
 export const ENTER: KeyPress = parseKey("Enter")!;
@@ -55,6 +56,8 @@ export function pressKey(element: Element, press: KeyPress, options: PressOption
     const charCode = press.key === "Enter" ? 13 : press.key.codePointAt(0)!;
     proceed = element.dispatchEvent(new KeyboardEvent("keypress", { ...init, keyCode: charCode, which: charCode, charCode }));
   }
+  // Before the key's own action: a field checked when it loses focus is checked before its form is submitted.
+  followFocus(doc);
   const failed = proceed ? defaultAction(element, press, options) : undefined;
   // A key that moved focus is released over the element that has it now.
   const focused = focusedElement(doc);
@@ -75,7 +78,7 @@ function defaultAction(element: Element, press: KeyPress, options: PressOptions)
   const editable = field ?? editingHost(element);
   const command = press.ctrl || press.meta;
   if (press.key === "Tab" && !command && !press.alt) {
-    moveFocus(element.ownerDocument, press.shift ? -1 : 1);
+    moveToTabStop(element.ownerDocument, press.shift ? -1 : 1);
     return undefined;
   }
   if (press.key === "Enter" && !command && !press.alt) {
@@ -138,19 +141,12 @@ function tabOrder(doc: Document): HTMLElement[] {
 }
 
 /** Moves focus to the next element in tab order (`step` 1) or the one before (-1), wrapping at the ends. */
-function moveFocus(doc: Document, step: 1 | -1): void {
+function moveToTabStop(doc: Document, step: 1 | -1): void {
   const order = tabOrder(doc);
   if (order.length === 0) return;
   const at = order.indexOf(focusedElement(doc) as HTMLElement);
   const next = at === -1 ? (step === 1 ? 0 : order.length - 1) : (at + step + order.length) % order.length;
-  order[next]!.focus();
-}
-
-/** The element that has focus, followed into shadow roots, open or closed; null if none has. */
-export function focusedElement(doc: Document): Element | null {
-  let focused = doc.activeElement;
-  for (let root = focused && shadowRootOf(focused); focused !== null && root?.activeElement; root = shadowRootOf(focused)) focused = root.activeElement;
-  return focused;
+  moveFocus(order[next]!);
 }
 
 /**

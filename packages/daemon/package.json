@@ -1,6 +1,6 @@
 {
   "name": "@dulanh/quickbrownfox",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "QuickBrownFox – AI browser control for Firefox. MCP server.",
   "license": "MIT",
   "author": "Dulan Katukurundage <hello@dulan.me>",
@@ -41,6 +41,7 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
     "css-what": "^8.1.0",
+    "jsonc-parser": "^3.3.1",
     "ws": "^8.18.3",
     "zod": "^4.1.12"
   },

@@ -8,8 +8,10 @@
  * - A `<slot>` shows the nodes assigned to it, or its own children (its
  *   fallback) when none are. So slotted content shows once, in its slot.
  * - A host's child that no slot takes is not shown at all.
+ * - A secret `<textarea>` shows no children: the text in it is its value.
  */
-import { matchesAcross, splitSelector, type SelectorTree } from "./css.ts";
+import { exceptValueTests, matchesAcross, splitSelector, type SelectorTree } from "./css.ts";
+import { innerTextOf, SECRET_FIELDS, secretField } from "./secret.ts";
 
 declare global {
   interface Element {
@@ -33,6 +35,7 @@ export function shadowRootOf(element: Element): ShadowRoot | null {
 
 /** The nodes the element shows as its children. */
 export function renderedChildren(element: Element): Node[] {
+  if (secretField(element) !== undefined) return [];
   const root = shadowRootOf(element);
   if (root !== null) return [...root.childNodes];
   if (element instanceof HTMLSlotElement) {
@@ -105,14 +108,18 @@ export function renderedOrder(doc: Document): (a: Element, b: Element) => number
 
 /**
  * A CSS selector as a matcher that reaches across shadow boundaries, or
- * "bad-selector" if Firefox rejects it.
+ * "bad-selector" if Firefox rejects it, or if it might test a secret field's
+ * value unseen. A secret field matches as if it had no value, or an agent
+ * could guess the value piece by piece.
  */
-export function selectorMatcher(doc: Document, selector: string): ((element: Element) => boolean) | "bad-selector" {
+export function selectorMatcher(doc: Document, written: string): ((element: Element) => boolean) | "bad-selector" {
   try {
-    doc.querySelector(selector);
+    doc.querySelector(written);
   } catch {
     return "bad-selector";
   }
+  const selector = exceptValueTests(written, SECRET_FIELDS);
+  if (selector === undefined) return "bad-selector";
   const selectors = splitSelector(selector);
   // A selector this reading cannot split still matches within each tree.
   if (selectors === undefined) return (element) => matchesSafely(element, selector);
@@ -140,13 +147,13 @@ const NO_TEXT = new Set(["script", "style", "noscript", "template", "head"]);
  * The text the element shows, as `innerText` gives it, but with shadow
  * roots and slots in it: Firefox's `innerText` leaves shadow content out.
  * Where no shadow root or slot is below an element, its own `innerText` is
- * used as it is.
+ * used (see `innerTextOf`).
  */
 export function renderedText(element: Element): string {
   const composed = composedAncestors(element);
-  if (composed.size === 0) return element instanceof HTMLElement ? element.innerText : (element.textContent ?? "");
+  if (composed.size === 0) return innerTextOf(element);
   const text = (at: Element): string => {
-    if (!composed.has(at)) return at instanceof HTMLElement ? at.innerText : (at.textContent ?? "");
+    if (!composed.has(at)) return innerTextOf(at);
     const style = at.ownerDocument.defaultView?.getComputedStyle(at);
     const shown = style?.visibility !== "hidden" && style?.visibility !== "collapse";
     let out = "";

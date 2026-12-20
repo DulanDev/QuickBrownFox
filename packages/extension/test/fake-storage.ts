@@ -2,6 +2,8 @@
 export interface FakeStorage {
   /** What storage keeps. */
   stored: Record<string, unknown>;
+  /** Every write so far, as JSON, oldest first: what storage held even for a moment. */
+  writes: string[];
   /** Make later reads wait, until the returned function is called. */
   holdReads(): () => void;
   /** Make later writes wait, until the returned function is called. */
@@ -13,6 +15,7 @@ export interface FakeStorage {
 /** Install a new fake as the `browser` global. */
 export function fakeStorage(): FakeStorage {
   const stored: Record<string, unknown> = {};
+  const writes: string[] = [];
   let beforeRead: Promise<void> = Promise.resolve();
   let beforeWrite: Promise<void> = Promise.resolve();
   const held = () => {
@@ -32,6 +35,7 @@ export function fakeStorage(): FakeStorage {
     },
     async set(items: Record<string, unknown>) {
       await beforeWrite;
+      writes.push(JSON.stringify(items));
       Object.assign(stored, items);
     },
     async remove(key: string) {
@@ -42,6 +46,7 @@ export function fakeStorage(): FakeStorage {
   (globalThis as { browser?: unknown }).browser = { storage: { local } };
   return {
     stored,
+    writes,
     holdReads() {
       const { gate, release } = held();
       beforeRead = gate;

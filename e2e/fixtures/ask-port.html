@@ -1,0 +1,18 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>asking…</title>
+<!-- Asks the port in this page's query, in every way a page can, and shows in its title all that it learns. -->
+<script type="module">
+  const address = `127.0.0.1:${location.search.slice(1)}`;
+  const read = await fetch(`http://${address}/`).then((r) => `answered ${r.status}`, (error) => error.name);
+  const opaque = await fetch(`http://${address}/`, { mode: "no-cors" }).then(
+    async (r) => `${r.type} ${r.status}, ${[...r.headers].length} headers, ${(await r.text()).length} characters`,
+    (error) => error.name,
+  );
+  const socket = await new Promise((resolve) => {
+    const ws = new WebSocket(`ws://${address}/`);
+    ws.onopen = () => resolve("open");
+    ws.onclose = ({ code, reason }) => resolve(`closed ${code}, ${reason || "no reason"}`);
+  });
+  document.title = `fetch: ${read}; no-cors: ${opaque}; WebSocket: ${socket}`;
+</script>

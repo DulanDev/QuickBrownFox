@@ -57,6 +57,14 @@ describe("tab list", () => {
   });
 });
 
+describe("help tab", () => {
+  it("asks agents to close their tabs when the task is done, unless the user still needs them", async () => {
+    harness = await startHarness();
+    const app = await harness.connectApp("Test App");
+    expect((await app.browser("help tab")).text).toMatch(/When your task is done, close the agent tabs you opened, unless the user still needs them/);
+  });
+});
+
 describe("tab select", () => {
   it("reads a user tab only under Read consent, and lists it in full once allowed", async () => {
     const { app, firefox, harness } = await pairedApp();

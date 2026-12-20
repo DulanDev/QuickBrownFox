@@ -3,12 +3,13 @@
  *
  * - Apps connect by starting the thin forwarder over stdio, as an MCP client would.
  * - Every harness has its own temporary QuickBrownFox home and random ports,
- *   so tests never touch the user's own Daemon, port 8089 or profile.
+ *   so tests never touch the user's own Daemon, the default ports or profile.
  * - Firefox runs with a temporary profile and the built extension, through web-ext.
  * - Fixture pages are served from a local HTTP server.
  */
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { DEFAULT_EXTENSION_PORTS } from "@quickbrownfox/protocol";
 import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { createServer as createNetServer, type AddressInfo } from "node:net";
@@ -17,12 +18,13 @@ import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import webExt from "web-ext";
 import { Marionette } from "./marionette.ts";
-import { openPopup, WIDGET_ID, type Popup } from "./popup.ts";
+import { ADDON_ID, openPopup, welcomePage, WIDGET_ID, type Popup, type WelcomePage } from "./popup.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const CLI = join(root, "packages/daemon/dist/cli.js");
 const EXTENSION_DIST = join(root, "packages/extension/dist");
 const FIXTURES = join(root, "e2e/fixtures");
+const ADD_ONS = join(root, "e2e/add-ons");
 
 export interface BrowserReply {
   text: string;
@@ -59,6 +61,8 @@ export interface BrowserTab {
   active: boolean;
   /** The label of the tab group it is in, if any. */
   group?: string;
+  /** Set for a tab in a private window. */
+  private?: true;
 }
 
 /** A running Firefox with the built extension. */
@@ -69,10 +73,43 @@ export interface Firefox {
   tabs(): Promise<BrowserTab[]>;
   /** Take the tab showing `url` out of its tab group, as a user who drags it out does. */
   ungroupTab(url: string): Promise<void>;
+  /** Put the tab showing `url` in the tab group labelled `label`, as a user who drags it there does. Makes the group if there is none. */
+  groupTab(url: string, label: string): Promise<void>;
   /** Open `url` in a new foreground tab, as a user does, and wait for it to load. */
   openTab(url: string): Promise<void>;
+  /**
+   * Bring the tab showing `url` to the front, as a user who clicks it does. Marionette has
+   * Firefox take its window to be in front too, whatever app really is (`focusmanager.testmode`).
+   */
+  showTab(url: string): Promise<void>;
+  /** Let the extension run in private windows, as a user does in about:addons. Firefox reloads the extension. */
+  allowInPrivateWindows(): Promise<void>;
+  /**
+   * Remove the extension and install it again, as a user does. Firefox then clears its storage,
+   * as it does for an add-on from the store: the harness otherwise keeps it (see launchFirefox).
+   * With `fromStore`, Firefox also tells the extension that the install is a lasting one.
+   */
+  reinstallExtension(options?: { fromStore?: boolean }): Promise<void>;
+  /** Install the extension over the one there, as Firefox does with a new version from the store. */
+  updateExtension(): Promise<void>;
+  /** Wait for the extension's welcome page to be in the tab in front, and return it. */
+  welcomePage(): Promise<WelcomePage>;
+  /** The text on Firefox's clipboard. Headless, as the tests run, it is Firefox's own and not the user's. */
+  copiedText(): Promise<string>;
+  /**
+   * Install one of our own test add-ons (a folder of `e2e/add-ons/`) next to the
+   * extension, as a user who has other add-ons does.
+   */
+  installAddOn(name: string): Promise<void>;
+  /** Open a window in front of the others, normal or private, as a user does. */
+  openWindow(kind: "normal" | "private"): Promise<void>;
   /** Click the link with this text in the tab in front, with a real mouse click, as a user does. */
   clickLink(text: string): Promise<void>;
+  /**
+   * Allow pop-ups for the site in the tab showing `url`, in the bar Firefox shows
+   * there once it blocks one, as a user does: Preferences, then Allow pop-ups.
+   */
+  allowPopups(url: string): Promise<void>;
   /** Firefox's downloads folder: a temporary folder of the harness's own, so tests never touch the user's. */
   downloadDir: string;
   /** Wait for a tab to show Firefox's own dialog (alert, confirm, prompt), answer it as a user does, and return its message. */
@@ -84,6 +121,28 @@ export interface Firefox {
   exit(): Promise<void>;
 }
 
+/**
+ * Installs the extension, for `marionette.scriptAsync` with its id, its folder and whether it is a lasting install.
+ * Firefox installs an unsigned add-on only as a temporary one. For a lasting one, this has it leave
+ * that word out of what it tells the extension: the rest is the same.
+ */
+const INSTALL_EXTENSION = `
+  {
+    const { AddonManager } = ChromeUtils.importESModule("resource://gre/modules/AddonManager.sys.mjs");
+    const { ExtensionParent } = ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs");
+    const { FileUtils } = ChromeUtils.importESModule("resource://gre/modules/FileUtils.sys.mjs");
+    const [id, folder, lasting] = arguments;
+    const onStartup = (_event, extension) => {
+      if (extension.id === id) extension.addonData.temporarilyInstalled = false;
+    };
+    if (lasting) ExtensionParent.apiManager.on("startup", onStartup);
+    try {
+      await AddonManager.installTemporaryAddon(new FileUtils.File(folder));
+    } finally {
+      if (lasting) ExtensionParent.apiManager.off("startup", onStartup);
+    }
+  }`;
+
 export interface LaunchOptions {
   /**
    * A profile folder to use and keep, so a later launch can reuse it (to
@@ -91,6 +150,8 @@ export interface LaunchOptions {
    * harness removes when it closes.
    */
   profileDir?: string;
+  /** Open the tabs of the last launch again, as Firefox does for a user who set "Open previous windows and tabs". Needs `profileDir`. */
+  restoreTabs?: boolean;
 }
 
 /**
@@ -99,13 +160,22 @@ export interface LaunchOptions {
  */
 export const TEST_HOSTS = ["qbf.test", "www.qbf.test", "a.b.qbf.test", "other.test", "notqbf.test"] as const;
 
+export interface HarnessOptions {
+  /** How many ports the Daemon and the extension have to choose from, in place of the default ones. One unless set. */
+  ports?: number;
+}
+
 export interface Harness {
   home: string;
+  /** The first of `extensionPorts`. */
   extensionPort: number;
+  /** The ports the Daemon and the extension meet on, first choice first. */
+  extensionPorts: number[];
   fixtureUrl(path?: string): string;
   /** A fixture page's URL on one of the TEST_HOSTS. */
   siteUrl(host: (typeof TEST_HOSTS)[number], path?: string): string;
-  connectApp(name: string): Promise<App>;
+  /** Start an App. `port` is the QUICKBROWNFOX_PORT in its config, when not the harness's own ports. */
+  connectApp(name: string, port?: number): Promise<App>;
   launchFirefox(options?: LaunchOptions): Promise<Firefox>;
   /**
    * Raise a signal for fixture pages: the next request for `/signal/<name>`
@@ -119,9 +189,13 @@ export interface Harness {
   close(): Promise<void>;
 }
 
-export async function startHarness(): Promise<Harness> {
+export async function startHarness({ ports = 1 }: HarnessOptions = {}): Promise<Harness> {
   const home = await mkdtemp(join(tmpdir(), "qbf-home-"));
-  const extensionPort = await freePort();
+  const extensionPorts: number[] = [];
+  while (extensionPorts.length < ports) {
+    const port = await freePort();
+    if (!extensionPorts.includes(port)) extensionPorts.push(port);
+  }
   const fixtures = await serveFixtures();
   const apps: App[] = [];
   const firefoxes: Firefox[] = [];
@@ -130,22 +204,23 @@ export async function startHarness(): Promise<Harness> {
   const env = {
     ...process.env,
     QUICKBROWNFOX_HOME: home,
-    QUICKBROWNFOX_PORT: String(extensionPort),
+    QUICKBROWNFOX_PORT: extensionPorts.join(","),
   } as Record<string, string>;
 
   const harness: Harness = {
     home,
-    extensionPort,
+    extensionPort: extensionPorts[0]!,
+    extensionPorts,
 
     fixtureUrl: (path = "/") => new URL(path, fixtures.url).href,
     siteUrl: (host, path = "/") => new URL(path, `http://${host}:${new URL(fixtures.url).port}/`).href,
     signal: (name) => fixtures.signals.add(name),
 
-    async connectApp(name) {
+    async connectApp(name, port) {
       const transport = new StdioClientTransport({
         command: process.execPath,
         args: [CLI],
-        env,
+        env: port === undefined ? env : { ...env, QUICKBROWNFOX_PORT: String(port) },
         stderr: "pipe",
       });
       const client = new Client({ name, version: "1.0.0" });
@@ -156,12 +231,12 @@ export async function startHarness(): Promise<Harness> {
     },
 
     async launchFirefox(options = {}) {
-      // The built extension, with its default Daemon port pointed at this harness.
+      // The built extension, with its default Daemon ports pointed at this harness.
       const sourceDir = await harness.tempDir("qbf-ext-");
       const profileDir = options.profileDir ?? (await harness.tempDir("qbf-profile-"));
       const downloadDir = await harness.tempDir("qbf-downloads-");
       await cp(EXTENSION_DIST, sourceDir, { recursive: true });
-      await writeFile(join(sourceDir, "config.json"), JSON.stringify({ daemonPort: extensionPort }));
+      await writeFile(join(sourceDir, "config.json"), JSON.stringify({ daemonPorts: extensionPorts }));
       const marionettePort = await freePort();
       // Lets Marionette reach the browser's chrome window, where the popup lives (see popup.ts).
       process.env.MOZ_REMOTE_ALLOW_SYSTEM_ACCESS = "1";
@@ -176,6 +251,8 @@ export async function startHarness(): Promise<Harness> {
           keepProfileChanges: true,
           pref: {
             "marionette.port": marionettePort,
+            // Firefox's popup blocker, as users have it: web-ext's profile turns it off.
+            "dom.disable_open_during_load": true,
             // The test Sites resolve to this computer, where the fixture server listens.
             "network.dns.localDomains": TEST_HOSTS.join(","),
             // Run extension pages in the parent process, so the chrome window can reach the popup.
@@ -188,6 +265,7 @@ export async function startHarness(): Promise<Harness> {
             "browser.download.dir": downloadDir,
             "browser.download.folderList": 2,
             "browser.download.useDownloadDir": true,
+            ...(options.restoreTabs ? { "browser.startup.page": 3 } : {}),
           },
           noReload: true,
           noInput: true,
@@ -210,6 +288,17 @@ export async function startHarness(): Promise<Harness> {
              throw new Error("no tab shows " + arguments[0]);`,
             url,
           ),
+        groupTab: (url, label) =>
+          marionette.script<void>(
+            `const { gBrowser } = Services.wm.getMostRecentWindow("navigator:browser");
+             const tab = gBrowser.tabs.find((t) => t.linkedBrowser.currentURI.spec === arguments[0]);
+             if (!tab) throw new Error("no tab shows " + arguments[0]);
+             const group = gBrowser.tabGroups.find((g) => g.label === arguments[1]);
+             if (group) group.addTabs([tab]);
+             else gBrowser.addTabGroup([tab], { label: arguments[1] });`,
+            url,
+            label,
+          ),
         async openTab(url) {
           await marionette.script<void>(
             `const win = Services.wm.getMostRecentWindow("navigator:browser");
@@ -227,6 +316,113 @@ export async function startHarness(): Promise<Harness> {
             ))
           ) {
             if (Date.now() > deadline) throw new Error(`the tab did not load ${url}`);
+            await new Promise((resolve) => setTimeout(resolve, 100));
+          }
+        },
+        async showTab(url) {
+          await marionette.script<void>(
+            `const win = Services.wm.getMostRecentWindow("navigator:browser");
+             const tab = win.gBrowser.tabs.find((t) => t.linkedBrowser.currentURI.spec === arguments[0]);
+             if (!tab) throw new Error("no tab shows " + arguments[0]);
+             win.gBrowser.selectedTab = tab;
+             tab.linkedBrowser.focus();`,
+            url,
+          );
+        },
+        async allowPopups(url) {
+          const deadline = Date.now() + 10_000;
+          // Each step is tried until it works: the bar and its menu take a moment to show.
+          for (const step of [
+            `const tab = win.gBrowser.tabs.find((t) => t.linkedBrowser.currentURI.spec === arguments[0]);
+             if (!tab) return false;
+             win.gBrowser.selectedTab = tab;
+             const bar = win.gBrowser.getNotificationBox(tab.linkedBrowser).getNotificationWithValue("popup-blocked");
+             const button = bar?.buttonContainer.querySelector(".notification-button");
+             button?.click();
+             return button != null;`,
+            `const menu = win.document.getElementById("blockedPopupOptions");
+             const item = win.document.getElementById("blockedPopupAllowSite");
+             if (menu?.state !== "open" || !/^Allow pop-ups/.test(item.label)) return false;
+             menu.activateItem(item);
+             return true;`,
+            `return Services.perms.testPermissionFromPrincipal(win.gBrowser.selectedBrowser.contentPrincipal, "popup") === Services.perms.ALLOW_ACTION;`,
+          ]) {
+            while (!(await marionette.script<boolean>(`const win = Services.wm.getMostRecentWindow("navigator:browser"); ${step}`, url))) {
+              if (Date.now() > deadline) throw new Error(`Firefox did not offer to allow pop-ups in the tab on ${url}`);
+              await new Promise((resolve) => setTimeout(resolve, 100));
+            }
+          }
+        },
+        async allowInPrivateWindows() {
+          // What the "Run in Private Windows" setting of about:addons does.
+          const { value: failure } = await marionette.send<{ value: string | null }>("WebDriver:ExecuteAsyncScript", {
+            script: `const done = arguments[arguments.length - 1];
+              (async () => {
+                const { ExtensionPermissions } = ChromeUtils.importESModule("resource://gre/modules/ExtensionPermissions.sys.mjs");
+                const { AddonManager } = ChromeUtils.importESModule("resource://gre/modules/AddonManager.sys.mjs");
+                await ExtensionPermissions.add(arguments[0], { permissions: ["internal:privateBrowsingAllowed"], origins: [] });
+                await (await AddonManager.getAddonByID(arguments[0])).reload();
+              })().then(() => done(null), (error) => done(String(error)));`,
+            args: [ADDON_ID],
+          });
+          if (failure !== null) throw new Error(`could not allow the extension in private windows: ${failure}`);
+        },
+        async reinstallExtension({ fromStore = false } = {}) {
+          await marionette.scriptAsync(
+            `const { AddonManager } = ChromeUtils.importESModule("resource://gre/modules/AddonManager.sys.mjs");
+             const keep = ["extensions.webextensions.keepStorageOnUninstall", "extensions.webextensions.keepUuidOnUninstall"];
+             for (const pref of keep) Services.prefs.setBoolPref(pref, false);
+             await (await AddonManager.getAddonByID(arguments[0])).uninstall();
+             ${INSTALL_EXTENSION}
+             for (const pref of keep) Services.prefs.setBoolPref(pref, true);`,
+            ADDON_ID,
+            sourceDir,
+            fromStore,
+          );
+        },
+        updateExtension: () => marionette.scriptAsync(INSTALL_EXTENSION, ADDON_ID, sourceDir, true),
+        welcomePage: () => welcomePage(marionette),
+        copiedText: () =>
+          marionette.script<string>(
+            `const transfer = Cc["@mozilla.org/widget/transferable;1"].createInstance(Ci.nsITransferable);
+             transfer.init(null);
+             transfer.addDataFlavor("text/plain");
+             Services.clipboard.getData(transfer, Services.clipboard.kGlobalClipboard);
+             const data = {};
+             transfer.getTransferData("text/plain", data);
+             return data.value.QueryInterface(Ci.nsISupportsString).data;`,
+          ),
+        async installAddOn(name) {
+          const { value: failure } = await marionette.send<{ value: string | null }>("WebDriver:ExecuteAsyncScript", {
+            script: `const done = arguments[arguments.length - 1];
+              (async () => {
+                const { AddonManager } = ChromeUtils.importESModule("resource://gre/modules/AddonManager.sys.mjs");
+                const { FileUtils } = ChromeUtils.importESModule("resource://gre/modules/FileUtils.sys.mjs");
+                await AddonManager.installTemporaryAddon(new FileUtils.File(arguments[0]));
+              })().then(() => done(null), (error) => done(String(error)));`,
+            args: [join(ADD_ONS, name)],
+          });
+          if (failure !== null) throw new Error(`could not install the add-on ${name}: ${failure}`);
+        },
+        async openWindow(kind) {
+          const isPrivate = kind === "private";
+          const count = await marionette.script<number>(
+            `const before = [...Services.wm.getEnumerator("navigator:browser")].length;
+             OpenBrowserWindow({ private: arguments[0] });
+             return before;`,
+            isPrivate,
+          );
+          const deadline = Date.now() + 10_000;
+          while (
+            !(await marionette.script<boolean>(
+              `const win = Services.wm.getMostRecentWindow("navigator:browser");
+               return [...Services.wm.getEnumerator("navigator:browser")].length > arguments[0] &&
+                 PrivateBrowsingUtils.isWindowPrivate(win) === arguments[1] && !!win.gBrowserInit?.delayedStartupFinished;`,
+              count,
+              isPrivate,
+            ))
+          ) {
+            if (Date.now() > deadline) throw new Error(`the ${kind} window did not open`);
             await new Promise((resolve) => setTimeout(resolve, 100));
           }
         },
@@ -316,6 +512,7 @@ export async function startHarness(): Promise<Harness> {
                    title: tab.label,
                    active: tab.selected && win === Services.wm.getMostRecentWindow("navigator:browser"),
                    ...(group !== undefined ? { group } : {}),
+                   ...(PrivateBrowsingUtils.isWindowPrivate(win) ? { private: true } : {}),
                  });
                }
              }
@@ -324,6 +521,12 @@ export async function startHarness(): Promise<Harness> {
         async exit() {
           if (exited) return;
           exited = true;
+          if (options.restoreTabs) {
+            // Firefox saves the tabs to restore as it quits. web-ext would kill it, so wait until it has quit by itself.
+            const closed = new Promise<void>((resolve) => runner.registerCleanup(resolve));
+            await marionette.send("Marionette:Quit", { flags: ["eAttemptQuit"] }).catch(() => {});
+            await Promise.race([closed, new Promise((resolve) => setTimeout(resolve, 15_000))]);
+          }
           marionette.close();
           await runner.exit();
         },
@@ -387,8 +590,17 @@ function mcpApp(client: Client): App {
   };
 }
 
+export interface PairOptions {
+  /**
+   * Leave a step without consent waiting for the user, as it does unless they turn that off.
+   * Without this the harness turns it off in the popup, as a user who leaves agents alone
+   * does: most tests ask for consent with a step that fails, and only then answer.
+   */
+  stepsWait?: boolean;
+}
+
 /** Pair the way a user does: take the code from the agent's error and type it into the popup. */
-export async function pairThroughPopup(app: App, firefox: Firefox): Promise<void> {
+export async function pairThroughPopup(app: App, firefox: Firefox, { stepsWait = false }: PairOptions = {}): Promise<void> {
   const code = await pairingCode(app);
   const popup = await firefox.openPopup();
   // Firefox asks once: after an un-pair it still has the user's answer.
@@ -396,7 +608,12 @@ export async function pairThroughPopup(app: App, firefox: Firefox): Promise<void
   await popup.fill("Pairing code", code);
   await popup.click("Pair");
   if (asks) await firefox.answerDataPrompt(true);
-  await (await firefox.openPopup()).waitForText(/^Paired\. AI apps/m);
+  const paired = await firefox.openPopup();
+  const text = await paired.waitForText(/^Paired\. AI apps/m);
+  // A Firefox paired before keeps the setting.
+  if (stepsWait || !/^Don't wait$/m.test(text)) return;
+  await paired.click("Don't wait");
+  await paired.waitForText(/^Wait for me$/m);
 }
 
 /**
@@ -429,12 +646,25 @@ export function isProcessAlive(pid: number): boolean {
   }
 }
 
-async function freePort(): Promise<number> {
-  const server = createNetServer();
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const { port } = server.address() as AddressInfo;
-  await new Promise((resolve) => server.close(resolve));
-  return port;
+/**
+ * A free port for something that starts listening later. It is below the ports
+ * that Linux (from 32768) and macOS (from 49152) give to outgoing connections:
+ * one of those could take the port meanwhile, and then the Daemon can't start.
+ * It is never a default port, where the user's own Daemon may be.
+ */
+export async function freePort(): Promise<number> {
+  for (;;) {
+    const port = 20_000 + Math.floor(Math.random() * 12_000);
+    if (DEFAULT_EXTENSION_PORTS.includes(port)) continue;
+    const server = createNetServer();
+    const free = await new Promise<boolean>((resolve) => {
+      server.once("error", () => resolve(false));
+      server.listen(port, "127.0.0.1", () => resolve(true));
+    });
+    if (!free) continue;
+    await new Promise((resolve) => server.close(resolve));
+    return port;
+  }
 }
 
 const CONTENT_TYPES: Record<string, string> = {
@@ -447,7 +677,12 @@ const CONTENT_TYPES: Record<string, string> = {
 async function serveFixtures(): Promise<{ url: string; signals: Set<string>; close(): Promise<void> }> {
   const signals = new Set<string>();
   const server: Server = createServer(async (req, res) => {
-    const path = new URL(req.url ?? "/", "http://x").pathname;
+    let path = new URL(req.url ?? "/", "http://x").pathname;
+    if (path.startsWith("/private/")) {
+      // Any fixture, from a site that asks for no referrer to be sent.
+      path = path.slice("/private".length);
+      res.setHeader("referrer-policy", "no-referrer");
+    }
     if (path === "/hang") {
       // A page that never arrives, such as a frame that hasn't loaded yet. Closing the server ends it.
       return;
@@ -456,6 +691,18 @@ async function serveFixtures(): Promise<{ url: string; signals: Set<string>; clo
       const raised = signals.delete(path.slice("/signal/".length));
       res.writeHead(200, { "content-type": "text/plain", "cache-control": "no-store" });
       res.end(raised ? "yes" : "no");
+      return;
+    }
+    if (path === "/referrer") {
+      // A page that shows what its request came with: the referrer, the query, and
+      // the cookie the page gave before, which only requests from its own Site may carry.
+      const shown = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "set-cookie": "visited=yes; SameSite=Strict" });
+      res.end(
+        `<!doctype html><title>Referrer</title><p id="cookie">${shown(req.headers.cookie ?? "none")}</p>` +
+          `<p id="referrer">${shown(req.headers.referer ?? "none")}</p>` +
+          `<p id="query">${shown(decodeURIComponent(new URL(req.url ?? "/", "http://x").search))}</p>`,
+      );
       return;
     }
     if (path === "/slow-image") {

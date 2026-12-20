@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="en">
+  <head><meta charset="utf-8"><title>Job</title></head>
+  <body>
+    <h1></h1>
+    <script>
+      document.querySelector("h1").textContent = `Job ${new URL(location.href).searchParams.get("id")}`;
+    </script>
+  </body>
+</html>

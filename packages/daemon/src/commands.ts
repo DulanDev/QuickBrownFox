@@ -5,6 +5,7 @@
  */
 import {
   ACTION_LOAD_WAIT_MS,
+  CONSENT_WAIT_MS,
   ErrorCodes,
   ExtensionMethods,
   MAX_CALL_MS,
@@ -26,17 +27,22 @@ import {
   type WaitResult,
   type HistoryAction,
   type ListedTab,
-  type PingResult,
   type RpcPeer,
   type FindResult,
   type AmbiguousTargetData,
   type ActionResult,
+  type BlockedPopup,
   type DialogReport,
   type CountResult,
   type TabInfo,
   type SnapshotResult,
   type TabListResult,
-  type TextResult,
+  type TextPart,
+  describeLink,
+  REDACTED,
+  MAX_LINK_URL_CHARS,
+  type LinksResult,
+  type MarkdownResult,
   type ValueResult,
   DEFAULT_DOWNLOAD_MS,
   DOWNLOAD_START_MS,
@@ -47,24 +53,33 @@ import {
   MAX_EVAL_WAIT_MS,
   MAX_EVAL_RESULT_CHARS,
   type EvalResult,
+  type ConsentWaitParams,
+  WAITS_FOR_CONSENT,
 } from "@quickbrownfox/protocol";
+import { howToConnect, RUN_DOCTOR } from "./advice.ts";
+import { checkVersions, describeMismatch, missingMethod } from "./compatibility.ts";
 import { ParseError, unknownCommand, type CommandShape, type FlagSpec, type ParsedCommand } from "./parse.ts";
 import type { Session } from "./session.ts";
 import { checkTarget, SEE_TARGETS, TARGETS_HELP, toTarget } from "./target.ts";
 import { describeSize, readUploadFiles } from "./upload-files.ts";
 import { ALLOW_FOLDER_HELP } from "./upload-policy.ts";
+import { VERSION } from "./version.ts";
+import { describePart, OFFSET_FLAG, offsetOf, type Part } from "./read-on.ts";
 import { requests } from "./requests.ts";
 import { consoleCommand } from "./console-messages.ts";
 
 export interface EngineContext {
   /**
    * The connected, paired extension, or undefined when none is connected.
-   * Throws, with what to tell the user, when it is connected but not paired.
+   * Throws, with what to tell the user, when it is connected but not paired, or was refused.
    */
   extension(): RpcPeer | undefined;
+  /** The port the extension connects to, which messages name. */
   extensionPort: number;
   /** The Session making the call. */
   session: Session;
+  /** When the call's steps stop waiting for the user's consent (ADR 0011). Unset: they never wait. */
+  consentDeadline?: number;
 }
 
 export interface RunContext {
@@ -77,7 +92,7 @@ export interface CommandSpec extends CommandShape {
   summary: string;
   /** More detail for `help <command>`, if the usage line and flags aren't enough. */
   details?: string;
-  /** Does the step. Returns its output, if any, maybe with an image. Throws to fail the step. */
+  /** Does the step. Returns its output, if any, maybe with more than text. Throws to fail the step. */
   run(context: RunContext, command: ParsedCommand): Promise<string | void | StepOutput>;
 }
 
@@ -90,10 +105,16 @@ export interface StepImage {
   mimeType: string;
 }
 
-/** A step's output with an image: its text lines, and the image. */
+/** A step's output when it is more than text: its text lines, with an image or a way to read on. */
 export interface StepOutput {
   text?: string;
-  image: StepImage;
+  image?: StepImage;
+  /**
+   * For a part of a longer read: how to read on if only the first `shown`
+   * characters of `text` are shown, such as `` `get text --offset 20000` ``, or
+   * undefined if they hold all there is.
+   */
+  readOn?(shown: number): string | undefined;
 }
 
 export type Registry = ReadonlyMap<string, CommandSpec>;
@@ -171,6 +192,7 @@ const DIALOGS_HELP =
 const OVERVIEW = [
   "Send one command per line. Steps run in order, and the call stops at the first error.",
   `A call starts no new step after ${MAX_CALL_MS / 60_000} minutes: send long work in several calls.`,
+  `On a Site the user has not allowed, a step waits up to ${CONSENT_WAIT_MS / 1000} s for their answer in the QuickBrownFox popup.`,
   'Quote arguments that contain spaces: "a b". Flags look like --name or -x.',
   "Run `help <command>` for a command's usage, and `help targets` for the ways to name an element.",
 ];
@@ -209,16 +231,16 @@ const help: CommandSpec = {
 
 const status: CommandSpec = {
   name: "status",
-  summary: "Check that the QuickBrownFox add-on is connected.",
+  summary: "Check that the QuickBrownFox add-on is connected, and show its version and the Daemon's.",
   async run({ engine }) {
     const extension = engine.extension();
     if (!extension) throw notConnected(engine);
     try {
-      const info = await extension.call<PingResult>(ExtensionMethods.ping);
-      return `extension connected (QuickBrownFox ${info.extensionVersion}, browser ${info.browserVersion})`;
+      const { extensionVersion, browserVersion, older } = await checkVersions(extension);
+      const connected = `extension connected (QuickBrownFox ${extensionVersion}, browser ${browserVersion}), Daemon ${VERSION} on port ${engine.extensionPort}`;
+      return older ? `${connected}\nSome commands won't work. ${describeMismatch(older, extensionVersion)}` : connected;
     } catch (error) {
-      if (error instanceof RpcError && error.code === "NOT_CONNECTED") throw notConnected(engine);
-      throw error;
+      throw orNotConnected(engine, error);
     }
   },
 };
@@ -251,26 +273,67 @@ const historyCommand = (action: HistoryAction, summary: string): CommandSpec => 
   },
 });
 
-const GET_WHAT = ["url", "title", "text", "value", "count"] as const;
+const GET_WHAT = ["url", "title", "text", "markdown", "links", "value", "count"] as const;
+/** What `--offset` counts, for each kind of `get` that takes it. */
+const GET_OFFSET_UNITS: Readonly<Partial<Record<(typeof GET_WHAT)[number], string>>> = {
+  text: "characters",
+  markdown: "characters",
+  links: "links",
+  value: "characters or chosen options",
+};
+
+/** The `--offset` of a `get`, if it has one. Throws a `ParseError` if it can't be. */
+function getOffset(command: ParsedCommand): number | undefined {
+  const what = command.args[0] as (typeof GET_WHAT)[number];
+  return offsetOf(command, `get ${what}`, GET_OFFSET_UNITS[what]);
+}
 
 const get: CommandSpec = {
   name: "get",
-  summary: "Read the current tab's url or title, the text or value of the page or one element, or count elements.",
+  summary: "Read the current tab's url or title, the text, Markdown or links of the page or one element, a field's value, or count elements.",
   details:
     "get url             the current tab's URL\n" +
     "get title           the current tab's title\n" +
     "get text            the page's visible text\n" +
     "get text <target>   that element's visible text\n" +
+    "get markdown        the page's main part as Markdown: headings, lists, links, tables, quotes, code, and\n" +
+    "                    images as ![their alternative text]. The main part is the page's one <main>, or\n" +
+    "                    else its one <article>. If it marks none, or several, the whole page is read. The\n" +
+    "                    first line says which. `get text` always reads the whole page.\n" +
+    "                    Not shown: bold and italics, form fields, audio and video, images without a text,\n" +
+    "                    and the links, images and buttons in a code block. A link that get links leaves\n" +
+    "                    out is its text alone, and secrets in URLs are hidden as they are there. A frame\n" +
+    "                    is the line [iframe \"name\"].\n" +
+    "                    A \\ before a sign means that the sign is the page's own text. Outside of code, a\n" +
+    "                    line in [ ] without a \\ is a note of this tool, never the page's.\n" +
+    "get markdown <target>  that element as Markdown\n" +
+    "get links           the links the page shows, one line each, in page order: `text — URL`, or the URL\n" +
+    "                    alone for a link with no name. Open one with `goto <URL>`.\n" +
+    "                    The same link twice in a row is one line. Links that only run a script, jump\n" +
+    "                    within the page, aren't http(s), or have a broken or very long URL are left out:\n" +
+    "                    the last line counts them.\n" +
+    "                    A sign-in token or code, or a signed URL's signature, shows as [redacted]. goto\n" +
+    "                    can't open such a URL: `click` the link itself instead, in an agent tab.\n" +
+    "get links <target>  the links in that element, or that link itself\n" +
     "get value <target>  a form field's current value: a textbox's or textarea's text, a select's chosen\n" +
     "                    options, checked or unchecked for a checkbox or radio. A password, card number,\n" +
     "                    card security code or one-time code is never read.\n" +
     "get count <target>  how many elements the target matches, 0 included. The one place where a target\n" +
     "                    may match several elements.\n" +
-    "Text and values are cut at 20,000 characters. All but url and title need the user's Read consent\n" +
-    "for the page's Site; without it the step fails and says what to ask the user.\n\n" +
+    "Text, Markdown, links and values are cut at 20,000 characters, links always between two. The note\n" +
+    "under a cut gives the command for the next part, such as `get text --offset 20000`: run it as it is,\n" +
+    "one part per call. --offset counts characters, or links for get links, or chosen options for a select.\n" +
+    "A part of Markdown that starts inside a code block or a table says so, and repeats the line that opens\n" +
+    "the block, or the table's header. One that starts inside a list just goes on, at the item's indent.\n" +
+    "The page can change between two reads: what moved may then be missing, or show twice.\n" +
+    "Text, Markdown and links are the page's own: to read a frame's, name a target in that frame.\n" +
+    "All but url and title need the user's Read consent for the page's Site. Without it the step waits a\n" +
+    "while for the user to allow it. If they don't, it fails and says what to ask them.\n\n" +
     SEE_TARGETS,
   args: [{ name: "what", required: true }, { name: "target" }],
-  check({ args: [what, target] }) {
+  flags: [OFFSET_FLAG],
+  check(command) {
+    const [what, target] = command.args;
     if (!(GET_WHAT as readonly string[]).includes(what!)) {
       throw new ParseError(`get: unknown value "${what}", expected one of: ${GET_WHAT.join(", ")}. Run \`help get\` for usage.`);
     }
@@ -280,24 +343,38 @@ const get: CommandSpec = {
     if ((what === "value" || what === "count") && target === undefined) {
       throw new ParseError(`get ${what}: missing <target>. Run \`help get\` for usage.`);
     }
+    getOffset(command);
     if (target !== undefined) checkTarget("get", target);
   },
-  async run({ engine }, { args: [what, target] }) {
+  async run({ engine }, command) {
+    const [what, target] = command.args;
     const tabId = engine.session.requireTab();
     const targetParams = target === undefined ? {} : { target: toTarget(engine.session, tabId, target) };
+    const offset = getOffset(command);
+    const partParams = { tabId, ...targetParams, ...(offset === undefined ? {} : { offset }) };
     if (what === "text") {
-      const { text, cut } = await callTab<TextResult>(engine, ExtensionMethods.text, { tabId, ...targetParams });
-      return withCut(text, cut, "text");
+      return describePart(command, get, textPart(await callTab<TextPart>(engine, ExtensionMethods.text, partParams), "text"));
+    }
+    if (what === "markdown") {
+      return describePart(command, get, markdownPart(await callTab<MarkdownResult>(engine, ExtensionMethods.markdown, partParams)));
+    }
+    if (what === "links") {
+      return describePart(command, get, linksPart(await callTab<LinksResult>(engine, ExtensionMethods.links, partParams)));
     }
     if (what === "value") {
-      const value = await callTab<ValueResult>(engine, ExtensionMethods.value, { tabId, ...targetParams });
+      const value = await callTab<ValueResult>(engine, ExtensionMethods.value, partParams);
       if (value.kind === "checked") return value.checked ? "checked" : "unchecked";
       if (value.kind === "options") {
-        if (value.selected.length === 0 && value.cut === 0) return "(nothing selected)";
-        const note = value.cut === 0 ? [] : [`[${value.cut.toLocaleString("en-US")} more chosen options not shown]`];
-        return [...value.selected, ...note].join("\n");
+        return describePart(command, get, {
+          offset: value.offset,
+          content: value.selected,
+          left: value.cut,
+          empty: "(nothing selected)",
+          cutNote: `${counted(value.cut, "more chosen option")} not shown`,
+          describeWhole: (total) => `${counted(total, "option")} ${total === 1 ? "is" : "are"} chosen`,
+        });
       }
-      return value.text === "" && value.cut === 0 ? "(empty)" : withCut(value.text, value.cut, "value");
+      return describePart(command, get, { ...textPart(value, "value"), empty: "(empty)" });
     }
     if (what === "count") {
       const { count } = await callTab<CountResult>(engine, ExtensionMethods.count, { tabId, ...targetParams });
@@ -308,10 +385,61 @@ const get: CommandSpec = {
   },
 };
 
-/** Text the extension capped, with a note saying how much was cut, if any. */
-function withCut(text: string, cut: number, what: string): string {
-  if (cut === 0) return text;
-  return `${text}\n[${what} cut at ${text.length.toLocaleString("en-US")} characters: ${cut.toLocaleString("en-US")} more not shown]`;
+/** A page's or an element's text, or a field's, as a part. */
+function textPart({ text, cut, offset }: TextPart, what: string): Part {
+  return {
+    offset,
+    content: text,
+    left: cut,
+    cutNote: `${what} cut at ${text.length.toLocaleString("en-US")} characters: ${cut.toLocaleString("en-US")} more not shown`,
+    describeWhole: (total) => `the ${what} is ${counted(total, "character")} long`,
+  };
+}
+
+/** The Markdown, with lines above it that say what was read, and which code block or table the part starts inside of. */
+function markdownPart(result: MarkdownResult): Part {
+  const head: string[] = [];
+  if (result.offset === 0 && result.read === "main") {
+    head.push("[only the page's main part was read: `get text` reads the whole page]");
+  } else if (result.offset === 0 && result.read === "page") {
+    const marks = result.mainParts ? counted(result.mainParts, "main part") : "no main part that has content";
+    head.push(`[this page marks ${marks}: the whole page was read]`);
+  }
+  if (result.inside !== undefined) {
+    const { kind, opening } = result.inside;
+    const [what, line] = kind === "code" ? ["a code block", "opening line"] : ["a table", "header"];
+    head.push(`[this part starts inside ${what}${opening === undefined ? "" : `: its ${line} is repeated here`}]`);
+    if (opening !== undefined) head.push(opening);
+  }
+  return { ...textPart(result, "markdown"), head, empty: "(no content)" };
+}
+
+/** The links, one per line, with a note each on those past the cap, those with a secret, and those left out. */
+function linksPart({ links, total, leftOut, offset }: LinksResult): Part {
+  const lines = links.map(describeLink);
+  const left = total - (offset ?? 0) - links.length;
+  const notes: string[] = [];
+  const secret = links.filter((link) => link.url.includes(REDACTED)).length;
+  if (secret > 0) {
+    notes.push(`[${counted(secret, "link")} with a secret in the URL, shown as ${REDACTED}: goto can't open such a URL, but \`click\` can open the link, in an agent tab]`);
+  }
+  if (leftOut > 0) {
+    notes.push(`[${counted(leftOut, "link")} left out: a script, a jump within the page, not http(s), or a URL that is broken or over ${MAX_LINK_URL_CHARS.toLocaleString("en-US")} characters]`);
+  }
+  return {
+    offset,
+    content: lines,
+    left,
+    empty: "(no links)",
+    cutNote: `links cut at ${lines.join("\n").length.toLocaleString("en-US")} characters: ${counted(left, "more link")} not shown`,
+    describeWhole: (count) => `there ${count === 1 ? "is" : "are"} ${counted(count, "link")}`,
+    notes,
+  };
+}
+
+/** Such as `1 link` or `1,200 links`. */
+function counted(count: number, noun: string): string {
+  return `${count.toLocaleString("en-US")} ${noun}${count === 1 ? "" : "s"}`;
 }
 
 const snapshot: CommandSpec = {
@@ -418,6 +546,11 @@ const AFTER_ACTION_HELP =
   "that checks the details first, may do so after the step ends, more so as Firefox slows timers in\n" +
   'background tabs: then the step says nothing of it, so use `wait --text "..."` or `wait <target>` for\n' +
   "the page you expect.\n\n" +
+  "Firefox blocks the windows a synthetic action asks for, so QuickBrownFox opens a tab itself for a link,\n" +
+  "a GET form or a window.open with noopener: one for each action, and its page has no window.opener. Any\n" +
+  "other window stays closed, and the step says `popup blocked`, or the next action's step if the page\n" +
+  "asked for it later. Sign-in popups need window.opener: ask the user to allow pop-ups for the site in\n" +
+  "Firefox, then run the step again and look in `tab list`. To only see the page, goto its URL.\n\n" +
   DIALOGS_HELP;
 
 /** For the actions that don't check what covers their element: a modal dialog still stops them. */
@@ -436,11 +569,11 @@ const ACTION_CHECKS =
 const ACTION_RULES =
   "Works only in this Session's own agent tabs (the ones goto opened): a tab the user opened can be read\n" +
   "but never acted on. Needs the user's Interact consent for the page's Site, which Read consent and\n" +
-  "Read any site do not give. Without it the step fails at once and says what to ask the user; they\n" +
-  "allow it in the QuickBrownFox popup for this session or always. An element in a frame from another\n" +
-  "Site needs that Site's own Interact consent. The target must name exactly one element, and may be\n" +
-  "in a frame or a shadow root. The events are synthetic: a page that insists on trusted input may\n" +
-  "ignore them.";
+  "Read any site do not give. Without it the step waits a while for the user to allow it in the\n" +
+  "QuickBrownFox popup, for this session or always. If they don't, it fails and says what to ask them.\n" +
+  "An element in a frame from another Site needs that Site's own Interact consent. The target must\n" +
+  "name exactly one element, and may be in a frame or a shadow root. The events are synthetic: a page\n" +
+  "that insists on trusted input may ignore them.";
 
 /** A command that does a pointer action on one element: `click`, `dblclick` or `hover`. */
 const pointerAction = (name: "click" | "dblclick" | "hover", method: string, summary: string, what: string): CommandSpec => ({
@@ -517,7 +650,7 @@ const drag: CommandSpec = {
 };
 
 /** The lines an action's step adds for what it set off: a navigation, and tabs the page opened. */
-function describeSideEffects({ navigation, opened, dialogs }: ActionResult): string {
+function describeSideEffects({ navigation, opened, blockedPopups, dialogs }: ActionResult): string {
   const lines: string[] = [];
   switch (navigation?.state) {
     case "loaded":
@@ -534,8 +667,26 @@ function describeSideEffects({ navigation, opened, dialogs }: ActionResult): str
       break;
   }
   for (const tab of opened) lines.push(`opened ${describeTab(tab)}`);
+  lines.push(...describeBlockedPopups(blockedPopups));
   lines.push(...describeDialogs(dialogs));
   return lines.join("\n");
+}
+
+/** What the user does so that a page's own windows open: only they can, in Firefox itself. */
+const ALLOW_POPUPS =
+  "If the task needs that window, as a sign-in popup is, ask the user to allow pop-ups for this site in Firefox: in this tab, " +
+  "they press Preferences (Options on Windows) in the bar that says Firefox prevented a pop-up, and choose to allow them. " +
+  "Then run the step again. If it reports no new tab, look in `tab list`: Firefox may have opened the window as the user allowed it.";
+
+/** One line per new tab or window the page asked for and did not get, and, once, what can be done about it. */
+function describeBlockedPopups(popups: BlockedPopup[] | undefined): string[] {
+  const lines = (popups ?? []).map(({ url, refused, late }) => {
+    const when = late ? " after the last action" : "";
+    if (refused !== undefined) return `popup not opened${when}: ${refused}`;
+    return `popup blocked${when}: the page asked for a new window${url === undefined ? "" : ` for ${url}`}, and Firefox's popup blocker stopped it.`;
+  });
+  if (popups?.some((p) => p.refused === undefined)) lines.push(ALLOW_POPUPS);
+  return lines;
 }
 
 /** One line per dialog the page opened, with its message if the agent may read it; never a prompt's answer. */
@@ -719,8 +870,8 @@ const scroll: CommandSpec = {
     BACKGROUND_TABS_HELP +
     "\n\nScrolling acts on the page: it works only in this Session's own agent tabs, and needs the user's\n" +
     "Interact consent for the page's Site, which Read consent and Read any site do not give. Without it\n" +
-    "the step fails at once and says what to ask the user. A target must name exactly one element, and\n" +
-    "waits up to 3 s for it to show.\n\n" +
+    "the step waits a while for the user to allow it. If they don't, it fails and says what to ask them.\n" +
+    "A target must name exactly one element, and waits up to 3 s for it to show.\n\n" +
     SEE_TARGETS,
   args: [{ name: "down|up|target", required: true }, { name: "down|up|pixels" }, { name: "pixels" }],
   check({ args }) {
@@ -1091,7 +1242,9 @@ const tab: CommandSpec = {
     "                 A tab the user moves out of the agent tab group is theirs again: acting on it\n" +
     "                 fails as \"taken over by the user\".\n" +
     "tab close [id]   close one of this Session's agent tabs: the current tab, or the one with that id.\n" +
-    "                 A user tab is never closed. After closing the current tab, run goto to open a new one.",
+    "                 A user tab is never closed. After closing the current tab, run goto to open a new one.\n\n" +
+    "When your task is done, close the agent tabs you opened, unless the user still needs them: nothing else\n" +
+    "closes them. Those you leave stay open after this Session ends, until the user closes them.",
   args: [{ name: "action", required: true }, { name: "id" }],
   check({ args: [action, id] }) {
     if (!(TAB_ACTIONS as readonly string[]).includes(action!)) {
@@ -1142,10 +1295,15 @@ function describePage(page: TabInfo): string {
 export async function callTab<T>(engine: EngineContext, method: string, params: Record<string, unknown>): Promise<T> {
   const extension = engine.extension();
   if (!extension) throw notConnected(engine);
+  const { consentDeadline } = engine;
+  const wait: ConsentWaitParams =
+    consentDeadline !== undefined && WAITS_FOR_CONSENT.has(method) ? { consentWaitMs: Math.max(0, consentDeadline - Date.now()) } : {};
   try {
-    return await extension.call<T>(method, { session: engine.session.ref, ...params });
+    return await extension.call<T>(method, { session: engine.session.ref, ...wait, ...params });
   } catch (error) {
-    if (error instanceof RpcError && error.code === "NOT_CONNECTED") throw notConnected(engine);
+    if (error instanceof RpcError && error.code === "UNKNOWN_METHOD") {
+      throw await missingMethod(extension).catch((failure: unknown) => orNotConnected(engine, failure));
+    }
     // The current tab is gone: the next goto opens a new one. A tab that is not an agent tab stays
     // selected, to be read; goto declines to reuse it by itself. Another tab being gone changes nothing.
     if (error instanceof RpcError && error.code === ErrorCodes.tabClosed && params.tabId === engine.session.currentTab) {
@@ -1156,7 +1314,7 @@ export async function callTab<T>(engine: EngineContext, method: string, params: 
       const data = error.data as Partial<AmbiguousTargetData> | undefined;
       if (typeof data?.document === "string") engine.session.gotRefs(params.tabId, data.document, data.frames ?? {});
     }
-    throw error;
+    throw orNotConnected(engine, error);
   }
 }
 
@@ -1169,11 +1327,13 @@ export function normalizeUrl(url: string): string {
   return `${loopback ? "http" : "https"}://${url}`;
 }
 
+/** The error to throw for a failed call: what to tell the user when the link dropped meanwhile, or else the failure itself. */
+function orNotConnected(engine: EngineContext, error: unknown): unknown {
+  return error instanceof RpcError && error.code === "NOT_CONNECTED" ? notConnected(engine) : error;
+}
+
 function notConnected(engine: EngineContext): Error {
-  return new Error(
-    "extension not connected. Ask the user to open Firefox with the QuickBrownFox add-on " +
-      `installed and enabled. It connects to the Daemon on port ${engine.extensionPort}.`,
-  );
+  return new Error(`extension not connected. ${howToConnect(engine.extensionPort, "agent")} ${RUN_DOCTOR}`);
 }
 
 /** Every command the `browser` tool knows. `help` is added by `createRegistry`. */

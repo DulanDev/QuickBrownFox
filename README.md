@@ -12,18 +12,42 @@ QuickBrownFox is an [MCP](https://modelcontextprotocol.io) server and a browser 
 
 You need Node.js 20 or later and Firefox 142 or later.
 
-### 1. Install the extension
+### 1. Add the MCP server to your AI apps
+
+```bash
+npx @dulanh/quickbrownfox setup
+```
+
+This finds Claude Code, Claude Desktop, OpenCode, GitHub Copilot CLI and GitHub Copilot in VS Code on your computer. It shows the change for each one, and makes it only after you say yes. Restart the apps you added it to.
+
+The MCP server is the [`@dulanh/quickbrownfox`](https://www.npmjs.com/package/@dulanh/quickbrownfox) package on npm. Your AI app runs it with `npx`, so there is nothing else to install. To add it yourself, see [Add the MCP server by hand](#add-the-mcp-server-by-hand).
+
+### 2. Install the extension
 
 Install [QuickBrownFox from addons.mozilla.org](https://addons.mozilla.org/firefox/addon/quickbrownfox-mcp/). Firefox keeps it up to date.
 
-### 2. Add the MCP server to your AI app
+After the first install it opens a page with these same steps, which shows when your AI app connects and when Pairing is done. While nothing is connected, **How to set up** in the popup opens it again.
 
-The MCP server is the [`@dulanh/quickbrownfox`](https://www.npmjs.com/package/@dulanh/quickbrownfox) package on npm. Your AI app runs it with `npx`, so there is nothing else to install.
+### 3. Pair
+
+The first time an agent uses the browser, the call fails with a short Pairing code. Click the QuickBrownFox button in the Firefox toolbar and type the code into the popup. Firefox then asks if QuickBrownFox may collect browsing activity and website content: allow it, so that the extension can share them with your AI app. Pairing is done once per computer and Firefox profile. After you reinstall the add-on, or to move to another Firefox profile, pair again the same way: the new code replaces the old Pairing.
+
+### If it doesn't connect
+
+```bash
+npx @dulanh/quickbrownfox doctor
+```
+
+This checks each step in order: Node.js, QuickBrownFox's home folder, the Daemon and its port, the add-on, Pairing, data consent, and whether the two versions work together. It stops at the first one that fails and says what to do. Its exit code is 0 when all is well, and 1 when not.
+
+It changes no settings. If no Daemon is running, it starts one for the check and stops it again. The output holds no secrets and no sites, and shows your home folder as `~`, so you can paste it into an issue.
+
+### Add the MCP server by hand
 
 For Claude Code:
 
 ```bash
-claude mcp add quickbrownfox -- npx -y @dulanh/quickbrownfox
+claude mcp add --scope user quickbrownfox -- npx -y @dulanh/quickbrownfox
 ```
 
 For apps configured by JSON (such as Claude Desktop):
@@ -42,10 +66,10 @@ For apps configured by JSON (such as Claude Desktop):
 For OpenCode:
 
 ```bash
-opencode mcp add quickbrownfox -- npx -y @dulanh/quickbrownfox
+opencode mcp add quickbrownfox --global -- npx -y @dulanh/quickbrownfox
 ```
 
-Or add it to `opencode.jsonc` yourself:
+OpenCode 1.x has no `--global`: leave it out there. Or add it to `~/.config/opencode/opencode.json` yourself:
 
 ```json
 {
@@ -82,10 +106,6 @@ For GitHub Copilot in VS Code, add it to `~/.copilot/mcp-config.json` for every 
 }
 ```
 
-### 3. Pair
-
-The first time an agent uses the browser, the call fails with a short Pairing code. Click the QuickBrownFox button in the Firefox toolbar and type the code into the popup. Firefox then asks if QuickBrownFox may collect browsing activity and website content: allow it, so that the extension can share them with your AI app. Pairing is done once per computer and Firefox profile.
-
 ## Commands
 
 ### Tabs and navigation
@@ -102,7 +122,9 @@ The first time an agent uses the browser, the call fails with a short Pairing co
 | --- | --- |
 | `snapshot [<target>] [-i] [--depth <n>]` | Outline the page's accessible elements, or one element's part of the page, with a Ref (such as `e12`) on each element you can act on |
 | `find "<text>"` | List the visible elements whose name or text contains the text, with their Refs |
-| `get url\|title\|text` | Read the current tab's URL, title or visible text |
+| `get url\|title\|text` | Read the current tab's URL, title or visible text. A long text comes in parts: the note under each part gives the command for the next, such as `get text --offset 20000` |
+| `get markdown [<target>]` | Read the page's main part, or one element, as Markdown: headings, lists, links, tables, quotes and code. A page that marks no main part is read whole, and the first line says so. `--offset <n>` reads on |
+| `get links [<target>]` | List the links the page or one element shows, with their text and URLs. `--offset <n>` skips the first links |
 | `get text\|value <target>`, `get count <target>` | Read one element's text or a field's value, or count the elements a target matches |
 | `wait <ms>`, `wait <target>`, `wait --text "<text>"` | Wait a time, or until an element or some text shows |
 | `screenshot [<target>] [--full]` | Take an image of the visible part of the tab, one element or the whole page |
@@ -132,7 +154,7 @@ These work only in the session's own agent tabs, under your Interact consent for
 
 | Command | What it does |
 | --- | --- |
-| `status` | Check that the extension is connected |
+| `status` | Check that the extension is connected, and show its version and the Daemon's |
 | `help [<command>]` | List the commands, or show how to use one |
 
 One call can hold several commands, one per line. They run in order, and the call stops at the first error.
@@ -149,12 +171,14 @@ The extension enforces these rules, whatever the Daemon or an agent asks:
 - **Data consent.** Nothing about your tabs or pages is shared until you accept Firefox's prompt when you pair. You can take that back in `about:addons`.
 - **Per-site consent.** Agents read a site's pages only after you allow that site in the popup. You can instead turn on *Read any site*, until Firefox closes or always. Only you can widen consent, in the popup.
 - **Interact consent.** Acting on a site needs its own permission, for one session or always. *Read any site* never gives it.
+- **Waiting for your answer.** When an agent needs a site you have not allowed, its step waits up to 45 seconds for you to answer in the popup, then goes on. If you leave agents to work alone, press *Don't wait* in the popup, and such steps fail at once.
 - **Stop.** *Stop all agents* in the popup halts every session at once, until you press Resume.
 - **Blocked sites.** Sites you block are off limits, even under *Read any site*.
 - **Agent tabs.** Agents open their own tabs, in a tab group named after the AI app. They may read your own tabs, with consent, but never act on them.
+- **Tabs left open.** When a session ends, its tabs stay open. The popup lists those groups under *Tabs agents left open*, and *Close* closes the tabs agents opened. A tab you put in the group stays open. The list starts empty after Firefox or the extension restarts: close older groups in the tab strip.
 - **Scripts.** `eval` is off until you turn it on in the popup.
 - **Off-limits pages.** QuickBrownFox works only on `http(s)` pages. It never touches `about:` pages, extension pages or the add-ons store.
-- **Audit log.** Every call is recorded with the app and session that made it. You can view the log from the popup.
+- **Audit log.** Every call is recorded with the app and session that made it. You can view the log from the popup. Calls in private windows are logged too, but never saved: they are gone once Firefox or the extension restarts.
 - **Local link.** The extension sends data only to the Daemon on your computer, over loopback. The Daemon gives your AI app what its agent asks for, and that app may send it to its AI provider. QuickBrownFox has no servers or analytics of its own.
 
 The Daemon adds two more:
@@ -167,7 +191,28 @@ The Daemon adds two more:
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `QUICKBROWNFOX_HOME` | `~/.quickbrownfox` | Where the Daemon keeps its state, Pairing and log |
-| `QUICKBROWNFOX_PORT` | `8089` | Loopback port the extension connects to |
+| `QUICKBROWNFOX_PORT` | the first free one of `8089`, `14089` and `24089` | Loopback port the extension connects to. If you set it, save the same port in the popup |
+
+### Change the port
+
+You normally don't need to. The Daemon takes the first free port of 8089, 14089 and 24089, and the extension looks on all three. So another program on one of them, such as Browser Control MCP on 8089, is not in the way. `status` and the popup show the port in use.
+
+To find the Daemon, the extension has to try those ports, about every 5 seconds while it isn't connected. Browser Control MCP takes any visitor for its own add-on, so each try on 8089 cuts it off from the real one until its server restarts. To use both add-ons in one Firefox, choose a port for QuickBrownFox yourself, as below. The extension then leaves 8089 alone.
+
+Also choose one if all three are taken, or if the popup says that more than one program answers as the Daemon. Both sides then use only that port, so the two settings must match:
+
+1. Set `QUICKBROWNFOX_PORT` to a free port from 1024 to 65535 in the MCP config of every AI app that uses QuickBrownFox, then restart those apps.
+2. Click the QuickBrownFox button in the Firefox toolbar, type the same number under **Daemon port** and click **Save port**. The popup refuses the few ports that Firefox itself blocks, such as 6000. The extension connects there at once and remembers the port. **Use default ports** goes back to all three.
+
+If more than one program answers, the second step is enough: type the port your AI app names. Once you have paired, you can go back to the default ports, as the extension then recognizes its own Daemon.
+
+All your AI apps share one Daemon, and a running Daemon keeps its port. If one is still running on the old port, stop it first: its process id is the `pid` in `daemon.json`, in the `QUICKBROWNFOX_HOME` folder.
+
+For example, with Claude Code:
+
+```bash
+claude mcp add quickbrownfox --env QUICKBROWNFOX_PORT=8123 -- npx -y @dulanh/quickbrownfox
+```
 
 ### Allow uploads
 
@@ -195,7 +240,7 @@ AI app ─stdio─▶ quickbrownfox (thin forwarder) ─▶ Daemon (one per user
 - [x] **Read the page.** Accessibility snapshots with Refs, `find`, locators, and pages with iframes and shadow DOM.
 - [x] **Interact.** `click`, `hover`, `fill`, `type`, `press`, `select`, `check`, `scroll` and `wait`, with Interact consent, the Stop button and redaction of typed text.
 - [x] **Power features.** `screenshot`, `eval` (off until you turn it on), dialogs, console and network requests, `upload`, `download` and `drag`.
-- [ ] **Polish and release.** A redesigned popup and audit log viewer, and `npx @dulanh/quickbrownfox setup`. The [listing on addons.mozilla.org](https://addons.mozilla.org/firefox/addon/quickbrownfox-mcp/) is live.
+- [ ] **Polish and release.** A redesigned popup and audit log viewer. `npx @dulanh/quickbrownfox setup` adds QuickBrownFox to your AI apps, and the [listing on addons.mozilla.org](https://addons.mozilla.org/firefox/addon/quickbrownfox-mcp/) is live.
 
 ## Development
 
@@ -219,7 +264,7 @@ pnpm dev
 
 This opens a Firefox with the extension loaded, its own profile and its own Daemon on port 8099, so it never touches your own Firefox or Daemon. Each change in `packages/extension/src` rebuilds the extension and Firefox reloads it. The profile and Daemon home live in `.dev/`, so the dev Firefox stays paired between runs. Delete `.dev/` to start over. The command prints the MCP server settings to connect an AI app to this dev Daemon. Daemon code is built once at start: restart `pnpm dev` after changing it.
 
-To work on the popup, open the extension's debugger (**Inspect** on `about:debugging`) and turn on **Disable popup auto-hide** in its ⋯ menu, or open `moz-extension://<Internal UUID>/popup.html` in a tab.
+To work on the popup, open the extension's debugger (**Inspect** on `about:debugging`) and turn on **Disable popup auto-hide** in its ⋯ menu, or open `moz-extension://<Internal UUID>/popup.html` in a tab. The welcome page is `welcome.html` at the same address. It doesn't open by itself for a temporary add-on.
 
 ```bash
 pnpm typecheck

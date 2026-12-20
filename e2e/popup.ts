@@ -1,7 +1,7 @@
 /**
- * Operates the QuickBrownFox popup the way a user does: click the toolbar
- * button, read what the popup shows, click into a field and type, click a
- * button. Input is real (trusted) mouse and key events at the element's
+ * Operates the QuickBrownFox popup, and its welcome page in a tab, the way a
+ * user does: click the toolbar button, read what the popup shows, click into a
+ * field and type, click a button. Input is real (trusted) mouse and key events at the element's
  * position, so a hidden or covered control cannot be used.
  *
  * Firefox's remote protocols cannot see extension pages (bug 1755014), so the
@@ -14,7 +14,7 @@
 import { readFileSync } from "node:fs";
 import type { Marionette } from "./marionette.ts";
 
-const ADDON_ID: string = JSON.parse(
+export const ADDON_ID: string = JSON.parse(
   readFileSync(new URL("../packages/extension/src/manifest.json", import.meta.url), "utf8"),
 ).browser_specific_settings.gecko.id;
 
@@ -24,23 +24,43 @@ const ADDON_ID: string = JSON.parse(
  */
 export const WIDGET_ID = `${ADDON_ID.toLowerCase().replace(/[^a-z0-9_-]/g, "_")}-browser-action`;
 
-export interface Popup {
-  /** The text the popup shows, as a user sees it. */
+/** A page of the extension that the user has in front of them. */
+export interface ExtensionPage {
+  /** The text the page shows, as a user sees it. */
   text(): Promise<string>;
   waitForText(pattern: RegExp, timeoutMs?: number): Promise<string>;
   /** Click the field labelled `label` and type `value` over what it holds. */
   fill(label: string, value: string): Promise<void>;
   /** Click the visible button named `name`: its text, or its accessible label. */
   click(name: string): Promise<void>;
+  /** Send the background page a message from this page, as a script in it could. Returns the answer, null if there is none. */
+  send(message: object): Promise<unknown>;
 }
 
-// Prelude for scripts that work in the open popup.
-const IN_POPUP = `
-  const popupBrowser = document.querySelector("browser.webextension-popup-browser");
-  if (!popupBrowser?.contentDocument || popupBrowser.closest("panel")?.state !== "open") {
+export type Popup = ExtensionPage;
+
+export interface WelcomePage extends ExtensionPage {
+  /** Press a key, named as in `KeyboardEvent.key`, where the focus is. Returns the name of what has the focus then. */
+  press(key: string): Promise<string>;
+}
+
+// Each finds one page's `pageBrowser`, for IN_PAGE.
+const POPUP = `
+  const pageBrowser = document.querySelector("browser.webextension-popup-browser");
+  if (!pageBrowser?.contentDocument || pageBrowser.closest("panel")?.state !== "open") {
     throw new Error("the QuickBrownFox popup is not open");
   }
-  const win = popupBrowser.contentWindow;
+`;
+const WELCOME_TAB = `
+  const pageBrowser = Services.wm.getMostRecentWindow("navigator:browser").gBrowser.selectedBrowser;
+  if (!/^moz-extension:.*\\/welcome\\.html$/.test(pageBrowser.currentURI.spec) || pageBrowser.contentDocument?.readyState !== "complete") {
+    throw new Error("the welcome page is not in front");
+  }
+`;
+
+// Prelude for scripts that work in the page found.
+const IN_PAGE = `
+  const win = pageBrowser.contentWindow;
   const doc = win.document;
   const clickAt = (element) => {
     element.scrollIntoView({ block: "center" });
@@ -53,6 +73,14 @@ const IN_POPUP = `
     const flags = { isDOMEventSynthesized: true, isWidgetEventSynthesized: false, isAsyncEnabled: false };
     win.synthesizeMouseEvent("mousedown", x, y, { button: 0, buttons: 1, clickCount: 1, modifiers: 0 }, flags);
     win.synthesizeMouseEvent("mouseup", x, y, { button: 0, buttons: 0, clickCount: 1, modifiers: 0 }, flags);
+  };
+  const pressKeys = (keys) => {
+    const tip = Cc["@mozilla.org/text-input-processor;1"].createInstance(Ci.nsITextInputProcessor);
+    if (!tip.beginInputTransactionForTests(win)) throw new Error("cannot type into the page");
+    for (const key of keys) {
+      const event = new win.KeyboardEvent("", { key });
+      tip.keydown(event); tip.keyup(event);
+    }
   };
 `;
 
@@ -79,13 +107,40 @@ export async function openPopup(marionette: Marionette, timeoutMs = 10_000): Pro
         `const b = document.querySelector("browser.webextension-popup-browser");
          // A panel that is still "showing" drops input, as it would a user's.
          return !!b && b.closest("panel")?.state === "open" && b.currentURI.spec.endsWith("/popup.html") &&
-           b.contentDocument?.readyState === "complete";`,
+           b.contentDocument?.readyState === "complete" &&
+           // It draws once the background page has answered: before that there is nothing to click.
+           b.contentDocument.querySelector("main") !== null;`,
       ),
     timeoutMs,
     "the popup to open",
   );
 
-  const text = () => marionette.script<string>(`${IN_POPUP} return doc.body.innerText;`);
+  return extensionPage(marionette, POPUP);
+}
+
+/** Wait for the welcome page to load in the tab in front, and return it. */
+export async function welcomePage(marionette: Marionette, timeoutMs = 10_000): Promise<WelcomePage> {
+  await waitFor(
+    () => marionette.script<boolean>(`${WELCOME_TAB} return true;`).catch(() => false),
+    timeoutMs,
+    "the welcome page to open in front",
+  );
+  return {
+    ...extensionPage(marionette, WELCOME_TAB),
+    press: (key) =>
+      marionette.script<string>(
+        `${WELCOME_TAB}${IN_PAGE}
+         pressKeys([arguments[0]]);
+         return doc.activeElement.getAttribute("aria-label") ?? doc.activeElement.textContent.trim();`,
+        key,
+      ),
+  };
+}
+
+/** How a user reads and works one of the extension's pages. `find` is the script that finds it. */
+function extensionPage(marionette: Marionette, find: string): ExtensionPage {
+  const prelude = find + IN_PAGE;
+  const text = () => marionette.script<string>(`${prelude} return doc.body.innerText;`);
   return {
     text,
     async waitForText(pattern, waitMs = 10_000) {
@@ -93,32 +148,26 @@ export async function openPopup(marionette: Marionette, timeoutMs = 10_000): Pro
       await waitFor(
         async () => pattern.test((last = await text())),
         waitMs,
-        () => `popup text to match ${pattern}; it shows:\n${last}`,
+        () => `the page text to match ${pattern}; it shows:\n${last}`,
       );
       return last;
     },
     async fill(label, value) {
       await marionette.script(
-        `${IN_POPUP}
+        `${prelude}
          const labelElement = [...doc.querySelectorAll("label")].find((l) => l.textContent.trim() === arguments[0]);
          const field = labelElement?.control;
          if (!field) throw new Error("no field labelled " + arguments[0]);
          clickAt(field);
          field.select();
-         const tip = Cc["@mozilla.org/text-input-processor;1"].createInstance(Ci.nsITextInputProcessor);
-         if (!tip.beginInputTransactionForTests(win)) throw new Error("cannot type into the popup");
-         for (const key of arguments[1]) {
-           const event = new win.KeyboardEvent("", { key });
-           tip.keydown(event); tip.keyup(event);
-         }
-`,
+         pressKeys(arguments[1]);`,
         label,
         value,
       );
     },
     async click(name) {
       await marionette.script(
-        `${IN_POPUP}
+        `${prelude}
          const button = [...doc.querySelectorAll("button")].find(
            (b) => (b.getAttribute("aria-label") ?? b.textContent.trim()) === arguments[0] && b.checkVisibility(),
          );
@@ -127,6 +176,14 @@ export async function openPopup(marionette: Marionette, timeoutMs = 10_000): Pro
         name,
       );
     },
+    send: (message) =>
+      marionette.scriptAsync(
+        `${prelude}
+         const { browser } = win.wrappedJSObject;
+         const answer = await browser.runtime.sendMessage(Cu.cloneInto(JSON.parse(arguments[0]), win));
+         return answer === undefined ? null : JSON.parse(JSON.stringify(answer));`,
+        JSON.stringify(message),
+      ),
   };
 }
 

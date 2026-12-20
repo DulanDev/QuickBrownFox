@@ -52,7 +52,7 @@ describe("requests", () => {
     });
 
     harness.signal("requests-go");
-    const listed = await requestsUntil(app, "--url /requests/", /missing\.json/);
+    const listed = await requestsUntil(app, "--url /requests/", /^\d+ GET 404 .*missing\.json$/m);
     expect(listed).toMatch(/^\d+ GET 200 fetch \d+ B http:\/\/qbf\.test:\d+\/requests\/data\.json\?late$/m);
     expect(listed).toMatch(/^\d+ GET 404 fetch \d+ B http:\/\/qbf\.test:\d+\/requests\/missing\.json$/m);
     // The page's own load, and its fetch as it loaded, came before capture started.
@@ -91,7 +91,7 @@ describe("requests", () => {
     // The page got every response whole, the long one past the cap too.
     expect((await app.browser("get text #state")).text).toBe('✓ get text #state\ngot {"items": [1, 2, 3]} and 100000 characters and 16 bytes');
 
-    const listed = await requestsUntil(app, "", /blob\.bin/);
+    const listed = await requestsUntil(app, "", /^\d+ GET 200 .*blob\.bin$/m);
     // Reading a body keeps its size right: Firefox reports 0 for a response a filter reads.
     expect(listed).toMatch(/^\d+ GET 200 fetch 21 B http:\/\/qbf\.test:\d+\/requests\/data\.json\?body$/m);
     const idOf = (pattern: RegExp) => listed.match(new RegExp(`^(\\d+) \\w+ 200 fetch .*${pattern.source}$`, "m"))![1];

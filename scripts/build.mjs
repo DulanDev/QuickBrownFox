@@ -35,12 +35,12 @@ export async function buildDaemon() {
 
 export async function buildExtension() {
   // Checked before the old build is removed, so a bad value leaves it as it was.
-  const port = daemonPort();
+  const ports = daemonPorts();
   await rm(extensionOut, { recursive: true, force: true });
   await mkdir(extensionOut, { recursive: true });
   await build(extensionScripts);
-  await writeExtensionFiles(port);
-  if (port !== undefined) console.log(`extension built for the Daemon on port ${port} (QUICKBROWNFOX_PORT)`);
+  await writeExtensionFiles(ports);
+  if (ports) console.log(`extension built for the Daemon on port ${ports.join(" or ")} (QUICKBROWNFOX_PORT)`);
 }
 
 export const extensionSrc = `${root}packages/extension/src`;
@@ -50,11 +50,11 @@ export const extensionOut = `${root}packages/extension/dist`;
 export const extensionScripts = {
   entryPoints: [
     `${extensionSrc}/background.ts`,
-    // The popup, in React.
+    // The popup and the welcome page, in React.
     { in: `${extensionSrc}/popup/main.tsx`, out: "popup" },
     // The Snapshot engine, injected into pages by the background page.
     { in: `${extensionSrc}/snapshot/content.ts`, out: "snapshot" },
-    // The page hooks (dialogs), registered by the background page to run before a page's own scripts.
+    // The page hooks (dialogs, console, popups), registered by the background page to run before a page's own scripts.
     { in: `${extensionSrc}/page-hooks/content.ts`, out: "page-hooks" },
   ],
   outdir: extensionOut,
@@ -68,10 +68,10 @@ export const extensionScripts = {
 };
 
 /** The files the extension ships as they are, copied from its source folder. */
-export const extensionStaticFiles = ["popup.html", "popup.css", "icon.svg"];
+export const extensionStaticFiles = ["popup.html", "popup.css", "welcome.html", "welcome.css", "icon.svg"];
 
 /** Writes the manifest, config and static files next to the built scripts. */
-export async function writeExtensionFiles(port = daemonPort()) {
+export async function writeExtensionFiles(ports = daemonPorts()) {
   const { version } = pkg("extension");
   const manifest = JSON.parse(await readFile(`${extensionSrc}/manifest.json`, "utf8"));
   manifest.version = version;
@@ -80,23 +80,24 @@ export async function writeExtensionFiles(port = daemonPort()) {
     await cp(`${extensionSrc}/${file}`, `${extensionOut}/${file}`);
   }
   const config = JSON.parse(await readFile(`${extensionSrc}/config.json`, "utf8"));
-  if (port !== undefined) config.daemonPort = port;
+  if (ports) config.daemonPorts = ports;
   await writeFile(`${extensionOut}/config.json`, JSON.stringify(config));
 }
 
 /**
- * The Daemon port to build the extension for: `QUICKBROWNFOX_PORT`, the same
- * setting the Daemon reads, so a rebuild keeps the extension pointed at it.
- * Unset, the extension keeps its packaged default.
+ * The Daemon ports to build the extension for: `QUICKBROWNFOX_PORT`, the same
+ * setting the Daemon reads (one port, or several separated by commas), so a
+ * rebuild keeps the extension pointed at it. Unset, the extension looks on the
+ * default ports.
  */
-export function daemonPort() {
+export function daemonPorts() {
   const raw = process.env.QUICKBROWNFOX_PORT;
   if (!raw) return undefined;
-  const port = Number(raw);
-  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+  const ports = raw.split(",").map(Number);
+  if (ports.some((port) => !Number.isInteger(port) || port < 1 || port > 65535)) {
     throw new Error(`QUICKBROWNFOX_PORT must be a port number, not "${raw}"`);
   }
-  return port;
+  return ports;
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

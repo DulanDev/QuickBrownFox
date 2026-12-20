@@ -6,7 +6,11 @@
  *    whether it holds a Pairing key.
  * 2. The Daemon answers `refused` (another Firefox profile has the link) and
  *    closes, or `welcome` with its own nonce and whether the link is paired.
- * 3. On a paired link every later message is a `signed` envelope. On an
+ *    While the paired profile is away, another one is welcome too: `replaces`
+ *    then says that a good code replaces that profile's Pairing.
+ * 3. On a paired link every later message is a `signed` envelope. The Daemon
+ *    calls the extension at once: the answer, signed, proves that it is the
+ *    paired profile, and only then does the link carry agents' calls. On an
  *    unpaired link only `pair` (the code the user typed) and its answer,
  *    `paired` or `pair-failed`, may pass. A good code turns the same link
  *    into a paired one.
@@ -25,6 +29,11 @@ export interface Hello {
   nonce: string;
   /** The extension holds a Pairing key and wants to sign with it. */
   hasKey: boolean;
+  /**
+   * Nothing, for a program that isn't the Daemon: Browser Control MCP's server,
+   * on the same first port, crashes on a message without a payload.
+   */
+  payload?: null;
 }
 
 export interface Welcome {
@@ -32,6 +41,8 @@ export interface Welcome {
   nonce: string;
   /** Both sides hold the key: everything from now on is signed. */
   paired: boolean;
+  /** Another Firefox profile, not connected now, is paired: a good code replaces that Pairing. */
+  replaces?: boolean;
 }
 
 export interface Refused {
@@ -85,4 +96,14 @@ export function randomHex(bytes: number): string {
 export const LinkMethods = {
   /** The user un-paired in the popup: forget the Pairing key. */
   unpair: "link.unpair",
+  /**
+   * Which port the Daemon listens on, as a DaemonPort. An extension that looks on a list of
+   * ports asks it: only the Daemon it is paired with can sign an answer, and the port in it
+   * shows whether a program in between passed it on. A Daemon older than 0.3.0 doesn't know it.
+   */
+  port: "link.port",
 } as const;
+
+export interface DaemonPort {
+  port: number;
+}

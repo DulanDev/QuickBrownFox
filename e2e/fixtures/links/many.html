@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="en">
+  <head><meta charset="utf-8"><title>Many links</title></head>
+  <body>
+    <script>
+      // 2,000 links of about 35 characters a line: far more than one call returns.
+      for (let i = 1; i <= 2000; i++) document.body.insertAdjacentHTML("beforeend", `<p><a href="https://example.com/ads/${i}">Ad ${i}</a></p>`);
+    </script>
+  </body>
+</html>

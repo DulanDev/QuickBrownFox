@@ -2,45 +2,46 @@
  * The Daemon: one per user. It owns the extension link and the command engine,
  * and serves the thin forwarders of every App.
  */
-import { DaemonMethods, ExtensionMethods, METHOD_TIMEOUTS } from "@quickbrownfox/protocol";
+import { CONSENT_WAIT_MS, DaemonMethods, ExtensionMethods, METHOD_TIMEOUTS, namePorts, type InspectResult } from "@quickbrownfox/protocol";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { WebSocketServer, type WebSocket } from "ws";
-import { APP_HEADER, appNameFromHeader, PROBE_HEADER } from "./app-header.ts";
+import { APP_HEADER, appNameFromHeader, DOCTOR_HEADER, PROBE_HEADER } from "./app-header.ts";
 import { BROWSER_TOOL, callTool } from "./engine.ts";
 import { ExtensionLink } from "./extension-link.ts";
 import {
   DRAIN_MS,
-  extensionPort as configuredExtensionPort,
+  extensionPorts,
   homeDir,
   removeDaemonInfo,
   writeDaemonInfo,
   type DaemonInfo,
 } from "./home.ts";
 import { peerOver } from "./link.ts";
+import { findRunningDaemon, takeStartupTurn } from "./running-daemon.ts";
 import { Session } from "./session.ts";
 import { VERSION } from "./version.ts";
 
+/** Other programs listen on every port this Daemon may take for the extension. */
+export class PortInUseError extends Error {}
+/** This home folder has a Daemon already. */
+export class AlreadyRunningError extends Error {}
+
 export async function runDaemon(): Promise<void> {
   await mkdir(homeDir(), { recursive: true, mode: 0o700 });
-  const extensionPort = configuredExtensionPort();
+  const ports = extensionPorts();
   const token = randomBytes(32).toString("hex");
   const log = (message: string) => console.error(`${new Date().toISOString()} ${message}`);
 
-  // The extension's link. Only extension pages may connect: a web page can
-  // open a WebSocket to loopback too, but its Origin is never moz-extension:.
-  // A local program can fake the Origin, so the link trusts only a paired,
-  // signing extension (see extension-link.ts).
-  const extensionServer = new WebSocketServer({
-    host: "127.0.0.1",
-    port: extensionPort,
-    verifyClient: ({ origin }: { origin?: string }) => origin?.startsWith("moz-extension://") ?? false,
-  });
-  await listening(extensionServer, `extension port ${extensionPort}`);
-
+  // The link is ready before the port opens: an extension that is retrying can
+  // connect at once, and one that nobody answers waits in vain.
   const link = await ExtensionLink.create({ log, timeouts: METHOD_TIMEOUTS });
-  extensionServer.on("connection", (ws) => link.accept(ws));
+  const turn = await takeStartupTurn();
+  const { server: extensionServer, port: extensionPort } = await listenForExtension(ports, link);
+  // Only now: a Daemon older than 0.3.0 takes no turn, but it has recorded itself soon after it took the first port.
+  const running = await findRunningDaemon();
+  if (running) throw new AlreadyRunningError(`a Daemon is running already: pid ${running.pid}`);
 
   // Apps' link (their thin forwarders), on a random port, guarded by the token in daemon.json.
   const expected = Buffer.from(`Bearer ${token}`);
@@ -52,7 +53,7 @@ export async function runDaemon(): Promise<void> {
       return given.length === expected.length && timingSafeEqual(given, expected);
     },
   });
-  await listening(appServer, "app port");
+  await listening(appServer);
 
   // Each App's link, with how many of its calls are running.
   const apps = new Map<WebSocket, number>();
@@ -66,6 +67,11 @@ export async function runDaemon(): Promise<void> {
     // A forwarder checking that the Daemon is up is not an App: it gets no Session.
     if (req.headers[PROBE_HEADER] !== undefined) {
       ws.close();
+      return;
+    }
+    if (req.headers[DOCTOR_HEADER] !== undefined) {
+      const inspect = async (): Promise<InspectResult> => ({ apps: apps.size, extension: await link.inspect() });
+      peerOver(ws, { [DaemonMethods.inspect]: inspect }, { closedMessage: "doctor disconnected" });
       return;
     }
     const app = appNameFromHeader(req.headers[APP_HEADER]);
@@ -83,7 +89,7 @@ export async function runDaemon(): Promise<void> {
         [DaemonMethods.callTool]: async ({ name, arguments: args }: { name: string; arguments?: Record<string, unknown> }) => {
           running(1);
           try {
-            return await callTool(context, name, args);
+            return await callTool({ ...context, consentDeadline: Date.now() + CONSENT_WAIT_MS }, name, args);
           } finally {
             running(-1);
             // After the reply is sent.
@@ -109,7 +115,10 @@ export async function runDaemon(): Promise<void> {
 
   const { port } = appServer.address() as AddressInfo;
   const info: DaemonInfo = { port, pid: process.pid, version: VERSION, token, extensionPort };
+  // Two that find an old lock at once may both remove it, and the second one then removes the first one's.
+  if (!(await turn.isOurs())) throw new AlreadyRunningError("another Daemon is starting");
   await writeDaemonInfo(info);
+  turn.end();
   log(`daemon ${VERSION} started: pid ${process.pid}, app port ${port}, extension port ${extensionPort}`);
 
   /** Take no more Apps, and let the running calls finish, for up to DRAIN_MS. */
@@ -141,15 +150,35 @@ export async function runDaemon(): Promise<void> {
   process.on("SIGINT", shutdown);
 }
 
-function listening(server: WebSocketServer, what: string): Promise<void> {
+/**
+ * Open the extension's port: the first one that is free. Only extension pages
+ * may connect: a web page can open a WebSocket to loopback too, but its Origin
+ * is never moz-extension:. A local program can fake the Origin, so the link
+ * trusts only a paired, signing extension (see extension-link.ts).
+ */
+async function listenForExtension(ports: readonly number[], link: ExtensionLink): Promise<{ server: WebSocketServer; port: number }> {
+  for (const port of ports) {
+    const server = new WebSocketServer({
+      host: "127.0.0.1",
+      port,
+      verifyClient: ({ origin }: { origin?: string }) => origin?.startsWith("moz-extension://") ?? false,
+    });
+    server.on("connection", (ws) => link.accept(ws, port));
+    try {
+      await listening(server);
+      return { server, port };
+    } catch (error) {
+      const { code } = error as NodeJS.ErrnoException;
+      // Windows keeps some ports for itself and refuses them with EACCES: from a list, take the next one then too.
+      if (code !== "EADDRINUSE" && !(code === "EACCES" && ports.length > 1)) throw error;
+    }
+  }
+  throw new PortInUseError(`extension ${namePorts(ports, "and")} in use: another Daemon or program is listening there`);
+}
+
+function listening(server: WebSocketServer): Promise<void> {
   return new Promise((resolve, reject) => {
     server.once("listening", resolve);
-    server.once("error", (error: NodeJS.ErrnoException) =>
-      reject(
-        error.code === "EADDRINUSE"
-          ? new Error(`${what} is in use: another Daemon or program is listening there`)
-          : error,
-      ),
-    );
+    server.once("error", reject);
   });
 }

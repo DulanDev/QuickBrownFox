@@ -240,6 +240,12 @@ input.code {
   font-variant-numeric: tabular-nums;
 }
 
+/* The port: room for five digits. The way back to the default wraps below it. */
+input.port {
+  min-width: 10em;
+  font-variant-numeric: tabular-nums;
+}
+
 button {
   display: inline-flex;
   align-items: center;
@@ -294,6 +300,15 @@ button.primary:hover:not(:disabled) {
 .list li button {
   padding: 3px 9px;
 }
+/* A note under a row's text and buttons. */
+.list li:has(> p) {
+  flex-wrap: wrap;
+}
+.list li > p {
+  flex-basis: 100%;
+  order: 1;
+  margin: 0;
+}
 
 /* The audit log: newest first, scrolls in place. */
 .audit {
@@ -330,6 +345,10 @@ section.urgent .list li {
 section.urgent .list li > span {
   flex-basis: 100%;
   font-weight: 550;
+}
+/* What an answer adds, under the request and above its buttons. */
+section.urgent .list li > p {
+  order: 0;
 }
 
 /* Pairing sits under the connection state, in the same group. */

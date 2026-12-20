@@ -2,7 +2,9 @@
  * Tab primitives: agent tabs in each Session's agent tab group, navigation
  * that waits for the page to load, and reading a tab's URL and title.
  *
- * Every primitive asks the policy first and acts only on an `allow`.
+ * Every primitive asks the policy first and acts only on an `allow`. Closing
+ * leftover groups is no agent's call but the user's, from the popup, and has
+ * its own check: see `closeLeftovers`.
  */
 import {
   ErrorCodes,
@@ -12,6 +14,7 @@ import {
   type FindResult,
   type AmbiguousTargetData,
   type ActionResult,
+  type BlockedPopup,
   type CheckParams,
   type ClickParams,
   type DragParams,
@@ -60,7 +63,12 @@ import {
   type TabListResult,
   type TabParams,
   type TextParams,
-  type TextResult,
+  type TextPart,
+  isReadOffset,
+  type LinksParams,
+  type LinksResult,
+  type MarkdownParams,
+  type MarkdownResult,
   type ValueParams,
   type ValueResult,
   DEFAULT_DOWNLOAD_MS,
@@ -77,7 +85,8 @@ import {
   MAX_EVAL_WAIT_MS,
 } from "@quickbrownfox/protocol";
 import { fromPage, startDownload, untilFinished, watchNewDownloads } from "./downloads.ts";
-import type { Consent } from "./consent.ts";
+import type { AskedConsent, Consent } from "./consent.ts";
+import { NoConsentError } from "./consent-wait.ts";
 import {
   effectiveUrl,
   frameChain,
@@ -93,13 +102,22 @@ import {
 import type { ActionSpec } from "./snapshot/actions.ts";
 import type { FrameMatches, PageAnswer, PageEngine } from "./snapshot/content.ts";
 import { groupTitle } from "./group-title.ts";
+import { linksPart } from "./links.ts";
+import { markdownPart } from "./markdown.ts";
+import { capText, optionsPart, textPart } from "./parts.ts";
 import { captureWithinCap, planCapture, type Region } from "./screenshot.ts";
 import { decide, isAgentTab, siteOf, type Decision, type PolicyRequest, type PolicyState, type SessionFacts, type TabFacts } from "./policy.ts";
-import type { FrameAccess } from "./page-hooks.ts";
+import type { FrameAccess, HookedFrame } from "./page-hooks.ts";
+import { closeIfDownload, isOwnOrigin, isPopupEvent, loadAsLink, PopupWatch, type PopupOutcome, type Replaceable } from "./popups.ts";
+import { ReferrerHeaders, referrerFor, sendReferrer } from "./referrer.ts";
 import { ABORTED, onTabOpened, watchAction, type ActionWatch, type Observed, type OpenedTab } from "./side-effects.ts";
 
 /** The most page text one `page.text` call returns. */
 export const MAX_TEXT_CHARS = 20_000;
+/** The most characters of links one `page.links` call returns, each written on its line. */
+export const MAX_LINKS_CHARS = 20_000;
+/** The most Markdown one `page.markdown` call returns. */
+export const MAX_MARKDOWN_CHARS = 20_000;
 /** The most Snapshot text one `page.snapshot` call returns. */
 export const MAX_SNAPSHOT_CHARS = 20_000;
 /** The most matches one `page.find` call shows… */
@@ -133,17 +151,56 @@ type PolicyCheck =
   | { action: "download"; tab: browser.tabs.Tab; url: string }
   | { action: "read-frame" | "interact-frame"; tab: browser.tabs.Tab; frame: { url: string } };
 
+/** What the policy decided. A refusal for want of consent has the request it became, and the URL of the page it was about. */
+type Checked = Decision & { request?: { asked: AskedConsent; pageUrl: string } };
+
 /** What a target is used for: reading it needs Read consent, acting on it Interact consent and an agent tab. */
 type TargetUse = "read" | "interact";
+
+interface OpenAgentTabOptions {
+  /** The tab whose page asked for the new one, if one did: closing the new tab goes back to it. */
+  opener?: browser.tabs.Tab | undefined;
+  /** Gets the tab as soon as it is open, before it is in the group: that may still fail. */
+  onOpened?: (tab: browser.tabs.Tab) => void;
+}
+
+/** An agent tab group that no live Session owns, as the popup lists it. */
+export interface LeftoverGroup {
+  id: number;
+  /** The App whose Session left it. */
+  app: string;
+  /** What the tab strip calls the group. Only shown: a group is never recognized by it. */
+  title: string;
+  /** The tabs in it that agents opened: those Close closes. */
+  tabIds: number[];
+  /** The tabs the user put in it. Close moves them out of the group and leaves them open. */
+  keptTabIds: number[];
+}
+
+/** An agent tab group this extension made. */
+interface MadeGroup {
+  /** The App it was made for. */
+  app: string;
+  /**
+   * The tabs that agents, or pages in those tabs, opened in it, and that never left it since.
+   * Any other tab in the group is there because the user put it there, or opened it from such a tab.
+   */
+  opened: Set<number>;
+  /**
+   * The Session that had the group when the Daemon's link dropped. It may live on in the
+   * Daemon, so the group is no leftover until it is known to have ended.
+   */
+  maybeOwner?: string;
+}
 
 export class AgentTabs {
   /** Each live Session's agent tab group. Sessions live only as long as the Daemon's link. */
   private readonly groups = new Map<string, number>();
   /**
-   * Every agent tab group this extension made since it started, and the App it was made for.
-   * Only these are ever adopted: never a group the user made, whatever its title.
+   * Every agent tab group this extension made since it started.
+   * Only these are ever adopted, or closed as leftovers: never a group the user made, whatever its title.
    */
-  private readonly made = new Map<number, string>();
+  private readonly made = new Map<number, MadeGroup>();
   /**
    * Each live Session's agent tabs: every open tab that has been in its group.
    * One that has left the group was taken over by the user.
@@ -153,14 +210,52 @@ export class AgentTabs {
   private readonly popupTabIds = new Map<string, Set<number>>();
   /** Tabs a page opened from an agent tab, until they are in their group. */
   private readonly joining = new Map<number, Promise<void>>();
+  /** The ids of the Sessions that have ended: none of them gets another tab, even from a call still running. */
+  private readonly ended = new Set<string>();
   /** Settles when the agent tab being opened, if any, is in its group. */
   private opening: Promise<unknown> = Promise.resolve();
+  /** The windows each tab's page asks for because of the agent's last action in it. */
+  private readonly popups = new Map<number, PopupWatch>();
+  /** The tabs opened for each tab's links that name their window, by that name: the next such link reuses its tab. */
+  private readonly named = new Map<number, Map<string, number>>();
+  private readonly referrerHeaders = new ReferrerHeaders((tabId) => [...this.agentTabIds.values()].some((tabs) => tabs.has(tabId)));
+  /** The tab each goto uses, by the goto's params, from the moment it has one: known even once it has failed. */
+  private readonly gotoTabs = new WeakMap<NavigateParams, browser.tabs.Tab>();
+  /** The frame of each tab that the last action that moves focus was sent to. */
+  private readonly focusSentTo = new Map<number, number>();
 
-  constructor(private readonly consent: Consent) {
+  /**
+   * `hooksSettled` resolves once the page events that have arrived are handled.
+   * `leftoversChanged` is called when `leftovers` may give another answer.
+   */
+  constructor(
+    private readonly consent: Consent,
+    private readonly hooksSettled: () => Promise<void>,
+    private readonly leftoversChanged: () => void,
+  ) {
     onTabOpened((opened) => this.joinOpenerGroup(opened));
     browser.tabs.onRemoved.addListener((tabId) => {
       for (const tabs of [...this.agentTabIds.values(), ...this.popupTabIds.values()]) tabs.delete(tabId);
+      this.named.delete(tabId);
+      this.focusSentTo.delete(tabId);
+      this.forgetPopups(tabId);
+      for (const { opened } of this.made.values()) opened.delete(tabId);
+      if (this.made.size > 0) this.leftoversChanged();
     });
+    browser.tabs.onUpdated.addListener((tabId) => void this.forgetTakenOver(tabId), { properties: ["groupId"] });
+  }
+
+  /** A tab joined or left a group. One the user took out of an agent tab group is theirs, even if they put it back. */
+  private async forgetTakenOver(tabId: number): Promise<void> {
+    // Where the tab is now, not where the event says: a group that moves to another window leaves and joins again.
+    const tab = await getTab(tabId);
+    for (const [groupId, { opened }] of this.made) if (tab?.groupId !== groupId) opened.delete(tabId);
+    this.leftoversChanged();
+  }
+
+  /** A frame reports that Firefox blocked a window its page asked for: it counts only if an agent's action there set it off. */
+  popupBlocked(frame: HookedFrame, event: unknown): void {
+    if (isPopupEvent(event)) this.popups.get(frame.tabId)?.add(frame, event);
   }
 
   /**
@@ -179,12 +274,16 @@ export class AgentTabs {
         const groupId = sessionId === undefined ? undefined : this.groups.get(sessionId);
         const opened = await getTab(tabId);
         if (sessionId === undefined || groupId === undefined || opened === undefined) return;
+        const made = this.made.get(groupId);
+        // A tab opened from one that the user put in the group is the user's too.
+        const byAgent = made?.opened.has(sourceTabId) || this.popupTabIds.get(sessionId)?.has(sourceTabId);
         if ((await browser.windows.get(opened.windowId!)).type === "popup") {
           // Moving it to the group's window would end the popup, and with it the flow it is for.
           this.popupTabIds.set(sessionId, (this.popupTabIds.get(sessionId) ?? new Set()).add(tabId));
         } else {
           // Firefox moves the tab into the group's window, if it opened in another.
           await browser.tabs.group({ tabIds: [tabId], groupId });
+          if (byAgent) made?.opened.add(tabId);
         }
         this.agentTabIds.get(sessionId)?.add(tabId);
       });
@@ -210,22 +309,86 @@ export class AgentTabs {
    * Queued after any agent tab being opened, so that opening cannot claim the group again.
    */
   endSession(session: SessionRef): Promise<void> {
+    this.ended.add(session.id);
     const ended = this.opening.then(async () => {
+      for (const tabId of this.agentTabIds.get(session.id) ?? []) this.forgetPopups(tabId);
       this.groups.delete(session.id);
       this.agentTabIds.delete(session.id);
       this.popupTabIds.delete(session.id);
+      for (const made of this.made.values()) if (made.maybeOwner === session.id) delete made.maybeOwner;
+      this.leftoversChanged();
       await this.consent.endSession(session.id);
     });
     this.opening = ended;
     return ended;
   }
 
-  /** The Daemon's link dropped, and every Session with it. */
+  /** The Daemon's link dropped, and every Session with it, as far as this extension can tell. */
   endAllSessions(): void {
-    this.groups.clear();
-    this.agentTabIds.clear();
-    this.popupTabIds.clear();
+    for (const tabId of [...this.popups.keys()]) this.forgetPopups(tabId);
+    const forget = () => {
+      for (const [sessionId, groupId] of this.groups) {
+        const made = this.made.get(groupId);
+        if (made !== undefined) made.maybeOwner = sessionId;
+      }
+      this.groups.clear();
+      this.agentTabIds.clear();
+      this.popupTabIds.clear();
+      this.leftoversChanged();
+    };
+    forget();
+    // Again after any agent tab being opened, which may have claimed a group meanwhile.
+    this.opening = this.opening.then(forget);
     void this.consent.endAllSessions();
+  }
+
+  /** The groups that no live Session owns, of those this extension made since it started: never one the user made. */
+  async leftovers(): Promise<LeftoverGroup[]> {
+    const unowned = () => {
+      const owned = new Set(this.groups.values());
+      return [...this.made].filter(([id, { maybeOwner }]) => !owned.has(id) && maybeOwner === undefined);
+    };
+    // Mostly there is none, and the popup waits for this answer before it shows anything.
+    if (unowned().length === 0) return [];
+    const [open, groups] = await Promise.all([browser.tabs.query({}), browser.tabGroups.query({})]);
+    return unowned()
+      .map(([id, { app, opened }]) => {
+        const inGroup = open.filter((t) => t.groupId === id).map((t) => t.id!);
+        return {
+          id,
+          app,
+          title: groups.find((g) => g.id === id)?.title ?? "",
+          tabIds: inGroup.filter((tabId) => opened.has(tabId)),
+          keptTabIds: inGroup.filter((tabId) => !opened.has(tabId)),
+        };
+      })
+      .filter(({ tabIds }) => tabIds.length > 0);
+  }
+
+  /**
+   * The user closes these tabs, which the popup listed. Only those that are in
+   * a leftover group now: a Session may have adopted the group since. The tabs
+   * the user put in the group are moved out first, and stay open.
+   * Queued like opening an agent tab, so no Session adopts a group while it closes.
+   */
+  closeLeftovers(shown: number[]): Promise<void> {
+    const closed = this.opening.then(async () => {
+      for (const { id } of await this.leftovers()) {
+        // Looked up afresh for each group: the user may move a tab while another group closes.
+        const group = (await this.leftovers()).find((g) => g.id === id);
+        const closing = group?.tabIds.filter((tabId) => shown.includes(tabId)) ?? [];
+        if (group === undefined || closing.length === 0) continue;
+        try {
+          if (group.keptTabIds.length > 0) await browser.tabs.ungroup(group.keptTabIds);
+          await browser.tabs.remove(closing);
+        } catch (error) {
+          // As when the user closed one of the tabs just now. What is left stays in the list.
+          console.warn("QuickBrownFox could not close a leftover tab group", error);
+        }
+      }
+    });
+    this.opening = closed.catch(() => {});
+    return closed;
   }
 
   /** Whether any live Session has agent tabs. */
@@ -241,7 +404,7 @@ export class AgentTabs {
   /**
    * What the policy lets the Session that owns the tab do in one of its
    * frames, asking the user for nothing; undefined if the tab is no live
-   * Session's agent tab. For the page hooks, which see a frame by its URL.
+   * Session's agent tab. For when a frame is known only by its URL, as to the page hooks.
    */
   async frameAccess(tabId: number, frameId: number, url: string): Promise<FrameAccess | undefined> {
     const tab = await getTab(tabId);
@@ -260,18 +423,37 @@ export class AgentTabs {
     };
   }
 
-  async navigate({ session, tabId, url }: NavigateParams): Promise<TabInfo> {
+  async navigate(params: NavigateParams): Promise<TabInfo> {
+    const { session, tabId, url } = params;
     enforce(await this.check(session, { action: "navigate", url }));
     // Reuse the current tab only while it is still one of this Session's agent tabs: once the
     // user drags it out of the group, or the extension restarts, goto opens a new one.
     // Leaving a page is not acting on it, so an agent tab on a Blocked site is reused too.
     const existing = tabId === undefined ? undefined : await getTab(tabId);
     const reusable = existing && isAgentTab(await this.sessionFacts(session), tabFacts(existing));
-    const tab = reusable ? existing : await this.openAgentTab(session);
+    if (reusable) this.gotoTabs.set(params, existing);
+    const tab = reusable ? existing : await this.openAgentTab(session, { onOpened: (opened) => this.gotoTabs.set(params, opened) });
     // Ask again before loading: the user may have pressed Stop, or blocked the Site, meanwhile.
     enforce(await this.check(session, { action: "navigate", url }));
     await loadAfter(tab.id!, () => browser.tabs.update(tab.id!, { url }));
     return this.landedOn(session, tab.id!);
+  }
+
+  /**
+   * Whether a goto, ended or failed, was in a private window: by the tab it
+   * used or, if it failed before it had one, by where that tab would have been.
+   * Undefined if that is no window of the Session's: a tab opens in Firefox's current one.
+   */
+  async gotoIsPrivate(params: NavigateParams): Promise<boolean | undefined> {
+    // Stop fails a goto at once, while its tab may still be opening.
+    await this.opening;
+    const used = this.gotoTabs.get(params);
+    if (used !== undefined) return used.incognito;
+    const named = params.tabId === undefined ? undefined : await getTab(params.tabId);
+    if (named?.incognito) return true;
+    const groupId = (await this.liveGroup(params.session)) ?? (await this.adoptableGroup(params.session));
+    if (groupId === undefined) return undefined;
+    return (await browser.windows.get((await browser.tabGroups.get(groupId)).windowId)).incognito;
   }
 
   async history({ session, tabId, action }: HistoryParams): Promise<TabInfo> {
@@ -367,13 +549,42 @@ export class AgentTabs {
     await browser.tabs.remove(tabId);
   }
 
-  /** The visible text of the page or of one element, under Read consent for its Site, cut at MAX_TEXT_CHARS. */
-  async text({ session, tabId, target }: TextParams): Promise<TextResult> {
+  /** The visible text of the page or of one element, from `offset` on, under Read consent for its Site, cut at MAX_TEXT_CHARS. */
+  async text({ session, tabId, target, offset = 0 }: TextParams): Promise<TextPart> {
     if (target !== undefined) checkTarget(target);
+    checkOffset(offset);
     const text = answered(
       target === undefined ? await this.readPage(session, tabId, "text", target) : await this.readTarget(session, tabId, target, "read", askFrame(tabId, "text")),
     );
-    return capText(text, MAX_TEXT_CHARS);
+    return textPart(text, offset, MAX_TEXT_CHARS);
+  }
+
+  /**
+   * The links the page or one element shows, under Read consent for its Site,
+   * from the same frames as `text`: from the `offset`th on, cut at
+   * MAX_LINKS_CHARS, the secrets in URLs redacted.
+   */
+  async links({ session, tabId, target, offset = 0 }: LinksParams): Promise<LinksResult> {
+    if (target !== undefined) checkTarget(target);
+    checkOffset(offset);
+    const read = answered(
+      target === undefined ? await this.readPage(session, tabId, "links", target) : await this.readTarget(session, tabId, target, "read", askFrame(tabId, "links")),
+    );
+    return linksPart(read, offset, MAX_LINKS_CHARS);
+  }
+
+  /**
+   * One element as Markdown, or the page's main part, or else the whole page,
+   * under Read consent for its Site, from the same frames as `text`: from
+   * `offset` on, cut at MAX_MARKDOWN_CHARS.
+   */
+  async markdown({ session, tabId, target, offset = 0 }: MarkdownParams): Promise<MarkdownResult> {
+    if (target !== undefined) checkTarget(target);
+    checkOffset(offset);
+    const { text, ...about } = answered(
+      target === undefined ? await this.readPage(session, tabId, "markdown", target) : await this.readTarget(session, tabId, target, "read", askFrame(tabId, "markdown")),
+    );
+    return { ...markdownPart(text, offset, MAX_MARKDOWN_CHARS), ...about };
   }
 
   /**
@@ -449,12 +660,13 @@ export class AgentTabs {
     return { count: matched.found.reduce((sum, f) => sum + f.count, 0) };
   }
 
-  /** A form field's value, under Read consent for its Site, its text cut at MAX_VALUE_CHARS. */
-  async value({ session, tabId, target }: ValueParams): Promise<ValueResult> {
+  /** A form field's value, under Read consent for its Site, its text or chosen options from `offset` on, cut at MAX_VALUE_CHARS. */
+  async value({ session, tabId, target, offset = 0 }: ValueParams): Promise<ValueResult> {
     checkTarget(target);
+    checkOffset(offset);
     const value = answered(await this.readTarget(session, tabId, target, "read", askFrame(tabId, "value")));
-    if (value.kind === "text") return { kind: "text", ...capText(value.text, MAX_VALUE_CHARS) };
-    if (value.kind === "options") return capOptions(value.selected, MAX_VALUE_CHARS);
+    if (value.kind === "text") return { kind: "text", ...textPart(value.text, offset, MAX_VALUE_CHARS) };
+    if (value.kind === "options") return { kind: "options", ...optionsPart(value.selected, offset, MAX_VALUE_CHARS) };
     return value;
   }
 
@@ -577,9 +789,11 @@ export class AgentTabs {
    */
   async act({ session, tabId, target }: ClickParams, spec: ActionSpec): Promise<ActionResult> {
     checkTarget(target);
-    return this.withSideEffects(session, tabId, async (watch) => {
-      await this.onTarget(session, tabId, target, (frame, t) => {
-        watch();
+    return this.withSideEffects(session, tabId, spec.action !== "hover", async (watch) => {
+      await this.onTarget(session, tabId, target, async (frame, t) => {
+        // Neither of these moves focus.
+        if (spec.action !== "hover" && spec.action !== "upload") await this.leaveLastFrame(session, tabId, frame.frameId);
+        watch(frame.frameId);
         return runInFrame(tabId, frame.frameId, frame.url, "act", { ...spec, target: t });
       });
     });
@@ -593,7 +807,7 @@ export class AgentTabs {
   async drag({ session, tabId, target, to }: DragParams): Promise<ActionResult> {
     checkTarget(target);
     checkTarget(to);
-    return this.withSideEffects(session, tabId, async (watch) => {
+    return this.withSideEffects(session, tabId, true, async (watch) => {
       const started = Date.now();
       const { answer, waitedMs } = await this.untilActionable(async (): Promise<PageAnswer<true>> => {
         const dragged = await this.readTarget(session, tabId, target, "interact", async (frame, source): Promise<PageAnswer<true> | undefined> => {
@@ -607,7 +821,7 @@ export class AgentTabs {
           }
           // Ask again right before acting, as `onTarget` does.
           enforce(await this.check(session, { action: "interact", tab: await requireTab(tabId) }));
-          watch();
+          watch(frame.frameId);
           const acted = await runInFrame(tabId, frame.frameId, frame.url, "drag", { target: source, to: found.ok.target });
           if (acted === undefined && frame.frameId !== 0) throw frameSilent(describeTarget(target));
           return acted;
@@ -648,6 +862,33 @@ export class AgentTabs {
   }
 
   /**
+   * An action that moves focus is about to be sent to this frame of the tab.
+   * If the last one went to another frame, that frame's page is told that it
+   * loses focus, as a field in it may be checked or saved then. It is told
+   * before the action, as a click may count on it, so even if the action then
+   * fails. As that takes a moment, asks again whether the Session may act.
+   */
+  private async leaveLastFrame(session: SessionRef, tabId: number, frameId: number): Promise<void> {
+    const last = this.focusSentTo.get(tabId);
+    this.focusSentTo.set(tabId, frameId);
+    if (last === undefined || last === frameId) return;
+    const frames = await allFrames(tabId);
+    const url = frames.get(last)?.url;
+    if (url !== undefined && (await this.mayInteract(tabId, last, frames))) await runInFrame(tabId, last, url, "leaveFocus", undefined);
+    const tab = await requireTab(tabId);
+    enforce(await this.check(session, { action: "interact", tab }));
+    if (frameId !== 0) await this.enforceFrameChain(session, tab, frameChain(frames, frameId) ?? [], "interact");
+  }
+
+  /** Whether the Session that owns the tab may act in the frame, and so in every frame it sits in. Asks the user for nothing. */
+  private async mayInteract(tabId: number, frameId: number, frames: Map<number, FrameFacts>): Promise<boolean> {
+    const urls = frameId === 0 ? [frames.get(0)?.url ?? ""] : frameChain(frames, frameId);
+    if (urls === undefined) return false;
+    const access = await Promise.all(urls.map((url) => this.frameAccess(tabId, frameId, url)));
+    return access.every((frame) => frame?.interact === true);
+  }
+
+  /**
    * Scrolls the page, or inside what the target names, up or down; or brings
    * the target into view. Scrolling acts on the page: only in the Session's
    * agent tabs, under Interact consent, as `act`. It sets off no navigation to wait for.
@@ -675,7 +916,7 @@ export class AgentTabs {
    * until the page's visible text holds some text, or until a target names a
    * visible element, looking again every little while, and fails with
    * TIMEOUT after its limit. Each look asks the policy afresh, so a revoked
-   * consent ends the wait at once; so does Stop. Frames count, each under its
+   * consent ends the looking at once, and the user is asked; Stop ends it too. Frames count, each under its
    * own Site's Read consent, as for `find`.
    */
   async wait(params: WaitParams): Promise<WaitResult> {
@@ -799,13 +1040,14 @@ export class AgentTabs {
     }
     if (params.target !== undefined) return this.act({ ...params, target: params.target }, { action: "press", key: params.key });
     const { session, tabId, key } = params;
-    return this.withSideEffects(session, tabId, async (watch) => {
+    return this.withSideEffects(session, tabId, true, async (watch) => {
       const tab = await requireTab(tabId);
       enforce(await this.check(session, { action: "interact", tab }));
-      watch();
+      watch(0);
       const answer = await runInFrame(tabId, 0, tab.url ?? "", "pressFocused", key);
       if (answer === undefined) throw pageChanged();
       answered(answer);
+      this.focusSentTo.set(tabId, 0);
     });
   }
 
@@ -836,24 +1078,34 @@ export class AgentTabs {
     // Firefox does not say which tab a download came from: watching starts right before the click, so a
     // download the user starts meanwhile is unlikely to be taken for the click's.
     let watch: ReturnType<typeof watchNewDownloads> | undefined;
+    const { target } = params;
+    // A link to a file may ask for a new tab, which closes once the download starts.
+    const { popups } = await this.watchPopups(session, tabId, true);
     try {
-      await this.onTarget(session, tabId, params.target, (frame, t) => {
+      await this.onTarget(session, tabId, target, async (frame, t) => {
+        await this.leaveLastFrame(session, tabId, frame.frameId);
+        popups.actsIn(frame.frameId);
         clickedIn.push(frame.url);
         watch ??= watchNewDownloads((item) => clickedIn.some((url) => fromPage(item, { url, incognito: page.incognito })));
         return runInFrame(tabId, frame.frameId, frame.url, "act", { action: "click", target: t });
       });
+      popups.acted();
       const deadline = Date.now() + timeoutMs;
       const startMs = Math.min(DOWNLOAD_START_MS, timeoutMs);
       const item = await watch?.next(startMs);
       if (item === undefined) {
+        const blocked = (await popups.newOutcomes()).some((p) => "blocked" in p && p.blocked.refused === undefined);
         throw new RpcError(
           ErrorCodes.timeout,
-          `clicked ${describeTarget(params.target)}, but it started no download within ${(startMs / 1000).toLocaleString("en-US", { maximumFractionDigits: 1 })} s. ` +
-            "Run `snapshot` to see what the click did: a link to a page opens the page instead.",
+          `clicked ${describeTarget(target)}, but it started no download within ${(startMs / 1000).toLocaleString("en-US", { maximumFractionDigits: 1 })} s. ` +
+            (blocked
+              ? "Firefox's popup blocker stopped a new window the page asked for. Ask the user to allow pop-ups for this site in Firefox, in the bar it shows in this tab, then try again."
+              : "Run `snapshot` to see what the click did: a link to a page opens the page instead."),
         );
       }
       return await untilFinished(item.id, deadline, stopped);
     } finally {
+      popups.stop();
       watch?.stop();
     }
   }
@@ -868,7 +1120,7 @@ export class AgentTabs {
    * Asks with `attempt` until its answer is not a failure that time may cure:
    * the element hidden, disabled or covered, or nothing matching yet. Gives up
    * with the last answer after ACTIONABLE_WAIT_MS. Each attempt checks the
-   * policy afresh, so Stop or a revoked consent ends the wait at once.
+   * policy afresh, so Stop or a revoked consent ends these tries at once.
    */
   private async untilActionable<T>(attempt: () => Promise<PageAnswer<T>>): Promise<{ answer: PageAnswer<T>; waitedMs: number }> {
     const started = Date.now();
@@ -884,19 +1136,85 @@ export class AgentTabs {
   /**
    * Runs an action on the tab's page, and reports what it set off: a
    * navigation, which it waits for (see `watchAction`), and tabs the page
-   * opened. `act` calls `watch` right before it acts, so that nothing
-   * before the action counts as its doing.
+   * opened, or asked for (see `PopupWatch`). `act` calls `watch` right before
+   * it acts, with the frame it acts in, so that nothing before the action
+   * counts as its doing. `mayOpen` is whether such an action lets a page open a window.
    */
-  private async withSideEffects(session: SessionRef, tabId: number, act: (watch: () => void) => Promise<unknown>): Promise<ActionResult> {
+  private async withSideEffects(
+    session: SessionRef,
+    tabId: number,
+    mayOpen: boolean,
+    act: (watch: (frameId: number) => void) => Promise<unknown>,
+  ): Promise<ActionResult> {
+    const { popups, late } = await this.watchPopups(session, tabId, mayOpen);
     let watching: ActionWatch | undefined;
     try {
-      await act(() => (watching ??= watchAction(tabId)));
+      await act((frameId) => {
+        watching ??= watchAction(tabId);
+        popups.actsIn(frameId);
+      });
     } catch (error) {
       watching?.cancel();
+      popups.stop();
       throw error;
     }
+    popups.acted();
     if (watching === undefined) return { opened: [] };
-    return this.describeObserved(session, tabId, await watching.settle());
+    const observed = await watching.settle();
+    await this.hooksSettled();
+    return this.describeObserved(session, tabId, observed, [...late, ...(await popups.newOutcomes())]);
+  }
+
+  /**
+   * Starts watching for the windows that an action about to be done in the
+   * tab makes its page ask for. `late` are those blocked after the last action's
+   * step had ended, which no step has told of yet.
+   */
+  private async watchPopups(session: SessionRef, tabId: number, mayOpen: boolean): Promise<{ popups: PopupWatch; late: PopupOutcome[] }> {
+    const last = this.popups.get(tabId);
+    last?.stop();
+    const popups = new PopupWatch(tabId, mayOpen, (popup) => this.openInstead(session, popup));
+    this.popups.set(tabId, popups);
+    const late = ((await last?.newOutcomes()) ?? []).flatMap((p) => ("blocked" in p ? [{ blocked: { ...p.blocked, late: true as const } }] : []));
+    return { popups, late };
+  }
+
+  private forgetPopups(tabId: number): void {
+    this.popups.get(tabId)?.stop();
+    this.popups.delete(tabId);
+  }
+
+  /**
+   * Opens an agent tab in place of a window that Firefox blocked, as `goto`
+   * does, under the same policy. A link that names its window gets the tab
+   * opened for that name before, while it is still the Session's. The new page has no
+   * `window.opener`: no extension can give it one.
+   */
+  private async openInstead(session: SessionRef, { url, name, referrerPolicy, frame }: Replaceable): Promise<PopupOutcome> {
+    enforce(await this.check(session, { action: "navigate", url }));
+    const names = this.named.get(frame.tabId) ?? new Map<string, number>();
+    const known = names.has(name) ? await getTab(names.get(name)!) : undefined;
+    const held = known !== undefined && isAgentTab(await this.sessionFacts(session), tabFacts(known)) ? known : undefined;
+    // Another origin's page loads only from a blank tab (see `loadAsLink`): a new one takes the place of the old.
+    const reused = held !== undefined && isOwnOrigin(frame.url, url) ? held : undefined;
+    const tab = reused ?? (await this.openAgentTab(session, { opener: await getTab(frame.tabId) }));
+    if (held !== undefined && reused === undefined) await browser.tabs.remove(held.id!).catch(() => {});
+    if (name !== "" && name.toLowerCase() !== "_blank") this.named.set(frame.tabId, names.set(name, tab.id!));
+    // Ask again before loading: the user may have pressed Stop, or blocked the Site, meanwhile.
+    const decision = await this.check(session, { action: "navigate", url });
+    if (!decision.allow) {
+      if (reused === undefined) await browser.tabs.remove(tab.id!).catch(() => {});
+      enforce(decision);
+    }
+    const header = this.referrerHeaders.of(frame.tabId, frame.url);
+    const referrer = referrerFor(frame.url, url, {
+      ...(referrerPolicy !== undefined ? { markup: referrerPolicy } : {}),
+      ...(header !== undefined ? { header } : {}),
+    });
+    if (referrer !== undefined) sendReferrer(tab.id!, url, referrer);
+    if (reused === undefined) closeIfDownload(tab.id!);
+    await loadAsLink(tab.id!, frame.url, url);
+    return { opened: { sourceTabId: frame.tabId, tabId: tab.id!, url } };
   }
 
   /**
@@ -904,7 +1222,7 @@ export class AgentTabs {
    * the new page's URL unless its Site is blocked, and each opened tab as
    * `tab list` would show it. Asks the user for nothing.
    */
-  private async describeObserved(session: SessionRef, tabId: number, observed: Observed): Promise<ActionResult> {
+  private async describeObserved(session: SessionRef, tabId: number, observed: Observed, popups: PopupOutcome[]): Promise<ActionResult> {
     // Opened tabs first join their group, so that they show as agent tabs.
     await Promise.all(observed.opened.map(({ tabId: openedId }) => this.joining.get(openedId)));
     const state = await this.consent.state();
@@ -918,14 +1236,23 @@ export class AgentTabs {
       result.navigation = decision.allow ? navigation : { state: "hidden", ...(decision.site !== undefined ? { site: decision.site } : {}) };
     }
     const frontWindow = (await browser.windows.getLastFocused()).id;
-    for (const { tabId: openedId, url } of observed.opened) {
+    for (const { tabId: openedId, url } of [...observed.opened, ...popups.flatMap((p) => ("opened" in p ? [p.opened] : []))]) {
       const opened = await getTab(openedId);
       if (opened === undefined) continue;
       // Until it commits, a new tab shows about:blank: the page it set out for is what it is about.
       const listed = listedTab(state, sessionFacts, opened.url === "about:blank" ? { ...opened, url } : opened, frontWindow);
       if (listed !== undefined) result.opened.push(listed);
     }
+    const blocked = popups.flatMap((p) => ("blocked" in p ? [this.shownPopup(state, p.blocked)] : []));
+    if (blocked.length > 0) result.blockedPopups = blocked;
     return result;
+  }
+
+  /** A blocked window as the agent may know it: without its URL if the policy would not let the agent open that. */
+  private shownPopup(state: PolicyState, { url, ...popup }: BlockedPopup): BlockedPopup {
+    if (url === undefined) return popup;
+    const decision = decide(state, { action: "navigate", url });
+    return decision.allow ? { ...popup, url } : { ...popup, refused: decision.message };
   }
 
   /**
@@ -1093,9 +1420,10 @@ export class AgentTabs {
 
   /**
    * Ask the policy, from the current consent and the Session's agent tab group.
-   * A refusal for want of consent is shown to the user as a request.
+   * A refusal for want of consent is shown to the user as a request, which the
+   * step may wait on (see `waitingForConsent`) if the refusal fails it.
    */
-  private async check(session: SessionRef, request: PolicyCheck, evalOn?: boolean): Promise<Decision> {
+  private async check(session: SessionRef, request: PolicyCheck, evalOn?: boolean): Promise<Checked> {
     const facts = await this.sessionFacts(session);
     const tab = "tab" in request ? tabFacts(request.tab) : undefined;
     // A tab the user dragged into the group is an agent tab too: once it leaves, it was taken over.
@@ -1105,7 +1433,8 @@ export class AgentTabs {
     const decision = decide(state, "tab" in request ? ({ ...request, session: facts, tab } as PolicyRequest) : request);
     // Only a Site the user could allow becomes a request: never a Blocked one.
     if (!decision.allow && decision.code === ErrorCodes.noConsent && decision.site !== undefined) {
-      await this.consent.request(decision.site, decision.level ?? "read", session);
+      const asked = await this.consent.request(decision.site, decision.level ?? "read", session);
+      if (asked !== undefined) return { ...decision, request: { asked, pageUrl: tab?.url ?? "" } };
     }
     return decision;
   }
@@ -1137,7 +1466,7 @@ export class AgentTabs {
    */
   private async adoptableGroup(session: SessionRef): Promise<number | undefined> {
     const owned = new Set(this.groups.values());
-    for (const [groupId, app] of this.made) {
+    for (const [groupId, { app }] of this.made) {
       if (app !== session.app || owned.has(groupId)) continue;
       try {
         await browser.tabGroups.get(groupId);
@@ -1155,33 +1484,49 @@ export class AgentTabs {
    * One at a time: two Sessions of one App must not both take the same group title,
    * and two calls of one Session must not each make a group.
    */
-  private openAgentTab(session: SessionRef): Promise<browser.tabs.Tab> {
-    const opened = this.opening.then(() => this.openAgentTabNow(session));
+  private openAgentTab(session: SessionRef, options: OpenAgentTabOptions = {}): Promise<browser.tabs.Tab> {
+    const opened = this.opening.then(() => this.openAgentTabNow(session, options));
     this.opening = opened.catch(() => {});
     return opened;
   }
 
-  private async openAgentTabNow(session: SessionRef): Promise<browser.tabs.Tab> {
+  private async openAgentTabNow(session: SessionRef, { opener, onOpened }: OpenAgentTabOptions): Promise<browser.tabs.Tab> {
+    // Its group would count as a live Session's for good.
+    if (this.ended.has(session.id)) throw new RpcError(ErrorCodes.refused, "this Session has ended.");
+    // A page may ask for a window after the step: by now the Session may have ended, or the user taken the tab.
+    if (opener !== undefined && this.openerSession(await getTab(opener.id!)) !== session.id) {
+      throw new RpcError(ErrorCodes.notAgentTab, "the tab that asked for it is no longer this Session's agent tab.");
+    }
     let groupId = await this.liveGroup(session);
     if (groupId === undefined) {
       groupId = await this.adoptableGroup(session);
       if (groupId !== undefined) {
         this.groups.set(session.id, groupId);
+        delete this.made.get(groupId)?.maybeOwner;
         // The adopted group's tabs are the Session's agent tabs now.
         const inGroup = (await browser.tabs.query({})).filter((t) => t.groupId === groupId).map((t) => t.id!);
         this.agentTabIds.set(session.id, new Set([...(this.agentTabIds.get(session.id) ?? []), ...inGroup]));
+        this.leftoversChanged();
       }
     }
     const windowId = groupId === undefined ? undefined : (await browser.tabGroups.get(groupId)).windowId;
-    const tab = await browser.tabs.create({ url: "about:blank", active: false, ...(windowId ? { windowId } : {}) });
+    const tab = await browser.tabs.create({
+      url: "about:blank",
+      active: false,
+      ...(windowId ? { windowId } : {}),
+      // Firefox takes an opener only from the same window: not a popup window's tab.
+      ...(opener?.id !== undefined && opener.windowId === windowId ? { openerTabId: opener.id } : {}),
+    });
+    onOpened?.(tab);
     if (groupId !== undefined) {
       await browser.tabs.group({ tabIds: [tab.id!], groupId });
+      this.made.get(groupId)?.opened.add(tab.id!);
     } else {
       const created = await browser.tabs.group({ tabIds: [tab.id!], createProperties: { windowId: tab.windowId } });
       const titles = (await browser.tabGroups.query({})).map((g) => g.title ?? "");
       await browser.tabGroups.update(created, { title: groupTitle(session.app, titles) });
       this.groups.set(session.id, created);
-      this.made.set(created, session.app);
+      this.made.set(created, { app: session.app, opened: new Set([tab.id!]) });
     }
     const tabs = this.agentTabIds.get(session.id) ?? new Set<number>();
     this.agentTabIds.set(session.id, tabs.add(tab.id!));
@@ -1240,7 +1585,7 @@ function answered<T>(answer: PageAnswer<T>, waitedMs = ACTIONABLE_WAIT_MS): T {
     case "no-match":
       throw new RpcError(ErrorCodes.noMatch, `nothing matches ${target}. Run \`snapshot\` to see the elements on the page.`);
     case "bad-selector":
-      throw new RpcError(ErrorCodes.badTarget, `Firefox rejects ${target} as a CSS selector. Run \`help targets\` for the ways to name an element.`);
+      throw new RpcError(ErrorCodes.badTarget, `can't use ${target} as a CSS selector. Run \`help targets\` for the ways to name an element.`);
     case "several": {
       const left = answer.count - answer.matches.length;
       const lines = [
@@ -1374,8 +1719,10 @@ function listedTab(state: PolicyState, session: SessionFacts, tab: browser.tabs.
   return decision.site === undefined ? undefined : { kind: "site", tabId: tab.id!, site: decision.site };
 }
 
-function enforce(decision: Decision): void {
-  if (!decision.allow) throw new RpcError(decision.code, decision.message);
+function enforce(decision: Checked): void {
+  if (decision.allow) return;
+  const { request } = decision;
+  throw request ? new NoConsentError(decision.message, request.asked, request.pageUrl) : new RpcError(decision.code, decision.message);
 }
 
 function tabFacts(tab: browser.tabs.Tab): TabFacts {
@@ -1405,36 +1752,14 @@ async function readTabInfo(tabId: number): Promise<TabInfo> {
   return { tabId, url: tab.url ?? "", title: tab.title ?? "" };
 }
 
-/** A select's chosen options, as many as fit in `max` characters, and how many were left out. */
-function capOptions(selected: string[], max: number): ValueResult {
-  const kept: string[] = [];
-  let length = 0;
-  for (const option of selected) {
-    length += option.length + 1;
-    if (length > max) break;
-    kept.push(option);
-  }
-  return { kind: "options", selected: kept, cut: selected.length - kept.length };
-}
-
 /** Refuses a target that is not well formed, before the page is asked. */
 function checkTarget(target: unknown): void {
   if (!isTarget(target)) throw new RpcError(ErrorCodes.refused, "the target is not well formed. Run `help targets` for the ways to name an element.");
 }
 
-/** `text`, cut at `max` characters if longer, and how much was cut. */
-function capText(text: string, max: number): TextResult {
-  const kept = text.length > max ? cutText(text, max) : text;
-  return { text: kept, cut: text.length - kept.length };
-}
-
-/** The start of `text`, ending at a line break if one is near, and never inside a surrogate pair. */
-function cutText(text: string, max: number): string {
-  let end = max;
-  const lineEnd = text.lastIndexOf("\n", max);
-  if (lineEnd > max / 2) end = lineEnd;
-  if (/[\uD800-\uDBFF]/.test(text[end - 1] ?? "")) end--;
-  return text.slice(0, end);
+/** Refuses an offset that is not a whole number, 0 or more. */
+function checkOffset(offset: unknown): void {
+  if (!isReadOffset(offset)) throw new RpcError(ErrorCodes.refused, "the offset is not a whole number, 0 or more.");
 }
 
 /** The frame that holds what a target names, as `readTarget` found it. */
@@ -1455,7 +1780,7 @@ interface LocatorMatches {
 }
 
 /** `readTarget`'s `ask` for a page-engine method that takes the target alone. */
-function askFrame<M extends "text" | "value" | "count" | "shows">(tabId: number, method: M) {
+function askFrame<M extends "text" | "links" | "markdown" | "value" | "count" | "shows">(tabId: number, method: M) {
   return (frame: TargetFrame, target: Target) => runInFrame(tabId, frame.frameId, frame.url, method, target as Parameters<PageEngine[M]>[0]);
 }
 

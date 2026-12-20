@@ -10,10 +10,11 @@
  * walked where the page renders them, and slotted content in its slot (see
  * `rendered.ts`).
  */
-import { computeAccessibleName, getRole, isDisabled } from "dom-accessibility-api";
+import { getRole, isDisabled } from "dom-accessibility-api";
+import { accessibleName } from "./name.ts";
 import type { OutlineChild, OutlineNode } from "./outline.ts";
 import { flowsInline, renderedChildren, renderedElements, renderedParent } from "./rendered.ts";
-import { secretField } from "./value.ts";
+import { innerTextOf, secretField } from "./secret.ts";
 
 /** Roles of elements an agent can act on: each gets a Ref. */
 const INTERACTIVE_ROLES = new Set([
@@ -132,7 +133,7 @@ function roleOf(element: Element): string | undefined {
   if (element.localName === "legend") return undefined;
   let role = getRole(element) ?? fallbackRole(element);
   // A form or a section is a landmark only when it has a name.
-  if ((role === "form" || role === "region") && computeAccessibleName(element) === "") role = null;
+  if ((role === "form" || role === "region") && accessibleName(element) === "") role = null;
   if (role === null || TRANSPARENT_ROLES.has(role)) {
     // Something the page made focusable or draggable is something an agent can act on.
     const focusable = element.hasAttribute("tabindex") && (element as HTMLElement).tabIndex >= 0;
@@ -190,7 +191,8 @@ function nodeFor(element: Element, role: string): OutlineNode {
  * `<div title="upvote">`).
  */
 function nameOf(element: Element, role: string): string {
-  const name = computeAccessibleName(element).replace(/\s+/g, " ").trim();
+  // Firefox gives an image map's area no box of its own, which would read as hidden, so as nameless.
+  const name = accessibleName(element, { hidden: element instanceof HTMLAreaElement });
   if (name !== "") return name;
   if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
     return (element.getAttribute("placeholder") ?? "").replace(/\s+/g, " ").trim();
@@ -248,7 +250,7 @@ function valueOf(element: Element): string | undefined {
     return chosen.length === 0 ? undefined : chosen.join(", ");
   }
   if (element instanceof HTMLElement && element.isContentEditable) {
-    const text = element.innerText.trim();
+    const text = innerTextOf(element).trim();
     return text === "" ? undefined : text;
   }
   const now = element.getAttribute("aria-valuenow") ?? undefined;

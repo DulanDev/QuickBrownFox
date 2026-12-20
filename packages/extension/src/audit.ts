@@ -12,6 +12,7 @@ import {
   ExtensionMethods,
   RpcError,
   describeTarget as writeTarget,
+  isReadOffset,
   isSnapshotDepth,
   isRequestFilter,
   isTarget,
@@ -19,8 +20,10 @@ import {
   parseKey,
   redact,
   type ErrorCode,
+  type NavigateParams,
   type RpcHandler,
   type SessionRef,
+  type TabListParams,
 } from "@quickbrownfox/protocol";
 import type { AuditEntry, AuditView } from "./audit-view.ts";
 import { siteOf } from "./policy.ts";
@@ -67,9 +70,15 @@ export function describeCall(method: string, params: unknown, result?: unknown):
     case ExtensionMethods.tabInfo:
       return p.what === "url" || p.what === "title" ? `get ${p.what}` : "get url and title";
     case ExtensionMethods.text:
-      return p.target === undefined ? "get text" : `get text ${describeTarget(p.target)}`;
+      return (p.target === undefined ? "get text" : `get text ${describeTarget(p.target)}`) + describeOffset(p.offset);
+    case ExtensionMethods.links:
+      // Never the URLs: only whose links were read.
+      return (p.target === undefined ? "get links" : `get links ${describeTarget(p.target)}`) + describeOffset(p.offset);
+    case ExtensionMethods.markdown:
+      // Never the text: only whose it is, and from where on.
+      return (p.target === undefined ? "get markdown" : `get markdown ${describeTarget(p.target)}`) + describeOffset(p.offset);
     case ExtensionMethods.value:
-      return `get value ${describeTarget(p.target)}`;
+      return `get value ${describeTarget(p.target)}${describeOffset(p.offset)}`;
     case ExtensionMethods.count:
       return `get count ${describeTarget(p.target)}`;
     case ExtensionMethods.snapshot: {
@@ -147,6 +156,11 @@ export function describeCall(method: string, params: unknown, result?: unknown):
     default:
       return method;
   }
+}
+
+/** Where a read started, as its flag, or nothing if at the start. */
+function describeOffset(offset: unknown): string {
+  return isReadOffset(offset) ? ` --offset ${offset}` : "";
 }
 
 /**
@@ -262,49 +276,104 @@ function cap(text: string): string {
 
 const STORAGE_KEY = "auditLog";
 
-/** The log, kept in the extension's local storage, oldest entry first. */
+/**
+ * The log, oldest entry first. It is kept in the extension's local storage,
+ * except the entries of calls in private windows: Firefox's add-on policies
+ * forbid storing those, so they stay in memory until the extension stops.
+ */
 export class AuditLog {
+  /** The entries storage keeps. */
   private entries: AuditEntry[] = [];
+  /** The entries of calls in private windows. In a list of their own, so that no save can write them. */
+  private privateEntries: AuditEntry[] = [];
   private readonly loaded: Promise<void>;
   /** A save is waiting to run: later entries join it rather than queue their own. */
   private saveQueued = false;
   private saving: Promise<void> = Promise.resolve();
+  /** The calls still running, by their params. */
+  private readonly running = new WeakMap<object, AuditedCall>();
 
-  constructor(private readonly onChange: () => void) {
+  constructor(
+    private readonly onChange: () => void,
+    /** Whether a goto that ended or failed was in a private window; undefined if it goes by Firefox's current one. */
+    private readonly gotoIsPrivate: (params: NavigateParams) => Promise<boolean | undefined>,
+  ) {
     this.loaded = this.load();
   }
 
   /** `handler`, with each of its calls recorded. */
   audited(method: string, handler: RpcHandler): RpcHandler {
     return async (params: { session?: SessionRef; url?: unknown; tabId?: unknown }) => {
+      const time = Date.now();
+      // As the call arrives: the tab may be on another page, or gone, by the end.
+      const tab = await tabOfCall(params);
       const call: AuditedCall = {
-        time: Date.now(),
+        time,
         // A call without a Session fails in its handler, and is still logged.
         session: isSessionRef(params?.session) ? params.session : { id: "?", app: "?" },
         method,
         params,
-        site: await siteOfCall(params),
+        site: siteOfCall(params, tab),
       };
+      if (typeof params === "object" && params !== null) this.running.set(params, call);
       try {
         const result = await handler(params);
-        this.add(entryFor(call, undefined, result));
+        this.add(entryFor(call, undefined, result), this.mayBePrivate(call, tab));
         return result;
       } catch (error) {
-        this.add(entryFor(call, error));
+        this.add(entryFor(call, error), this.mayBePrivate(call, tab));
         throw error;
       }
     };
   }
 
+  /**
+   * A call that waited for the user's consent is about to run again. Its page
+   * may be on another Site by now: the entry names the Site it runs on.
+   */
+  async runsAgain(params: unknown): Promise<void> {
+    const call = this.running.get(params as object);
+    const tab = await tabOfCall(params as { tabId?: unknown });
+    if (call !== undefined && tab !== undefined) call.site = siteOfCall(params as { url?: unknown }, tab);
+  }
+
+  /**
+   * Whether a call that has ended was in a private window, or may have been.
+   * `tab` is the one it named, as it arrived: a goto may have used another.
+   */
+  private async mayBePrivate({ method, params }: AuditedCall, tab: browser.tabs.Tab | undefined): Promise<boolean> {
+    try {
+      // Without the user's leave to run in private windows, the extension can't reach one.
+      if (!(await browser.extension.isAllowedIncognitoAccess())) return false;
+      if (method === ExtensionMethods.navigate) {
+        return (await this.gotoIsPrivate(params as NavigateParams)) ?? (await currentWindowMayBePrivate());
+      }
+      // A list of every tab is about no window, and its entry names no tab.
+      if (method === ExtensionMethods.tabList && (params as TabListParams).tabId === undefined) return false;
+      return tab?.incognito !== false;
+    } catch {
+      return true;
+    }
+  }
+
   /** The newest `limit` entries, newest first, and how many the log holds. */
   async latest(limit: number): Promise<AuditView> {
     await this.loaded;
-    this.entries = trim(this.entries, Date.now());
-    return { entries: this.entries.slice(-limit).reverse(), total: this.entries.length };
+    const now = Date.now();
+    this.entries = trim(this.entries, now);
+    this.privateEntries = trim(this.privateEntries, now);
+    const all = trim([...this.entries, ...this.privateEntries].sort((a, b) => a.time - b.time), now);
+    return { entries: all.slice(-limit).reverse(), total: all.length };
   }
 
-  private add(entry: AuditEntry): void {
-    void this.loaded.then(() => {
+  /** Add the entry, once it is known whether its call was in a private window. */
+  private add(entry: AuditEntry, mayBePrivate: Promise<boolean>): void {
+    void Promise.all([mayBePrivate, this.loaded]).then(([isPrivate]) => {
+      if (isPrivate) {
+        this.privateEntries = trim(insert(this.privateEntries, entry), Date.now());
+        this.onChange();
+        return;
+      }
       this.entries = trim(insert(this.entries, entry), Date.now());
       this.save();
     });
@@ -337,16 +406,27 @@ export class AuditLog {
   }
 }
 
-/** The Site a call is about: its URL's, or its tab's page's, as the call arrives. */
-async function siteOfCall(params: { url?: unknown; tabId?: unknown } | undefined): Promise<string | undefined> {
-  if (typeof params?.url === "string") return siteOf(params.url);
+/** The tab a call names; undefined if it names none, or the tab is gone. */
+async function tabOfCall(params: { tabId?: unknown } | undefined): Promise<browser.tabs.Tab | undefined> {
   if (typeof params?.tabId !== "number") return undefined;
   try {
-    const tab = await browser.tabs.get(params.tabId);
-    return tab.url === undefined ? undefined : siteOf(tab.url);
+    return await browser.tabs.get(params.tabId);
   } catch {
     return undefined;
   }
+}
+
+/** Whether a tab opened now, in no window by name, may open in a private one. */
+async function currentWindowMayBePrivate(): Promise<boolean> {
+  const current = await browser.windows.getLastFocused();
+  // With a popup window in front, it would open in a window behind it, which may be private.
+  return current.incognito || current.type !== "normal";
+}
+
+/** The Site a call is about: its URL's, or its tab's page's. */
+function siteOfCall(params: { url?: unknown } | undefined, tab: browser.tabs.Tab | undefined): string | undefined {
+  if (typeof params?.url === "string") return siteOf(params.url);
+  return tab?.url === undefined ? undefined : siteOf(tab.url);
 }
 
 function isSessionRef(value: unknown): value is SessionRef {

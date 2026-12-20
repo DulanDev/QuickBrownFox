@@ -1,12 +1,13 @@
-/** The popup's small building blocks. Icons are decoration: every control is named by its text or label. */
-import { useState, type ReactNode } from "react";
+/** The small building blocks of the popup and the welcome page. Icons are decoration: every control is named by its text or label. */
+import { useEffect, useState, type ReactNode } from "react";
+import type { LinkStatus } from "../daemon-link.ts";
 import { CircleCheck, CircleDashed, TriangleAlert, type LucideIcon } from "lucide-react";
 
 /** The first characters of a Session's id ("s-" and 6 hex digits): enough to tell one App's Sessions apart. */
 export const shortSession = (id: string) => id.slice(0, 8);
 
-/** A section of the popup, named by its heading. */
-export function Section({ id, title, urgent, children }: { id: string; title: string; urgent?: boolean; children: ReactNode }) {
+/** A section of the page, named by its heading. */
+export function Section({ id, title, urgent, children }: { id: string; title: ReactNode; urgent?: boolean; children: ReactNode }) {
   return (
     <section aria-labelledby={`${id}-heading`} className={urgent ? "urgent" : undefined}>
       <h2 id={`${id}-heading`}>{title}</h2>
@@ -30,6 +31,24 @@ export function State({ tone, children }: { tone: Tone; children: ReactNode }) {
   );
 }
 
+/** The header's short word for how the link to the Daemon stands; the page says it in full below. */
+export function StatusPill({ connection, stopped }: { connection?: LinkStatus["connection"]; stopped?: boolean }) {
+  const [tone, word] = stopped
+    ? ["warn", "Stopped"]
+    : !connection
+      ? ["idle", "Looking…"]
+      : connection === "connected"
+        ? ["ok", "Connected"]
+        : connection === "refused"
+          ? ["warn", "Refused"]
+          : ["idle", "Not connected"];
+  return (
+    <span className="pill" data-tone={tone}>
+      {word}
+    </span>
+  );
+}
+
 /** A button, with an icon before its text when it has one. A primary button carries the one accent. */
 export function Button({
   icon: Icon,
@@ -49,18 +68,21 @@ export interface ItemAction {
   /** Only a primary action carries an icon; row actions are plain text. */
   icon?: LucideIcon;
   label: string;
-  /** The accessible name, which says which Site the button is for. */
+  /** The accessible name, which says which Site or App the button is for. */
   name: string;
   onClick: () => void;
   primary?: boolean;
 }
 
-/** A list item: text, then buttons. A button stays disabled once pressed, until the list changes. */
-export function Item({ text, actions }: { text: string; actions: ItemAction[] }) {
+/** A list item: text, a note under it if it has one, then buttons. A button stays disabled once pressed, until the list changes. */
+export function Item({ text, note, actions }: { text: string; note?: string; actions: ItemAction[] }) {
   const [pressed, setPressed] = useState(false);
+  // New actions come with each new list: a request that is still there can be answered again.
+  useEffect(() => setPressed(false), [actions]);
   return (
     <li>
       <span>{text}</span>
+      {note && <p className="muted">{note}</p>}
       {actions.map(({ icon, label, name, onClick, primary }) => (
         <Button
           key={label}
