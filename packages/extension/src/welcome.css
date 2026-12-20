@@ -1,0 +1,108 @@
+/*
+ * The welcome page: the popup's groups and controls (popup.css), laid out for a
+ * tab. One column, from a narrow window to a wide one.
+ */
+body {
+  width: auto;
+  min-height: 100vh;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+main {
+  gap: 14px;
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 20px 16px 40px;
+}
+
+section {
+  padding: 0 16px 14px;
+}
+
+/* A step is named by a heading of its own, not by the popup's small label. */
+h2 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 14px 0 4px;
+  font-size: 16px;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--ink);
+}
+
+h3 {
+  margin-top: 14px;
+  padding-top: 12px;
+}
+
+p {
+  margin: 6px 0;
+}
+
+.state svg {
+  margin-top: 4px;
+}
+
+a {
+  color: inherit;
+  text-underline-offset: 2px;
+}
+
+/* A text to copy: it wraps, so that all of it shows, and its button sits beside it or, in a narrow window, below. */
+.copyable {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 8px 0 12px;
+}
+.copyable pre {
+  flex: 1 1 260px;
+  min-width: 0;
+  margin: 0;
+  padding: 6px 10px;
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--ground);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+}
+/* What the user says to an app is not code. */
+.copyable pre.prose {
+  font: inherit;
+}
+/* Wide enough for "Copied", so that nothing moves when it says so. */
+.copyable button {
+  min-width: 92px;
+  justify-content: center;
+}
+.copyable .notice {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+/* For screen readers only. */
+.unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+[role="tablist"] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0 10px;
+}
+button[role="tab"][aria-selected="true"] {
+  background: var(--idle-tint);
+  border-color: var(--ink);
+}

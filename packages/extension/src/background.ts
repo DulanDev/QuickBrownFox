@@ -25,6 +25,7 @@ import type { ConsentLevel } from "./policy.ts";
 import { Stop } from "./stop.ts";
 import { AgentTabs } from "./tabs.ts";
 import type { PopupNotice, PopupRequest } from "./popup-messages.ts";
+import { WelcomePage } from "./welcome-page.ts";
 
 /** Tell an open popup; with none open there is nobody to tell. */
 const notifyPopup = (notice: PopupNotice) => browser.runtime.sendMessage(notice).catch(() => {});
@@ -40,7 +41,10 @@ const stop = new Stop(
     consent.endSteps();
   },
   // After the save, so that an open popup doesn't say "Stopped" while closing Firefox could still undo it.
-  (stopped) => notifyPopup({ type: "stop-changed", stopped }),
+  (stopped) => {
+    notifyPopup({ type: "stop-changed", stopped });
+    welcome.changed();
+  },
 );
 const consent = new Consent(
   (view: ConsentView) => notifyPopup({ type: "consent-changed", consent: view }),
@@ -59,6 +63,12 @@ const dialogs = new Dialogs(hooks, (params) => tabs.requireInteract(params));
 const evalSetting = new EvalSetting((on) => notifyPopup({ type: "eval-changed", on }));
 const consoleCapture = new ConsoleCapture(hooks);
 hooks.listen(POPUP_HOOK, (frame, event) => tabs.popupBlocked(frame, event));
+const welcome = new WelcomePage(async () => {
+  const [dataConsent, stopped] = await Promise.all([hasDataConsent(), stop.isStopped()]);
+  const { connection, paired } = link.getStatus();
+  return { connection, paired, dataConsent, stopped };
+});
+welcome.start();
 
 watchDataConsent((given) => {
   // Nothing more may be shared: what was captured goes too.
@@ -68,6 +78,7 @@ watchDataConsent((given) => {
     consent.askAgain();
   }
   notifyPopup({ type: "data-consent-changed", given });
+  welcome.changed();
 });
 
 /** With no Session left, the page hooks leave the user's pages alone. */
@@ -148,6 +159,7 @@ const link = new DaemonLink(handlers, daemonPorts, (status: LinkStatus) => {
     void afterSessionsEnd();
   }
   notifyPopup({ type: "status-changed", status });
+  welcome.changed();
 });
 
 /** How many of the newest audit entries the popup lists. */

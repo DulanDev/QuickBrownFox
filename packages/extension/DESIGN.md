@@ -1,6 +1,6 @@
 ---
 name: QuickBrownFox
-description: The Firefox extension popup where the user pairs, answers agents' requests, and controls what agents may read.
+description: The Firefox extension popup where the user pairs, answers agents' requests, and controls what agents may read, and the welcome page that leads there.
 colors:
   fox: "#E8501A"
   fox-cream: "#FFF4E8"
@@ -181,7 +181,7 @@ Light and dark follow the system. Dark mode is the same structure, flat (no shad
 **Key Characteristics:**
 - Grouped cards on a quiet ground; hairlines, not shadows, separate rows.
 - Fox orange is the one accent; the logo keeps its own orange, text-bearing surfaces use a deeper one.
-- System UI type throughout; monospace only for audit commands.
+- System UI type throughout; monospace only for commands and the JSON to copy.
 - State is icon + tone colour + plain words, never colour alone.
 - Every label and accessible name is fixed by end-to-end tests: layout may change, words may not.
 
@@ -214,7 +214,7 @@ A warm, near-neutral ground with one saturated fox orange and a small green/ochr
 - **Fox Cream** (fox-cream) and **Fox Brown** (fox-brown): the mark's tile and eyes. They live in the logo, not in the UI.
 
 ### Named Rules
-**The One Accent Rule.** Orange appears only on the primary action of a request or form (Allow Read, Allow Interact this session, Pair), the focus ring, and the urgent group's border and label. Everything else is neutral or a state tone.
+**The One Accent Rule.** Orange appears only on the primary action of a request or form (Allow Read, Allow Interact this session, Pair), the welcome page's first Copy button, the focus ring, and the urgent group's border and label. Everything else is neutral or a state tone.
 
 **The Mark Keeps Its Orange Rule.** #E8501A belongs to the logo. Any orange that carries or sits behind text uses the accent tokens, which pass WCAG AA.
 
@@ -236,10 +236,10 @@ A warm, near-neutral ground with one saturated fox orange and a small green/ochr
 - **Pill** (550, 12px): the header status word.
 - **Code entry** (16px, 0.2em tracking, tabular numerals): the 6-digit Pairing code only.
 - **Meta** (11px, tabular numerals, soft grey): audit time, app and Session.
-- **Mono** (12px): the audit command itself; the Site and result after it stay in the body font.
+- **Mono** (12px): the audit command itself, the Site and result after it staying in the body font; and the commands and JSON to copy on the welcome page.
 
 ### Named Rules
-**The Code Is Code Rule.** Monospace appears only on the command an agent ran, set as `code`. The Site and the result beside it stay prose; nothing else is set in mono.
+**The Code Is Code Rule.** Monospace appears only on the command an agent ran, set as `code`, and on the commands and JSON the welcome page gives to copy. The Site and the result beside an agent's command stay prose, as does the request a user makes of an app; nothing else is set in mono.
 
 ## Layout
 
@@ -272,7 +272,7 @@ Quiet, native-feeling, one accent at most per group.
 - **Primary hover:** fill and border move to Ember (accent-hover); the text colour stays. No brightness filters.
 - **Secondary:** Control fill, Control-line border, Ink text; hover moves to Control-hover.
 - **Row action:** a secondary button at 3px 9px, text only (Allow Interact on a Read request, Deny, Revoke, Unblock, Block). Its accessible name says which Site it acts on.
-- **Icons:** Lucide at 14px, decorative (`aria-hidden`), only on primary and mode actions (Allow Read, Allow Interact this session, Pair, Un-pair, Until Firefox closes, Always, Turn off, Don't wait, Wait for me).
+- **Icons:** Lucide at 14px, decorative (`aria-hidden`), only on primary and mode actions (Allow Read, Allow Interact this session, Pair, Un-pair, Until Firefox closes, Always, Turn off, Don't wait, Wait for me) and on the welcome page's Copy buttons.
 - **Disabled:** 55% opacity, default cursor. A row's buttons stay disabled once pressed until the list changes.
 - **Focus:** 2px accent outline, 2px offset.
 
@@ -310,6 +310,14 @@ Unstyled lists of rows divided by hairlines (none above the first), 6px vertical
 ### Audit log
 Newest first. Each entry: a meta line (time · app · Session) at 11px soft grey with tabular numerals, then a line with the command in 12px mono followed by the Site and the result in the body font. A failed entry's line turns ochre.
 
+### Welcome page
+A tab, not a panel: the popup's header, groups, state line and buttons in one column of at most 720px, down to 320px wide with nothing cut off. `welcome.css` holds only what differs from `popup.css`.
+- **Type:** 14px body. A step's heading is 16px in Ink, as it is read in order and not scanned. The small uppercase label stays for the parts inside a step.
+- **State:** one state line at the top, announced when it changes. A finished step carries an ok pill, "Done", after its heading.
+- **App tabs:** secondary buttons in a wrapping tab list, the selected one with Idle Tint and an Ink border. The arrow keys, Home and End move between them.
+- **Text to copy:** in full, wrapped, on Warm Ground with a hairline border and 7px radius, its Copy button beside it or below it in a narrow window. The button says "Copied" for 4 seconds, with a Check icon, at the same width, so nothing moves. Only the first Copy button, for the setup command, is primary.
+- **Links:** Ink, underlined.
+
 ## Do's and Don'ts
 
 ### Do:
@@ -318,7 +326,7 @@ Newest first. Each entry: a meta line (time · app · Session) at 11px soft grey
 - **Do** say every state with icon, tone colour and words together.
 - **Do** use the accent tokens (#C9430F light, #F0703F with dark text in dark) for any orange that carries text.
 - **Do** follow the system light/dark setting with the paired dark tokens.
-- **Do** keep type to the system UI font and its weights; mono only for the audit command itself.
+- **Do** keep type to the system UI font and its weights; mono only for commands and the JSON to copy.
 - **Do** express hover as a token colour that keeps AA with its text, not as a filter.
 
 ### Don't:
