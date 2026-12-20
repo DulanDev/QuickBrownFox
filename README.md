@@ -32,6 +32,16 @@ After the first install it opens a page with these same steps, which shows when 
 
 The first time an agent uses the browser, the call fails with a short Pairing code. Click the QuickBrownFox button in the Firefox toolbar and type the code into the popup. Firefox then asks if QuickBrownFox may collect browsing activity and website content: allow it, so that the extension can share them with your AI app. Pairing is done once per computer and Firefox profile. After you reinstall the add-on, or to move to another Firefox profile, pair again the same way: the new code replaces the old Pairing.
 
+### If it doesn't connect
+
+```bash
+npx @dulanh/quickbrownfox doctor
+```
+
+This checks each step in order: Node.js, QuickBrownFox's home folder, the Daemon and its port, the add-on, Pairing, data consent, and whether the two versions work together. It stops at the first one that fails and says what to do. Its exit code is 0 when all is well, and 1 when not.
+
+It changes no settings. If no Daemon is running, it starts one for the check and stops it again. The output holds no secrets and no sites, and shows your home folder as `~`, so you can paste it into an issue.
+
 ### Add the MCP server by hand
 
 For Claude Code:

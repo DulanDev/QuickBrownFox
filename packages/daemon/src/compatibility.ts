@@ -7,18 +7,9 @@
  * It sees methods only. An older extension ignores a parameter it doesn't know,
  * so a new one on an old method needs a check of its own.
  */
-import { ExtensionMethods, type PingParams, type PingResult, type RpcPeer } from "@quickbrownfox/protocol";
+import { ExtensionMethods, type Half, type PingParams, type PingResult, type RpcPeer, type VersionCheck } from "@quickbrownfox/protocol";
+import { howToUpdate } from "./advice.ts";
 import { isNewer, VERSION } from "./version.ts";
-
-/** The two halves of QuickBrownFox on this computer. */
-export type Half = "extension" | "daemon";
-
-export interface VersionCheck {
-  extensionVersion: string;
-  browserVersion: string;
-  /** The half to update, when the extension lacks a method this Daemon calls. */
-  older?: Half;
-}
 
 /**
  * The methods of the 0.2.0 extension, the last one that doesn't say which it
@@ -63,13 +54,14 @@ export function ping(extension: RpcPeer): Promise<PingResult> {
   return extension.call<PingResult>(ExtensionMethods.ping, { daemonVersion: VERSION } satisfies PingParams);
 }
 
-/** Ask the extension for its version and methods, and compare them with what this Daemon needs. */
+/** Ask the extension for its version, methods and data consent, and compare the methods with what this Daemon needs. */
 export async function checkVersions(extension: RpcPeer): Promise<VersionCheck> {
-  const { extensionVersion, browserVersion, methods = METHODS_0_2_0 } = await ping(extension);
+  const { extensionVersion, browserVersion, methods = METHODS_0_2_0, dataConsent } = await ping(extension);
   const fits = Object.values(ExtensionMethods).every((method) => methods.includes(method));
   return {
     extensionVersion,
     browserVersion,
+    dataConsent,
     ...(fits ? {} : { older: olderHalf(extensionVersion) }),
   };
 }
@@ -82,11 +74,14 @@ export async function missingMethod(extension: RpcPeer): Promise<Error> {
 
 /** Which half is older, and how the user updates it. */
 export function describeMismatch(older: Half, extensionVersion: string): string {
+  return `${nameOlder(older, extensionVersion, VERSION)} ${howToUpdate(older, "agent")}`;
+}
+
+/** Which half is older. */
+export function nameOlder(older: Half, extensionVersion: string, daemonVersion: string): string {
   return older === "extension"
-    ? `The QuickBrownFox add-on in Firefox (${extensionVersion}) is older than the Daemon (${VERSION}). Ask the user to update it: ` +
-        "in Firefox they open about:addons, click the gear button and choose Check for Updates."
-    : `The QuickBrownFox Daemon (${VERSION}) is older than the add-on in Firefox (${extensionVersion}). Ask the user to restart ` +
-        "their AI app: that fetches the newest Daemon.";
+    ? `The QuickBrownFox add-on in Firefox (${extensionVersion}) is older than the Daemon (${daemonVersion}).`
+    : `The QuickBrownFox Daemon (${daemonVersion}) is older than the add-on in Firefox (${extensionVersion}).`;
 }
 
 /** The half to update once the two don't fit: the extension lacks something, so it is the older one unless its version says otherwise. */

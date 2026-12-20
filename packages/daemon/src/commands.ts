@@ -12,7 +12,6 @@ import {
   MAX_FIND_QUERY_CHARS,
   MAX_SELECT_OPTIONS,
   MAX_SCROLL_PIXELS,
-  DEFAULT_EXTENSION_PORTS,
   DEFAULT_WAIT_MS,
   MAX_WAIT_MS,
   MAX_TYPED_CHARS,
@@ -57,6 +56,7 @@ import {
   type ConsentWaitParams,
   WAITS_FOR_CONSENT,
 } from "@quickbrownfox/protocol";
+import { howToConnect, RUN_DOCTOR } from "./advice.ts";
 import { checkVersions, describeMismatch, missingMethod } from "./compatibility.ts";
 import { ParseError, unknownCommand, type CommandShape, type FlagSpec, type ParsedCommand } from "./parse.ts";
 import type { Session } from "./session.ts";
@@ -1331,14 +1331,7 @@ function orNotConnected(engine: EngineContext, error: unknown): unknown {
 }
 
 function notConnected(engine: EngineContext): Error {
-  return new Error(
-    "extension not connected. Ask the user to open Firefox with the QuickBrownFox add-on " +
-      `installed and enabled. This Daemon is on port ${engine.extensionPort}: if the add-on's popup looks on another port, ` +
-      "they click Use default ports there, or save this port under Daemon port." +
-      (engine.extensionPort === DEFAULT_EXTENSION_PORTS[0]
-        ? ""
-        : ` An add-on older than 0.2.1 looks only on port ${DEFAULT_EXTENSION_PORTS[0]}: they update it first.`),
-  );
+  return new Error(`extension not connected. ${howToConnect(engine.extensionPort, "agent")} ${RUN_DOCTOR}`);
 }
 
 /** Every command the `browser` tool knows. `help` is added by `createRegistry`. */

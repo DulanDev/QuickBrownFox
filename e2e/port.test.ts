@@ -85,6 +85,7 @@ describe("the Daemon's port is in use by another program", () => {
     expect(error?.message).toContain(`port ${harness.extensionPort} is already in use`);
     expect(error?.message).toMatch(/QUICKBROWNFOX_PORT in this App's MCP config/);
     expect(error?.message).toMatch(/same port in the QuickBrownFox popup/);
+    expect(error?.message).toMatch(/npx @dulanh\/quickbrownfox doctor/);
     expect(Date.now() - started).toBeLessThan(9_000);
   });
 

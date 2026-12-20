@@ -1,4 +1,5 @@
 import { AlreadyRunningError, PortInUseError, runDaemon } from "./daemon.ts";
+import { runDoctor } from "./doctor.ts";
 import { runForwarder } from "./forwarder.ts";
 import { ALREADY_RUNNING_EXIT_CODE, PORT_IN_USE_EXIT_CODE } from "./home.ts";
 import { runSetup } from "./setup.ts";
@@ -14,11 +15,13 @@ function chooseMain(): () => Promise<void> {
       return runDaemon;
     case "setup":
       return runSetup;
+    case "doctor":
+      return runDoctor;
     default:
       return async () => {
         throw new Error(
           `Unknown command "${command}". Run quickbrownfox with no command to start the MCP server, as an App does, ` +
-            "or with setup to add it to your AI apps.",
+            "with setup to add it to your AI apps, or with doctor to find out why it doesn't connect.",
         );
       };
   }
