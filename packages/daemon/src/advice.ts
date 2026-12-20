@@ -28,7 +28,7 @@ export function howToConnect(port: number, reader: Reader): string {
     `${they}click Use default ports there, or save this port under Daemon port.` +
     (port === DEFAULT_EXTENSION_PORTS[0]
       ? ""
-      : ` An add-on older than 0.2.1 looks only on port ${DEFAULT_EXTENSION_PORTS[0]}: ${they}update it first.`)
+      : ` An add-on older than 0.3.0 looks only on port ${DEFAULT_EXTENSION_PORTS[0]}: ${they}update it first.`)
   );
 }
 

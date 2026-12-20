@@ -104,7 +104,7 @@ describe("the add-on", () => {
   it("is told its port when it may look only on the first one", () => {
     const { text } = diagnosed({ daemon: { version: "0.3.0", port: 14089, startedHere: true }, extension: { state: "absent" } });
 
-    expect(text).toMatch(/An add-on older than 0\.2\.1 looks only on port 8089: update it first\./);
+    expect(text).toMatch(/An add-on older than 0\.3\.0 looks only on port 8089: update it first\./);
     expect(text).toMatch(/^No Daemon was running, .* if your AI app's MCP config sets QUICKBROWNFOX_PORT/m);
   });
 });
