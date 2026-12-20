@@ -161,8 +161,8 @@ function extensionStep({ daemon, extension }: Facts): Finding | undefined {
         problem: "No QuickBrownFox add-on is connected to the Daemon.",
         next:
           howToConnect(daemon.port, "user") +
-          (daemon.firstPortHolder ? ` Port ${DEFAULT_EXTENSION_PORTS[0]} is in use by ${daemon.firstPortHolder}.` : "") +
-          (daemon.startedHere ? ` ${SAME_SETTINGS}` : ""),
+          (daemon.firstPortHolder ? `\nPort ${DEFAULT_EXTENSION_PORTS[0]} is in use by ${daemon.firstPortHolder}.` : "") +
+          (daemon.startedHere ? `\n${SAME_SETTINGS}` : ""),
       };
     case "refused":
       return {

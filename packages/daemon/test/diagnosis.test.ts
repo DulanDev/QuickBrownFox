@@ -97,7 +97,7 @@ describe("the add-on", () => {
   it("names the program on the first port when the Daemon had to take another, and an older add-on looks only there", () => {
     const daemon = { version: "0.3.0", port: 14089, startedHere: false, firstPortHolder: "node (process 7)" };
 
-    expect(diagnosed({ daemon, extension: { state: "absent" } }).text).toMatch(/Port 8089 is in use by node \(process 7\)\./);
+    expect(diagnosed({ daemon, extension: { state: "absent" } }).text).toMatch(/^Port 8089 is in use by node \(process 7\)\.$/m);
     expect(diagnosed({ daemon }).text).not.toMatch(/process 7/);
   });
 
@@ -105,6 +105,6 @@ describe("the add-on", () => {
     const { text } = diagnosed({ daemon: { version: "0.3.0", port: 14089, startedHere: true }, extension: { state: "absent" } });
 
     expect(text).toMatch(/An add-on older than 0\.2\.1 looks only on port 8089: update it first\./);
-    expect(text).toMatch(/if your AI app's MCP config sets QUICKBROWNFOX_PORT/);
+    expect(text).toMatch(/^No Daemon was running, .* if your AI app's MCP config sets QUICKBROWNFOX_PORT/m);
   });
 });
