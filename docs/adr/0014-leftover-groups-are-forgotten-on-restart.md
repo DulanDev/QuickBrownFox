@@ -4,6 +4,8 @@ The popup lists the agent tab groups that ended Sessions left open, with Close. 
 
 The extension knows which those are only in memory. After Firefox or the extension restarts, it lists no group from before. Firefox may bring those groups back with their tabs, and they stay open until the user closes them in the tab strip. The same holds for adopting a group, as before.
 
+A lost link to the Daemon is a smaller case of the same. The Session may live on in the Daemon, and the extension can't tell, so the group is not listed until the Daemon says that its Session ended, or a new Session of the App adopts it and ends. After a Daemon that was killed, such a group stays unlisted.
+
 ## Why not remember them
 
 - **The group could be known again.** Firefox keeps a group's id when it restores the session: the number an extension sees is made from it. This is how Firefox works today, not something its documentation promises.

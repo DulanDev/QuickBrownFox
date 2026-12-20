@@ -103,6 +103,42 @@ describe("the popup's list of leftover agent tab groups", () => {
     expect((await next.browser("reload")).isError).toBe(false);
   });
 
+  it("keeps a tab open that the user opened from a tab of their own in the group", async () => {
+    const { app, firefox, harness, a } = await start();
+    const mine = harness.siteUrl("qbf.test", "/after/page.html");
+    const opened = harness.siteUrl("qbf.test", "/nav/b.html");
+    await app.browser(`goto ${a}`);
+    await firefox.openTab(mine);
+    await firefox.groupTab(mine, "QBF - Claude Code");
+    await firefox.clickLink("Page B in a new tab");
+    await expect.poll(async () => (await firefox.tabs()).find((t) => t.url === opened)?.group).toBe("QBF - Claude Code");
+    await app.close();
+
+    const popup = await firefox.openPopup();
+    await popup.waitForText(/\nClaude Code\n+The 2 tabs you put in this group stay open\.\n+Close 1 tab\n/);
+    await popup.click("Close 1 tab of Claude Code");
+
+    await expect.poll(() => urls(firefox)).not.toContain(a);
+    expect(await urls(firefox)).toEqual(expect.arrayContaining([mine, opened]));
+  });
+
+  it("doesn't list a live Session's group after the link to the Daemon dropped, until that Session ends", async () => {
+    const { app, firefox, a } = await start();
+    await app.browser(`goto ${a}`);
+    const popup = await firefox.openPopup();
+
+    // The App and its Session live on in the Daemon, whatever happens to the link.
+    await popup.click("Un-pair");
+    await popup.waitForText(/Not paired/i);
+    expect(await popup.text()).not.toMatch(/left open/i);
+    await pairThroughPopup(app, firefox);
+    expect(await (await firefox.openPopup()).text()).not.toMatch(/left open/i);
+
+    await app.close();
+    const after = await firefox.openPopup();
+    await after.waitForText(/Tabs agents left open[\s\S]*\nClaude Code\n+Close 1 tab\n/i);
+  });
+
   it("never lists a group the user made, whatever its title", async () => {
     const { app, firefox, harness, a, b } = await start();
     await firefox.openTab(b);
@@ -169,7 +205,8 @@ describe("the popup's list of leftover agent tab groups", () => {
     const restarted = await harness.launchFirefox({ profileDir, restoreTabs: true });
     // Firefox brought the group back, but the extension can't tell which of its tabs are the user's.
     await expect.poll(async () => (await restarted.tabs()).find((t) => t.url === a)?.group).toBe("QBF - Claude Code");
-    await allowSharingAgain(restarted);
+    // Firefox may have forgotten that the user lets it share data: see allowSharingAgain.
+    if (/Paired, but/.test(await (await restarted.openPopup()).waitForText(/^Paired[.,]/m))) await allowSharingAgain(restarted);
     expect(await (await restarted.openPopup()).text()).not.toMatch(/left open/i);
 
     // Nor does a new Session adopt it: its own group is listed, once it ends.

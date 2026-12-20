@@ -521,8 +521,12 @@ export async function startHarness({ ports = 1 }: HarnessOptions = {}): Promise<
         async exit() {
           if (exited) return;
           exited = true;
-          // Firefox saves the tabs to restore as it quits: web-ext would kill it.
-          if (options.restoreTabs) await marionette.send("Marionette:Quit", { flags: ["eAttemptQuit"] }).catch(() => {});
+          if (options.restoreTabs) {
+            // Firefox saves the tabs to restore as it quits. web-ext would kill it, so wait until it has quit by itself.
+            const closed = new Promise<void>((resolve) => runner.registerCleanup(resolve));
+            await marionette.send("Marionette:Quit", { flags: ["eAttemptQuit"] }).catch(() => {});
+            await Promise.race([closed, new Promise((resolve) => setTimeout(resolve, 15_000))]);
+          }
           marionette.close();
           await runner.exit();
         },

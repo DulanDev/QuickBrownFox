@@ -2,6 +2,8 @@
 declare module "web-ext" {
   interface ExtensionRunner {
     exit(): Promise<void>;
+    /** Calls `callback` once Firefox has closed. */
+    registerCleanup(callback: () => void): void;
   }
   const webExt: {
     cmd: {
