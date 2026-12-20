@@ -77,7 +77,7 @@ export interface LinkStatus {
   portChosen: boolean;
   /** This profile holds a Pairing key. */
   paired: boolean;
-  /** The Daemon's version, as it said over the signed link. One older than 0.2.1 never says it. */
+  /** The Daemon's version, as it said over the signed link. One older than 0.3.0 never says it. */
   daemonVersion?: string;
   /** Why the Daemon refused this profile, or why the Pairing needs redoing. */
   notice?: string;
@@ -285,7 +285,7 @@ export class DaemonLink {
   private async isOurDaemon(line: Line, link: SignedLink, timeoutMs: number): Promise<boolean> {
     const port = link.peer.call<DaemonPort | null>(LinkMethods.port).then(
       (answer) => answer?.port,
-      // A Daemon older than 0.2.1 signs that it doesn't know the method. It is only ever on the first port of the list, or on the user's.
+      // A Daemon older than 0.3.0 signs that it doesn't know the method. It is only ever on the first port of the list, or on the user's.
       (error: RpcError) => (error.code === "UNKNOWN_METHOD" ? this.status.ports[0] : undefined),
     );
     return (await Promise.race([port, sleep(timeoutMs)])) === line.port;

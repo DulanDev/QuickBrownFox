@@ -16,7 +16,7 @@ import { isAlive, isDaemonUp } from "./running-daemon.ts";
 const DAEMON_START_TIMEOUT_MS = 10_000;
 /**
  * Once our Daemon finds its ports in use, or another Daemon, how long to look for the one of
- * another forwarder: one older than 0.2.1 records itself a moment after it took the port.
+ * another forwarder: one older than 0.3.0 records itself a moment after it took the port.
  */
 const RIVAL_DAEMON_MS = 3_000;
 /** How long to wait for a Daemon to exit: a little more than it may drain. */

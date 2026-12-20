@@ -99,7 +99,7 @@ export const LinkMethods = {
   /**
    * Which port the Daemon listens on, as a DaemonPort. An extension that looks on a list of
    * ports asks it: only the Daemon it is paired with can sign an answer, and the port in it
-   * shows whether a program in between passed it on. A Daemon older than 0.2.1 doesn't know it.
+   * shows whether a program in between passed it on. A Daemon older than 0.3.0 doesn't know it.
    */
   port: "link.port",
 } as const;

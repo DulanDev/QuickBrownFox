@@ -39,7 +39,7 @@ export async function runDaemon(): Promise<void> {
   const link = await ExtensionLink.create({ log, timeouts: METHOD_TIMEOUTS });
   const turn = await takeStartupTurn();
   const { server: extensionServer, port: extensionPort } = await listenForExtension(ports, link);
-  // Only now: a Daemon older than 0.2.1 takes no turn, but it has recorded itself soon after it took the first port.
+  // Only now: a Daemon older than 0.3.0 takes no turn, but it has recorded itself soon after it took the first port.
   const running = await findRunningDaemon();
   if (running) throw new AlreadyRunningError(`a Daemon is running already: pid ${running.pid}`);
 

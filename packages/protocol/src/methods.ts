@@ -91,14 +91,14 @@ export const ExtensionMethods = {
 } as const;
 
 export interface PingParams {
-  /** The Daemon's version. One older than 0.2.1 doesn't say it. */
+  /** The Daemon's version. One older than 0.3.0 doesn't say it. */
   daemonVersion?: string;
 }
 
 export interface PingResult {
   extensionVersion: string;
   browserVersion: string;
-  /** Every method the extension answers. One older than 0.2.1 doesn't say. */
+  /** Every method the extension answers. One older than 0.3.0 doesn't say. */
   methods?: string[];
   /** Whether the user has given data consent. One older than 0.3 doesn't say. */
   dataConsent?: boolean;
