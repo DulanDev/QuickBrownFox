@@ -148,6 +148,7 @@ const handlers: RpcHandlers = {
     extensionVersion: browser.runtime.getManifest().version,
     browserVersion: (await browser.runtime.getBrowserInfo()).version,
     methods: Object.keys(handlers),
+    dataConsent: await hasDataConsent(),
   }),
 };
 

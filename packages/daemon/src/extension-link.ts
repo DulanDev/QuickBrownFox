@@ -13,12 +13,14 @@ import {
   channelId,
   isLinkMessage,
   randomHex,
+  RpcError,
   type DaemonPort,
+  type ExtensionState,
   type Hello,
   type LinkMessage,
 } from "@quickbrownfox/protocol";
 import { WebSocket } from "ws";
-import { ping } from "./compatibility.ts";
+import { checkVersions, ping } from "./compatibility.ts";
 import { readPairing, removePairing, writePairing, type PairingRecord } from "./home.ts";
 import { PairingCodes, type CodeCheck } from "./pairing-codes.ts";
 
@@ -59,6 +61,16 @@ interface Connection {
   peer?: RpcPeer;
 }
 
+/** Why the last extension that tried to connect was turned away: with a reason that its popup shows, or for its key. */
+type Refusal = { state: "refused"; reason: string } | { state: "different-key" };
+
+/** Who is at the other end of the link. */
+type Situation =
+  | { state: "absent" }
+  | Refusal
+  | { state: "unpaired"; anotherPaired: boolean; port: number }
+  | { state: "paired"; peer: RpcPeer };
+
 export interface ExtensionLinkOptions {
   log(message: string): void;
   timeouts: Record<string, number>;
@@ -68,8 +80,8 @@ export class ExtensionLink {
   private readonly codes = new PairingCodes();
   /** The connection that holds the link: the one Firefox profile the Daemon talks to. */
   private holder: Connection | undefined;
-  /** What to tell agents about the last extension that tried to connect, when it was refused. */
-  private refusal: { message: string; at: number } | undefined;
+  /** Why the last extension that tried to connect was refused, if it was. */
+  private refusal: { why: Refusal; at: number } | undefined;
   /** The last change of holder or Pairing: they run one at a time, as each awaits file or crypto work. */
   private lastChange: Promise<unknown> = Promise.resolve();
 
@@ -88,18 +100,29 @@ export class ExtensionLink {
    * Pairing code, and when the last one to try was refused, with the reason.
    */
   extension(): RpcPeer | undefined {
-    const conn = this.holder;
-    if (!conn) {
-      if (!this.refusal || Date.now() - this.refusal.at > REFUSAL_LASTS_MS) return undefined;
-      throw new ExtensionUnusableError(this.refusal.message);
+    const situation = this.situation();
+    switch (situation.state) {
+      case "absent":
+        return undefined;
+      case "paired":
+        return situation.peer;
+      case "different-key":
+        throw new ExtensionUnusableError(
+          "The QuickBrownFox add-on and the Daemon hold a different Pairing key. Ask the user to click Un-pair in the " +
+            "QuickBrownFox popup. Then try again, to get a new code.",
+        );
+      case "refused":
+        throw new ExtensionUnusableError(
+          `The Daemon refused the QuickBrownFox add-on a moment ago: "${situation.reason}" ` +
+            "The add-on tries again by itself. Wait a few seconds, then try again.",
+        );
     }
-    if (conn.mode === "paired" && conn.peer && this.pairing?.profileId === conn.profileId) return conn.peer;
     const { code, expiresAt } = this.codes.current();
     const minutes = Math.max(1, Math.ceil((expiresAt - Date.now()) / 60_000));
     const expires =
       `The code expires in ${minutes} minute${minutes === 1 ? "" : "s"}. ` +
-      `If the popup asks for the Daemon's port, it is ${conn.port}. Then try again.`;
-    if (this.isAnotherPaired(conn.profileId)) {
+      `If the popup asks for the Daemon's port, it is ${situation.port}. Then try again.`;
+    if (situation.anotherPaired) {
       throw new ExtensionUnusableError(
         "This Firefox profile is not paired with QuickBrownFox. Another Firefox profile is paired, and it is not " +
           "connected. Ask the user which one to use. To keep the other profile, they open it in Firefox. To use this " +
@@ -111,6 +134,33 @@ export class ExtensionLink {
       "QuickBrownFox is not paired with this Firefox yet. Ask the user to click the QuickBrownFox " +
         `button in the Firefox toolbar and type the code ${code} in its popup. ${expires}`,
     );
+  }
+
+  /** What `doctor` may know of the extension. Unlike `extension()`, it makes no Pairing code. */
+  async inspect(): Promise<ExtensionState> {
+    const situation = this.situation();
+    switch (situation.state) {
+      case "paired":
+        try {
+          return { state: "paired", ...(await checkVersions(situation.peer)) };
+        } catch (error) {
+          return { state: error instanceof RpcError && error.code === "NOT_CONNECTED" ? "absent" : "silent" };
+        }
+      case "unpaired":
+        return { state: "unpaired", anotherPaired: situation.anotherPaired };
+      default:
+        return situation;
+    }
+  }
+
+  private situation(): Situation {
+    const conn = this.holder;
+    if (!conn) {
+      const { refusal } = this;
+      return refusal && Date.now() - refusal.at <= REFUSAL_LASTS_MS ? refusal.why : { state: "absent" };
+    }
+    if (conn.mode === "paired" && conn.peer && this.pairing?.profileId === conn.profileId) return { state: "paired", peer: conn.peer };
+    return { state: "unpaired", anotherPaired: this.isAnotherPaired(conn.profileId), port: conn.port };
   }
 
   /** Take a new WebSocket from the extension's port. */
@@ -129,10 +179,7 @@ export class ExtensionLink {
       clearTimeout(helloTimer);
       // The link can drop while a new key is handed over: the extension then keeps the key it had, or none.
       if (conn.mode === "proving" && code === CLOSE_BAD_SIGNATURE) {
-        this.noteRefusal(
-          "The QuickBrownFox add-on and the Daemon hold a different Pairing key. Ask the user to click Un-pair in the " +
-            "QuickBrownFox popup. Then try again, to get a new code.",
-        );
+        this.noteRefusal({ state: "different-key" });
       }
       conn.peer?.close("NOT_CONNECTED", "extension disconnected");
       if (this.holder === conn) {
@@ -310,8 +357,8 @@ export class ExtensionLink {
     return this.pairing !== undefined && this.pairing.profileId !== profileId;
   }
 
-  private noteRefusal(message: string): void {
-    this.refusal = { message, at: Date.now() };
+  private noteRefusal(why: Refusal): void {
+    this.refusal = { why, at: Date.now() };
   }
 
   private refuse(holder: Connection, conn: Connection, hello: Hello): void {
@@ -323,10 +370,7 @@ export class ExtensionLink {
             "Another Firefox profile was paired with QuickBrownFox in place of this one, and only one " +
             "profile at a time can use it. To go back to this one, close the profile that is connected now, then pair here with a new code."
           : "Another Firefox profile is connected to QuickBrownFox. Only one profile at a time can use it.";
-    this.noteRefusal(
-      `The Daemon refused the QuickBrownFox add-on a moment ago: "${reason}" ` +
-        "The add-on tries again by itself. Wait a few seconds, then try again.",
-    );
+    this.noteRefusal({ state: "refused", reason });
     send(conn.ws, { type: "refused", reason });
     conn.ws.close(CLOSE_REFUSED, "refused");
     this.options.log(`refused an extension connection: ${reason}`);

@@ -1,12 +1,14 @@
 /**
  * How a thin forwarder tells the Daemon who it is: its App's name, or that it
- * is only checking that the Daemon is up.
+ * is only checking that the Daemon is up. `doctor` says that it is no App either.
  */
 
 /** The header a thin forwarder sends its App's name in, URI-encoded so any name fits in a header. */
 export const APP_HEADER = "x-quickbrownfox-app";
 /** The header a thin forwarder sends when it only checks that the Daemon is up. It gets no Session. */
 export const PROBE_HEADER = "x-quickbrownfox-probe";
+/** The header `doctor` sends: it may only inspect the link to the extension, and gets no Session. */
+export const DOCTOR_HEADER = "x-quickbrownfox-doctor";
 
 /** The longest App name the Daemon keeps, in characters. The name titles a tab group, so it stays short. */
 const MAX_APP_NAME_CHARS = 60;

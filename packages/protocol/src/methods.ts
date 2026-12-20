@@ -100,6 +100,8 @@ export interface PingResult {
   browserVersion: string;
   /** Every method the extension answers. One older than 0.2.1 doesn't say. */
   methods?: string[];
+  /** Whether the user has given data consent. One older than 0.3 doesn't say. */
+  dataConsent?: boolean;
 }
 
 /** Who is asking: every tab method carries it, so the extension can apply its policy and log the call. */
@@ -681,8 +683,41 @@ export const STOPPED_MESSAGE =
 export const DaemonMethods = {
   listTools: "tools.list",
   callTool: "tools.call",
+  /** What `doctor` asks: who is at the other end of the extension's link. */
+  inspect: "daemon.inspect",
 } as const;
 
+export interface InspectResult {
+  /** How many Apps are connected. */
+  apps: number;
+  extension: ExtensionState;
+}
+
+/** Who is at the other end of the extension's link. It names no Site, Pairing key or Pairing code. */
+export type ExtensionState =
+  | { state: "absent" }
+  /** Turned away a moment ago, with the reason its popup shows. */
+  | { state: "refused"; reason: string }
+  /** It says it is the paired profile, but the two hold different Pairing keys. */
+  | { state: "different-key" }
+  /** Connected, and not paired. `anotherPaired`: another Firefox profile is. */
+  | { state: "unpaired"; anotherPaired: boolean }
+  /** Paired, but it doesn't answer. */
+  | { state: "silent" }
+  | ({ state: "paired" } & VersionCheck);
+
+/** The two halves of QuickBrownFox on this computer. */
+export type Half = "extension" | "daemon";
+
+/** What the paired extension says of itself, and whether it fits the Daemon. */
+export interface VersionCheck {
+  extensionVersion: string;
+  browserVersion: string;
+  /** Whether the user lets it share data with Apps. One older than 0.3 doesn't say. */
+  dataConsent?: boolean;
+  /** The half to update, when the extension lacks a method the Daemon calls. */
+  older?: Half;
+}
 
 /** How long the extension waits for a page to load. */
 export const PAGE_LOAD_TIMEOUT_MS = 30_000;

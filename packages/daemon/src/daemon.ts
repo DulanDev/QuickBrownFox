@@ -2,12 +2,12 @@
  * The Daemon: one per user. It owns the extension link and the command engine,
  * and serves the thin forwarders of every App.
  */
-import { CONSENT_WAIT_MS, DaemonMethods, ExtensionMethods, METHOD_TIMEOUTS, namePorts } from "@quickbrownfox/protocol";
+import { CONSENT_WAIT_MS, DaemonMethods, ExtensionMethods, METHOD_TIMEOUTS, namePorts, type InspectResult } from "@quickbrownfox/protocol";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { WebSocketServer, type WebSocket } from "ws";
-import { APP_HEADER, appNameFromHeader, PROBE_HEADER } from "./app-header.ts";
+import { APP_HEADER, appNameFromHeader, DOCTOR_HEADER, PROBE_HEADER } from "./app-header.ts";
 import { BROWSER_TOOL, callTool } from "./engine.ts";
 import { ExtensionLink } from "./extension-link.ts";
 import {
@@ -67,6 +67,11 @@ export async function runDaemon(): Promise<void> {
     // A forwarder checking that the Daemon is up is not an App: it gets no Session.
     if (req.headers[PROBE_HEADER] !== undefined) {
       ws.close();
+      return;
+    }
+    if (req.headers[DOCTOR_HEADER] !== undefined) {
+      const inspect = async (): Promise<InspectResult> => ({ apps: apps.size, extension: await link.inspect() });
+      peerOver(ws, { [DaemonMethods.inspect]: inspect }, { closedMessage: "doctor disconnected" });
       return;
     }
     const app = appNameFromHeader(req.headers[APP_HEADER]);

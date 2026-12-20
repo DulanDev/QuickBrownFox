@@ -19,6 +19,7 @@ describe("the browser tool reaches Firefox", () => {
 
     expect(reply.isError).toBe(true);
     expect(reply.text).toMatch(/extension not connected/i);
+    expect(reply.text).toMatch(/npx @dulanh\/quickbrownfox doctor/);
   });
 
   it("starts the Daemon on first use and records it in daemon.json in the QuickBrownFox home", async () => {
