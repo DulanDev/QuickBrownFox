@@ -47,6 +47,22 @@ describe("the popup's list of leftover agent tab groups", () => {
     await expect.poll(() => popup.text()).not.toMatch(/left open/i);
   });
 
+  it("gives the App's next Session a group of its own after the leftover one was closed", async () => {
+    const { app, firefox, harness, a, b } = await start();
+    await app.browser(`goto ${a}`);
+    await app.close();
+    const popup = await firefox.openPopup();
+    await popup.waitForText(/Tabs agents left open/i);
+    await popup.click("Close 1 tab of Claude Code");
+    await expect.poll(() => urls(firefox)).not.toContain(a);
+
+    const next = await harness.connectApp("Claude Code");
+    expect(await next.browser(`goto ${b}`)).toEqual({ text: `✓ goto ${b}\nPage B\n${b}`, isError: false });
+
+    expect((await firefox.tabs()).filter((t) => t.group !== undefined).map((t) => [t.group, t.url])).toEqual([["QBF - Claude Code", b]]);
+    expect((await next.browser("tab list")).text).toMatch(/\* tab \d+ \(agent\): Page B/);
+  });
+
   it("moves out a tab the user put in the group, and leaves it open", async () => {
     const { app, firefox, harness, b } = await start();
     const mine = harness.siteUrl("other.test", "/nav/b.html");
