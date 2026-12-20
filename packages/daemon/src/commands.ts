@@ -1242,7 +1242,9 @@ const tab: CommandSpec = {
     "                 A tab the user moves out of the agent tab group is theirs again: acting on it\n" +
     "                 fails as \"taken over by the user\".\n" +
     "tab close [id]   close one of this Session's agent tabs: the current tab, or the one with that id.\n" +
-    "                 A user tab is never closed. After closing the current tab, run goto to open a new one.",
+    "                 A user tab is never closed. After closing the current tab, run goto to open a new one.\n\n" +
+    "When your task is done, close the agent tabs you opened, unless the user still needs them: nothing else\n" +
+    "closes them. Those you leave stay open after this Session ends, until the user closes them.",
   args: [{ name: "action", required: true }, { name: "id" }],
   check({ args: [action, id] }) {
     if (!(TAB_ACTIONS as readonly string[]).includes(action!)) {

@@ -73,6 +73,8 @@ export interface Firefox {
   tabs(): Promise<BrowserTab[]>;
   /** Take the tab showing `url` out of its tab group, as a user who drags it out does. */
   ungroupTab(url: string): Promise<void>;
+  /** Put the tab showing `url` in the tab group labelled `label`, as a user who drags it there does. Makes the group if there is none. */
+  groupTab(url: string, label: string): Promise<void>;
   /** Open `url` in a new foreground tab, as a user does, and wait for it to load. */
   openTab(url: string): Promise<void>;
   /**
@@ -148,6 +150,8 @@ export interface LaunchOptions {
    * harness removes when it closes.
    */
   profileDir?: string;
+  /** Open the tabs of the last launch again, as Firefox does for a user who set "Open previous windows and tabs". Needs `profileDir`. */
+  restoreTabs?: boolean;
 }
 
 /**
@@ -261,6 +265,7 @@ export async function startHarness({ ports = 1 }: HarnessOptions = {}): Promise<
             "browser.download.dir": downloadDir,
             "browser.download.folderList": 2,
             "browser.download.useDownloadDir": true,
+            ...(options.restoreTabs ? { "browser.startup.page": 3 } : {}),
           },
           noReload: true,
           noInput: true,
@@ -282,6 +287,17 @@ export async function startHarness({ ports = 1 }: HarnessOptions = {}): Promise<
              }
              throw new Error("no tab shows " + arguments[0]);`,
             url,
+          ),
+        groupTab: (url, label) =>
+          marionette.script<void>(
+            `const { gBrowser } = Services.wm.getMostRecentWindow("navigator:browser");
+             const tab = gBrowser.tabs.find((t) => t.linkedBrowser.currentURI.spec === arguments[0]);
+             if (!tab) throw new Error("no tab shows " + arguments[0]);
+             const group = gBrowser.tabGroups.find((g) => g.label === arguments[1]);
+             if (group) group.addTabs([tab]);
+             else gBrowser.addTabGroup([tab], { label: arguments[1] });`,
+            url,
+            label,
           ),
         async openTab(url) {
           await marionette.script<void>(
@@ -505,6 +521,8 @@ export async function startHarness({ ports = 1 }: HarnessOptions = {}): Promise<
         async exit() {
           if (exited) return;
           exited = true;
+          // Firefox saves the tabs to restore as it quits: web-ext would kill it.
+          if (options.restoreTabs) await marionette.send("Marionette:Quit", { flags: ["eAttemptQuit"] }).catch(() => {});
           marionette.close();
           await runner.exit();
         },

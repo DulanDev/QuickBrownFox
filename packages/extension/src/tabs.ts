@@ -162,14 +162,38 @@ interface OpenAgentTabOptions {
   onOpened?: (tab: browser.tabs.Tab) => void;
 }
 
+/** An agent tab group that no live Session owns, as the popup lists it. */
+export interface LeftoverGroup {
+  id: number;
+  /** The App whose Session left it. */
+  app: string;
+  /** What the tab strip calls the group. Only shown: a group is never recognized by it. */
+  title: string;
+  /** The tabs in it that agents opened: those Close closes. */
+  tabIds: number[];
+  /** How many tabs the user put in it. Close moves them out of the group and leaves them open. */
+  kept: number;
+}
+
+/** An agent tab group this extension made. */
+interface MadeGroup {
+  /** The App it was made for. */
+  app: string;
+  /**
+   * The tabs that agents, or pages in agent tabs, opened in it, and that never left it since.
+   * Any other tab in the group is there because the user put it there.
+   */
+  opened: Set<number>;
+}
+
 export class AgentTabs {
   /** Each live Session's agent tab group. Sessions live only as long as the Daemon's link. */
   private readonly groups = new Map<string, number>();
   /**
-   * Every agent tab group this extension made since it started, and the App it was made for.
-   * Only these are ever adopted: never a group the user made, whatever its title.
+   * Every agent tab group this extension made since it started.
+   * Only these are ever adopted, or closed as leftovers: never a group the user made, whatever its title.
    */
-  private readonly made = new Map<number, string>();
+  private readonly made = new Map<number, MadeGroup>();
   /**
    * Each live Session's agent tabs: every open tab that has been in its group.
    * One that has left the group was taken over by the user.
@@ -191,10 +215,14 @@ export class AgentTabs {
   /** The frame of each tab that the last action that moves focus was sent to. */
   private readonly focusSentTo = new Map<number, number>();
 
-  /** `hooksSettled` resolves once the page events that have arrived are handled. */
+  /**
+   * `hooksSettled` resolves once the page events that have arrived are handled.
+   * `leftoversChanged` is called when `leftovers` may give another answer.
+   */
   constructor(
     private readonly consent: Consent,
     private readonly hooksSettled: () => Promise<void>,
+    private readonly leftoversChanged: () => void,
   ) {
     onTabOpened((opened) => this.joinOpenerGroup(opened));
     browser.tabs.onRemoved.addListener((tabId) => {
@@ -202,7 +230,18 @@ export class AgentTabs {
       this.named.delete(tabId);
       this.focusSentTo.delete(tabId);
       this.forgetPopups(tabId);
+      const left = [...this.made.values()].filter(({ opened }) => opened.delete(tabId));
+      if (left.length > 0) this.leftoversChanged();
     });
+    browser.tabs.onUpdated.addListener((tabId) => void this.forgetTakenOver(tabId), { properties: ["groupId"] });
+  }
+
+  /** A tab joined or left a group. One the user took out of an agent tab group is theirs, even if they put it back. */
+  private async forgetTakenOver(tabId: number): Promise<void> {
+    // Where the tab is now, not where the event says: a group that moves to another window leaves and joins again.
+    const tab = await getTab(tabId);
+    for (const [groupId, { opened }] of this.made) if (tab?.groupId !== groupId) opened.delete(tabId);
+    this.leftoversChanged();
   }
 
   /** A frame reports that Firefox blocked a window its page asked for: it counts only if an agent's action there set it off. */
@@ -232,6 +271,7 @@ export class AgentTabs {
         } else {
           // Firefox moves the tab into the group's window, if it opened in another.
           await browser.tabs.group({ tabIds: [tabId], groupId });
+          this.made.get(groupId)?.opened.add(tabId);
         }
         this.agentTabIds.get(sessionId)?.add(tabId);
       });
@@ -262,6 +302,7 @@ export class AgentTabs {
       this.groups.delete(session.id);
       this.agentTabIds.delete(session.id);
       this.popupTabIds.delete(session.id);
+      this.leftoversChanged();
       await this.consent.endSession(session.id);
     });
     this.opening = ended;
@@ -274,7 +315,42 @@ export class AgentTabs {
     this.groups.clear();
     this.agentTabIds.clear();
     this.popupTabIds.clear();
+    this.leftoversChanged();
     void this.consent.endAllSessions();
+  }
+
+  /** The groups that no live Session owns, of those this extension made since it started: never one the user made. */
+  async leftovers(): Promise<LeftoverGroup[]> {
+    const [open, groups] = await Promise.all([browser.tabs.query({}), browser.tabGroups.query({})]);
+    const owned = new Set(this.groups.values());
+    return [...this.made]
+      .filter(([id]) => !owned.has(id))
+      .map(([id, { app, opened }]) => {
+        const inGroup = open.filter((t) => t.groupId === id).map((t) => t.id!);
+        const tabIds = inGroup.filter((tabId) => opened.has(tabId));
+        return { id, app, title: groups.find((g) => g.id === id)?.title ?? "", tabIds, kept: inGroup.length - tabIds.length };
+      })
+      .filter(({ tabIds }) => tabIds.length > 0);
+  }
+
+  /**
+   * The user closes these tabs, which the popup listed. Only those that are in
+   * a leftover group now: a Session may have adopted the group since. The tabs
+   * the user put in the group are moved out first, and stay open.
+   * Queued like opening an agent tab, so no Session adopts a group while it closes.
+   */
+  closeLeftovers(shown: number[]): Promise<void> {
+    const closed = this.opening.then(async () => {
+      for (const { id, tabIds } of await this.leftovers()) {
+        const closing = tabIds.filter((tabId) => shown.includes(tabId));
+        if (closing.length === 0) continue;
+        const theirs = (await browser.tabs.query({})).filter((t) => t.groupId === id && !tabIds.includes(t.id!)).map((t) => t.id!);
+        if (theirs.length > 0) await browser.tabs.ungroup(theirs);
+        await browser.tabs.remove(closing);
+      }
+    });
+    this.opening = closed.catch(() => {});
+    return closed;
   }
 
   /** Whether any live Session has agent tabs. */
@@ -1352,7 +1428,7 @@ export class AgentTabs {
    */
   private async adoptableGroup(session: SessionRef): Promise<number | undefined> {
     const owned = new Set(this.groups.values());
-    for (const [groupId, app] of this.made) {
+    for (const [groupId, { app }] of this.made) {
       if (app !== session.app || owned.has(groupId)) continue;
       try {
         await browser.tabGroups.get(groupId);
@@ -1389,6 +1465,7 @@ export class AgentTabs {
         // The adopted group's tabs are the Session's agent tabs now.
         const inGroup = (await browser.tabs.query({})).filter((t) => t.groupId === groupId).map((t) => t.id!);
         this.agentTabIds.set(session.id, new Set([...(this.agentTabIds.get(session.id) ?? []), ...inGroup]));
+        this.leftoversChanged();
       }
     }
     const windowId = groupId === undefined ? undefined : (await browser.tabGroups.get(groupId)).windowId;
@@ -1402,12 +1479,13 @@ export class AgentTabs {
     onOpened?.(tab);
     if (groupId !== undefined) {
       await browser.tabs.group({ tabIds: [tab.id!], groupId });
+      this.made.get(groupId)?.opened.add(tab.id!);
     } else {
       const created = await browser.tabs.group({ tabIds: [tab.id!], createProperties: { windowId: tab.windowId } });
       const titles = (await browser.tabGroups.query({})).map((g) => g.title ?? "");
       await browser.tabGroups.update(created, { title: groupTitle(session.app, titles) });
       this.groups.set(session.id, created);
-      this.made.set(created, session.app);
+      this.made.set(created, { app: session.app, opened: new Set([tab.id!]) });
     }
     const tabs = this.agentTabIds.get(session.id) ?? new Set<number>();
     this.agentTabIds.set(session.id, tabs.add(tab.id!));

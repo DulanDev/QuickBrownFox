@@ -110,6 +110,8 @@ describe("the welcome page", () => {
       { type: "set-eval", on: true },
       { type: "stop" },
       { type: "resume" },
+      { type: "leftovers" },
+      { type: "close-leftovers", shown: [1] },
     ]) {
       expect(await page.send(message), message.type).toBeNull();
     }

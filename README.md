@@ -165,6 +165,7 @@ The extension enforces these rules, whatever the Daemon or an agent asks:
 - **Stop.** *Stop all agents* in the popup halts every session at once, until you press Resume.
 - **Blocked sites.** Sites you block are off limits, even under *Read any site*.
 - **Agent tabs.** Agents open their own tabs, in a tab group named after the AI app. They may read your own tabs, with consent, but never act on them.
+- **Tabs left open.** When a session ends, its tabs stay open. The popup lists those groups under *Tabs agents left open*, and *Close* closes the tabs agents opened. A tab you put in the group stays open. The list starts empty after Firefox or the extension restarts: close older groups in the tab strip.
 - **Scripts.** `eval` is off until you turn it on in the popup.
 - **Off-limits pages.** QuickBrownFox works only on `http(s)` pages. It never touches `about:` pages, extension pages or the add-ons store.
 - **Audit log.** Every call is recorded with the app and session that made it. You can view the log from the popup. Calls in private windows are logged too, but never saved: they are gone once Firefox or the extension restarts.

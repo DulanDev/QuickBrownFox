@@ -247,7 +247,7 @@ A single column, 340px wide, sized to its content; the popup scrolls once, with 
 
 Rows are a flex line: text that takes the space, then its buttons. In the urgent group the request sentence takes its own line, any note its own below that, and the buttons wrap below them. Input rows pair a field with its submit button with a 6px gap. The spacing rhythm is small and even: 4, 6, 8, 10, 12px.
 
-Group order is fixed by importance: Requests (only when pending), Connection (with the add-on's and the Daemon's versions, Pairing, then the Daemon port, inside it), Read any site, Waiting for your answer, Sites agents may read, Blocked sites, Audit log.
+Group order is fixed by importance: Requests (only when pending), Connection (with the add-on's and the Daemon's versions, Pairing, then the Daemon port, inside it), Tabs agents left open (only when there are leftover groups), Read any site, Waiting for your answer, Sites agents may read, Blocked sites, Audit log.
 
 ## Elevation & Depth
 
@@ -271,7 +271,7 @@ Quiet, native-feeling, one accent at most per group.
 - **Primary:** Deep Fox fill and border with white text (dark: Lifted Fox with Night Ink text). Used for answering a request (Allow Read) and submitting a form (Pair).
 - **Primary hover:** fill and border move to Ember (accent-hover); the text colour stays. No brightness filters.
 - **Secondary:** Control fill, Control-line border, Ink text; hover moves to Control-hover.
-- **Row action:** a secondary button at 3px 9px, text only (Allow Interact on a Read request, Deny, Revoke, Unblock, Block). Its accessible name says which Site it acts on.
+- **Row action:** a secondary button at 3px 9px, text only (Allow Interact on a Read request, Deny, Revoke, Unblock, Block, Close). Its accessible name says which Site or App it acts on.
 - **Icons:** Lucide at 14px, decorative (`aria-hidden`), only on primary and mode actions (Allow Read, Allow Interact this session, Pair, Un-pair, Until Firefox closes, Always, Turn off, Don't wait, Wait for me) and on the welcome page's Copy buttons.
 - **Disabled:** 55% opacity, default cursor. A row's buttons stay disabled once pressed until the list changes.
 - **Focus:** 2px accent outline, 2px offset.
@@ -294,6 +294,9 @@ Each request is a sentence in body strong (who asks for what, on which Site), th
 
 ### Waiting for your answer
 A state line and one secondary button, as under Read any site. Both states are idle: neither widens consent. On (the default) offers "Don't wait"; off offers "Wait for me", and its line says that requests still show.
+
+### Tabs agents left open
+Shown only while there are leftover groups: no empty state. A soft-grey line says why they are there, then a row per group with the App's name and "Close 3 tabs". The button always says how many tabs it closes. Where one App left several groups, each row adds the group's title. Tabs the user put in the group get a soft-grey note under the row: "The tab you put in this group stays open." With more than one group, "Close all 5 tabs" follows the list. All buttons are secondary.
 
 ### Inputs
 - **Style:** Control fill, Control-line border, 7px radius, 5px 9px padding, soft-grey placeholder.
@@ -333,6 +336,6 @@ A tab, not a panel: the popup's header, groups, state line and buttons in one co
 - **Don't** load remote fonts, images or scripts; the extension ships with the default CSP and AMO rules.
 - **Don't** put white text on #E8501A or use it outside the mark.
 - **Don't** add a second accent colour or make a consent-widening control primary.
-- **Don't** put icons on row actions (Allow Interact on a Read request, Deny, Revoke, Unblock, Block).
+- **Don't** put icons on row actions (Allow Interact on a Read request, Deny, Revoke, Unblock, Block, Close).
 - **Don't** add inner scroll areas; the popup scrolls once.
 - **Don't** separate rows with shadows or filled bars; use the hairline.
