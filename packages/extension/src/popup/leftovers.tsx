@@ -31,7 +31,7 @@ export function Leftovers({ groups, show }: { groups: LeftoverGroup[]; show: (gr
 
 /** The App's name, and the group's title where the App left several, so the user can find each in the tab strip. */
 const groupName = ({ app, title }: LeftoverGroup, groups: LeftoverGroup[]) =>
-  groups.filter((g) => g.app === app).length > 1 ? `${app} (${title})` : app;
+  groups.filter((g) => g.app === app).length > 1 ? `${app} · ${title}` : app;
 
 const keptNote = (kept: number) => (kept === 1 ? "The tab you put in this group stays open." : `The ${kept} tabs you put in this group stay open.`);
 

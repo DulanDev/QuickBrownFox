@@ -39,8 +39,9 @@ function Popup() {
         <StopControl stopped={stopped} show={showStopped} />
         {/* A waiting agent comes next. */}
         <Requests view={consent} show={showConsent} />
-        <Connection status={status} dataConsent={dataConsent} />
+        {/* Only there while there is something to close, so it goes where it shows without scrolling. */}
         <Leftovers groups={leftovers} show={showLeftovers} />
+        <Connection status={status} dataConsent={dataConsent} />
         <ReadAnySite view={consent} show={showConsent} />
         <Waiting view={consent} show={showConsent} />
         <Grants view={consent} show={showConsent} />

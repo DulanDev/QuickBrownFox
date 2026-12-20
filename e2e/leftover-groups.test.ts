@@ -135,10 +135,10 @@ describe("the popup's list of leftover agent tab groups", () => {
     await Promise.all([app.close(), second.close(), desktop.close()]);
     const popup = await firefox.openPopup();
     await popup.waitForText(
-      /\nClaude Code \(QBF - Claude Code\)\n+Close 1 tab\n+Claude Code \(QBF - Claude Code \(2\)\)\n+Close 1 tab\n+Claude Desktop\n+Close 2 tabs\n+Close all 4 tabs\n/,
+      /\nClaude Code · QBF - Claude Code\n+Close 1 tab\n+Claude Code · QBF - Claude Code \(2\)\n+Close 1 tab\n+Claude Desktop\n+Close 2 tabs\n+Close all 4 tabs\n/,
     );
 
-    await popup.click("Close 1 tab of Claude Code (QBF - Claude Code (2))");
+    await popup.click("Close 1 tab of Claude Code · QBF - Claude Code (2)");
 
     await popup.waitForText(/\nClaude Code\n+Close 1 tab\n+Claude Desktop\n+Close 2 tabs\n+Close all 3 tabs\n/);
     expect(await urls(firefox)).not.toContain(b);

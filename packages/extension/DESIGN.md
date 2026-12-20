@@ -247,7 +247,7 @@ A single column, 340px wide, sized to its content; the popup scrolls once, with 
 
 Rows are a flex line: text that takes the space, then its buttons. In the urgent group the request sentence takes its own line, any note its own below that, and the buttons wrap below them. Input rows pair a field with its submit button with a 6px gap. The spacing rhythm is small and even: 4, 6, 8, 10, 12px.
 
-Group order is fixed by importance: Requests (only when pending), Connection (with the add-on's and the Daemon's versions, Pairing, then the Daemon port, inside it), Tabs agents left open (only when there are leftover groups), Read any site, Waiting for your answer, Sites agents may read, Blocked sites, Audit log.
+Group order is fixed by importance: Requests (only when pending), Tabs agents left open (only when there are leftover groups), Connection (with the add-on's and the Daemon's versions, Pairing, then the Daemon port, inside it), Read any site, Waiting for your answer, Sites agents may read, Blocked sites, Audit log.
 
 ## Elevation & Depth
 
@@ -296,7 +296,7 @@ Each request is a sentence in body strong (who asks for what, on which Site), th
 A state line and one secondary button, as under Read any site. Both states are idle: neither widens consent. On (the default) offers "Don't wait"; off offers "Wait for me", and its line says that requests still show.
 
 ### Tabs agents left open
-Shown only while there are leftover groups: no empty state. A soft-grey line says why they are there, then a row per group with the App's name and "Close 3 tabs". The button always says how many tabs it closes. Where one App left several groups, each row adds the group's title. Tabs the user put in the group get a soft-grey note under the row: "The tab you put in this group stays open." With more than one group, "Close all 5 tabs" follows the list. All buttons are secondary.
+Shown only while there are leftover groups: no empty state. A soft-grey line says why they are there, then a row per group with the App's name and "Close 3 tabs". The button always says how many tabs it closes. Where one App left several groups, each row adds the group's title: "Claude Code · QBF - Claude Code (2)". Tabs the user put in the group get a soft-grey note under the row: "The tab you put in this group stays open." With more than one group, "Close all 5 tabs" follows the list. All buttons are secondary.
 
 ### Inputs
 - **Style:** Control fill, Control-line border, 7px radius, 5px 9px padding, soft-grey placeholder.
