@@ -35,6 +35,8 @@ export function offsetOf({ name: command, flags: { offset } }: ParsedCommand, na
 
 /** A part the extension gave, and how to write about it. */
 export interface Part extends PartResult {
+  /** Lines of our own above the part, such as what was read. The offset does not count them. */
+  head?: readonly string[];
   /** The part itself: a text, counted in characters, or a list's lines, counted in lines. */
   content: string | readonly string[];
   /** How much is left after it, counted the same way. */
@@ -51,7 +53,7 @@ export interface Part extends PartResult {
 
 /** The part as the step's output, with the command that reads on if something is left. */
 export function describePart(command: ParsedCommand, spec: CommandShape, part: Part): StepOutput {
-  const { content, left, offset: start } = part;
+  const { content, left, offset: start, head = [] } = part;
   const asked = Number(command.flags.offset ?? 0);
   if (start === undefined && asked > 0) {
     // It ignored the offset: this is the start again, not the next part.
@@ -67,12 +69,13 @@ export function describePart(command: ParsedCommand, spec: CommandShape, part: P
   /** The way to read on after the first `read` units of the part, if there is more and the extension can. */
   const readOnAfter = (read: number): string | undefined =>
     start === undefined || start + read >= total ? undefined : nextCommand(command, spec, start + read);
-  const lines = [content.length === 0 ? (part.empty ?? "") : body];
+  const lines = [...head, content.length === 0 ? (part.empty ?? "") : body];
+  const headLength = head.reduce((length, line) => length + line.length + 1, 0);
   if (left > 0) {
     const next = readOnAfter(content.length);
     lines.push(`[${part.cutNote}${next === undefined ? "" : `. Read on with ${next}`}]`);
   }
-  return { text: [...lines, ...(part.notes ?? [])].join("\n"), readOn: (shown) => readOnAfter(unitsShown(content, shown)) };
+  return { text: [...lines, ...(part.notes ?? [])].join("\n"), readOn: (shown) => readOnAfter(unitsShown(content, Math.max(0, shown - headLength))) };
 }
 
 /** How many of the content's characters, or of its whole lines, its first `shown` characters hold. */

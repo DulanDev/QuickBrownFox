@@ -43,6 +43,7 @@ import {
   REDACTED,
   MAX_LINK_URL_CHARS,
   type LinksResult,
+  type MarkdownResult,
   type ValueResult,
   DEFAULT_DOWNLOAD_MS,
   DOWNLOAD_START_MS,
@@ -272,10 +273,11 @@ const historyCommand = (action: HistoryAction, summary: string): CommandSpec => 
   },
 });
 
-const GET_WHAT = ["url", "title", "text", "links", "value", "count"] as const;
+const GET_WHAT = ["url", "title", "text", "markdown", "links", "value", "count"] as const;
 /** What `--offset` counts, for each kind of `get` that takes it. */
 const GET_OFFSET_UNITS: Readonly<Partial<Record<(typeof GET_WHAT)[number], string>>> = {
   text: "characters",
+  markdown: "characters",
   links: "links",
   value: "characters or chosen options",
 };
@@ -288,12 +290,23 @@ function getOffset(command: ParsedCommand): number | undefined {
 
 const get: CommandSpec = {
   name: "get",
-  summary: "Read the current tab's url or title, the text or links of the page or one element, a field's value, or count elements.",
+  summary: "Read the current tab's url or title, the text, Markdown or links of the page or one element, a field's value, or count elements.",
   details:
     "get url             the current tab's URL\n" +
     "get title           the current tab's title\n" +
     "get text            the page's visible text\n" +
     "get text <target>   that element's visible text\n" +
+    "get markdown        the page's main part as Markdown: headings, lists, links, tables, quotes, code, and\n" +
+    "                    images as ![their alternative text]. The main part is the page's one <main>, or\n" +
+    "                    else its one <article>. If it marks none, or several, the whole page is read. The\n" +
+    "                    first line says which. `get text` always reads the whole page.\n" +
+    "                    Not shown: bold and italics, form fields, audio and video, images without a text,\n" +
+    "                    and the links, images and buttons in a code block. A link that get links leaves\n" +
+    "                    out is its text alone, and secrets in URLs are hidden as they are there. A frame\n" +
+    "                    is the line [iframe \"name\"].\n" +
+    "                    A \\ before a sign means that the sign is the page's own text. Outside of code, a\n" +
+    "                    line in [ ] without a \\ is a note of this tool, never the page's.\n" +
+    "get markdown <target>  that element as Markdown\n" +
     "get links           the links the page shows, one line each, in page order: `text — URL`, or the URL\n" +
     "                    alone for a link with no name. Open one with `goto <URL>`.\n" +
     "                    The same link twice in a row is one line. Links that only run a script, jump\n" +
@@ -307,11 +320,13 @@ const get: CommandSpec = {
     "                    card security code or one-time code is never read.\n" +
     "get count <target>  how many elements the target matches, 0 included. The one place where a target\n" +
     "                    may match several elements.\n" +
-    "Text, links and values are cut at 20,000 characters, links always between two. The note under a cut\n" +
-    "gives the command for the next part, such as `get text --offset 20000`: run it as it is, one part per\n" +
-    "call. --offset counts characters, or links for get links, or chosen options for a select.\n" +
+    "Text, Markdown, links and values are cut at 20,000 characters, links always between two. The note\n" +
+    "under a cut gives the command for the next part, such as `get text --offset 20000`: run it as it is,\n" +
+    "one part per call. --offset counts characters, or links for get links, or chosen options for a select.\n" +
+    "A part of Markdown that starts inside a code block or a table says so, and repeats the line that opens\n" +
+    "the block, or the table's header. One that starts inside a list just goes on, at the item's indent.\n" +
     "The page can change between two reads: what moved may then be missing, or show twice.\n" +
-    "Text and links are the page's own: to read a frame's, name a target in that frame.\n" +
+    "Text, Markdown and links are the page's own: to read a frame's, name a target in that frame.\n" +
     "All but url and title need the user's Read consent for the page's Site. Without it the step waits a\n" +
     "while for the user to allow it. If they don't, it fails and says what to ask them.\n\n" +
     SEE_TARGETS,
@@ -339,6 +354,9 @@ const get: CommandSpec = {
     const partParams = { tabId, ...targetParams, ...(offset === undefined ? {} : { offset }) };
     if (what === "text") {
       return describePart(command, get, textPart(await callTab<TextPart>(engine, ExtensionMethods.text, partParams), "text"));
+    }
+    if (what === "markdown") {
+      return describePart(command, get, markdownPart(await callTab<MarkdownResult>(engine, ExtensionMethods.markdown, partParams)));
     }
     if (what === "links") {
       return describePart(command, get, linksPart(await callTab<LinksResult>(engine, ExtensionMethods.links, partParams)));
@@ -376,6 +394,24 @@ function textPart({ text, cut, offset }: TextPart, what: string): Part {
     cutNote: `${what} cut at ${text.length.toLocaleString("en-US")} characters: ${cut.toLocaleString("en-US")} more not shown`,
     describeWhole: (total) => `the ${what} is ${counted(total, "character")} long`,
   };
+}
+
+/** The Markdown, with lines above it that say what was read, and which code block or table the part starts inside of. */
+function markdownPart(result: MarkdownResult): Part {
+  const head: string[] = [];
+  if (result.offset === 0 && result.read === "main") {
+    head.push("[only the page's main part was read: `get text` reads the whole page]");
+  } else if (result.offset === 0 && result.read === "page") {
+    const marks = result.mainParts ? counted(result.mainParts, "main part") : "no main part that has content";
+    head.push(`[this page marks ${marks}: the whole page was read]`);
+  }
+  if (result.inside !== undefined) {
+    const { kind, opening } = result.inside;
+    const [what, line] = kind === "code" ? ["a code block", "opening line"] : ["a table", "header"];
+    head.push(`[this part starts inside ${what}${opening === undefined ? "" : `: its ${line} is repeated here`}]`);
+    if (opening !== undefined) head.push(opening);
+  }
+  return { ...textPart(result, "markdown"), head, empty: "(no content)" };
 }
 
 /** The links, one per line, with a note each on those past the cap, those with a secret, and those left out. */

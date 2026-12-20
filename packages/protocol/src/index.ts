@@ -8,5 +8,6 @@ export * from "./keys.ts";
 export * from "./upload.ts";
 export * from "./requests.ts";
 export * from "./links.ts";
+export * from "./markdown.ts";
 export * from "./parts.ts";
 export * from "./console.ts";

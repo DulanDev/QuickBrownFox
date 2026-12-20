@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<meta charset="utf-8" />
+<title>Roles</title>
+<!-- Lists and tables made with ARIA roles, text between their parts, and names that lead to a field. -->
+<article>
+  <div role="list"><a role="listitem" href="/jobs/1">Engineer</a><div><a role="listitem" href="/jobs/2"><h3>Designer</h3>Berlin</a></div></div>
+  <div role="list">No results <b>yet</b></div>
+  <ul>Fruit: <i>fresh</i><li>Apple</li></ul>
+  <div role="grid">
+    <div role="row"><span role="columnheader">Job</span><span role="columnheader">City</span></div>
+    <a role="row" href="/jobs/3"><span role="gridcell">Nurse</span><span role="gridcell">Oslo</span></a>
+    <div role="row"><a role="gridcell" href="/jobs/4">Cook</a>Rome</div>
+  </div>
+  <div role="img" aria-label="Tickets">Sold out <a href="/more">more</a></div>
+  <pre><div>a</div><div>
+</div><div>b</div></pre>
+  <input id="card" autocomplete="cc-number" value="4111111111111111" />
+  <input id="name" value="Ada typed" />
+  <a href="/nested"><span aria-labelledby="card"></span></a>
+  <a href="/owned" aria-owns="name"></a>
+</article>
