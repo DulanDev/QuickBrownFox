@@ -107,7 +107,9 @@ export async function openPopup(marionette: Marionette, timeoutMs = 10_000): Pro
         `const b = document.querySelector("browser.webextension-popup-browser");
          // A panel that is still "showing" drops input, as it would a user's.
          return !!b && b.closest("panel")?.state === "open" && b.currentURI.spec.endsWith("/popup.html") &&
-           b.contentDocument?.readyState === "complete";`,
+           b.contentDocument?.readyState === "complete" &&
+           // It draws once the background page has answered: before that there is nothing to click.
+           b.contentDocument.querySelector("main") !== null;`,
       ),
     timeoutMs,
     "the popup to open",

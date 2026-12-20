@@ -344,10 +344,14 @@ export class AgentTabs {
 
   /** The groups that no live Session owns, of those this extension made since it started: never one the user made. */
   async leftovers(): Promise<LeftoverGroup[]> {
+    const unowned = () => {
+      const owned = new Set(this.groups.values());
+      return [...this.made].filter(([id, { maybeOwner }]) => !owned.has(id) && maybeOwner === undefined);
+    };
+    // Mostly there is none, and the popup waits for this answer before it shows anything.
+    if (unowned().length === 0) return [];
     const [open, groups] = await Promise.all([browser.tabs.query({}), browser.tabGroups.query({})]);
-    const owned = new Set(this.groups.values());
-    return [...this.made]
-      .filter(([id, { maybeOwner }]) => !owned.has(id) && maybeOwner === undefined)
+    return unowned()
       .map(([id, { app, opened }]) => {
         const inGroup = open.filter((t) => t.groupId === id).map((t) => t.id!);
         return {
