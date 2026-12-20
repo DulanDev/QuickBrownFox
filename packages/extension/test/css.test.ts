@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { matchesAcross, splitSelector, type SelectorTree } from "../src/snapshot/css.ts";
+import { exceptValueTests, matchesAcross, splitSelector, type SelectorTree } from "../src/snapshot/css.ts";
 
 describe("splitSelector", () => {
   it("splits a selector list into compounds joined by combinators", () => {
@@ -70,5 +70,56 @@ describe("matchesAcross", () => {
 
   it("matches when any selector of a list matches", () => {
     expect(match("page/card/c", "nope, card c")).toBe(true);
+  });
+});
+
+describe("exceptValueTests", () => {
+  const except = (selector: string) => exceptValueTests(selector, ".s");
+
+  it("lets no test of a value match the elements left out, wherever it is in the selector", () => {
+    expect(except("input[value]")).toBe("input[value]:not(.s)");
+    expect(except(`form:has([value^="4"], a) > [x][value*='1' i].b`)).toBe(`form:has([value^="4"]:not(.s), a) > [x][value*='1' i]:not(.s).b`);
+    expect(except("[aria-valuetext=a][aria-valuenow='1']")).toBe("[aria-valuetext=a]:not(.s)[aria-valuenow='1']:not(.s)");
+  });
+
+  it("sees the test however it is written", () => {
+    for (const test of ["[ VALUE = a ]", "[value|='4']", "[*|value^='4']", "[|value]", "[v\\61lue^='4']", "[v\\000061 lue]", `[value="]"]`]) {
+      expect(except(test), test).toBe(`${test}:not(.s)`);
+    }
+  });
+
+  it("leaves every other selector as it is", () => {
+    for (const selector of [
+      "a[href='x[value]']",
+      "[data-value='1']",
+      `[title="it's [value]"] > b`,
+      "option.value",
+      "a /* [lang] */ b, :is(url(/*), b)",
+      "\\[value\\]",
+      "[lang|=en]",
+    ]) {
+      expect(except(selector), selector).toBe(selector);
+    }
+  });
+
+  it("gives nothing where it could read a selector that mentions a value otherwise than the browser does", () => {
+    for (const doubtful of [
+      // Not closed: browsers take it, but nothing can be added after it.
+      "[value^='4",
+      "[value^='4'",
+      "a:has([value",
+      "[value^='4\\",
+      // What these hold is read in ways of its own, so a test can hide behind it.
+      "/*'*/a[value^='4,b']/*'*/",
+      "a[value] /*",
+      ":is(url(/*), [value^='4'], [x='*/'])",
+      ":is(URL(/*), [value^='4'], [x='*/'])",
+      ":is(\\75rl(/*), [value^='4'], [x='*/'])",
+      ":is(\\url(/*), [value^='4'], [x='*/'])",
+      ":is(u\\72 l(/*), [value^='4'], [x='*/'])",
+      ':is([x="a\n"], [value^=\'4\'], [y=""])',
+    ]) {
+      expect(except(doubtful), doubtful).toBeUndefined();
+    }
   });
 });

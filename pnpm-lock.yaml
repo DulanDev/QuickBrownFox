@@ -4,6 +4,11 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+patchedDependencies:
+  dom-accessibility-api@0.7.1:
+    hash: fafad9258e56bb5928cffdda00dac0dff16fdf3b983e285fd4f7bfd0213acdf8
+    path: patches/dom-accessibility-api@0.7.1.patch
+
 importers:
 
   .:
@@ -65,7 +70,7 @@ importers:
     dependencies:
       dom-accessibility-api:
         specifier: ^0.7.1
-        version: 0.7.1
+        version: 0.7.1(patch_hash=fafad9258e56bb5928cffdda00dac0dff16fdf3b983e285fd4f7bfd0213acdf8)
       lucide-react:
         specifier: ^1.90.0
         version: 1.90.0(@types/react@19.3.3)(react@19.3.1)
@@ -3045,7 +3050,7 @@ snapshots:
 
   detect-libc@2.1.2: {}
 
-  dom-accessibility-api@0.7.1: {}
+  dom-accessibility-api@0.7.1(patch_hash=fafad9258e56bb5928cffdda00dac0dff16fdf3b983e285fd4f7bfd0213acdf8): {}
 
   dom-serializer@2.0.0:
     dependencies:

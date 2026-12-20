@@ -9,11 +9,11 @@
  * `aim` with the checks it needs, then acts on the element and point it gives.
  */
 import type { ScrollDirection, ScrollResult, UploadFile } from "@quickbrownfox/protocol";
-import { computeAccessibleName } from "dom-accessibility-api";
 import { characterKey, parseKey } from "@quickbrownfox/protocol";
 import { caretToEnd, editingHost, isFormatted, replaceEditorText, replaceFieldText, textField, type TextField } from "./editing.ts";
 import { focusedElement, followFocus, holdsFrame, isFocusable, moveFocus, tellFocus } from "./focus.ts";
 import { ENTER, pressKey, type NotSubmitted } from "./keyboard.ts";
+import { accessibleName } from "./name.ts";
 import { renderedElements, shadowRootOf } from "./rendered.ts";
 
 /** Where an element is aimed at, in its frame's viewport. */
@@ -626,7 +626,7 @@ export function describeElement(element: Element): string {
   const tag = element.localName;
   const editable = (element as HTMLElement).isContentEditable || element.matches(EDITABLE) || element.querySelector(EDITABLE) !== null;
   const text = editable ? "" : element.textContent;
-  const name = (element.getAttribute("aria-label") || computeAccessibleName(element) || text || "").replace(/\s+/g, " ").trim();
+  const name = (element.getAttribute("aria-label") || accessibleName(element) || text || "").replace(/\s+/g, " ").trim();
   if (name !== "") return `${tag} ${JSON.stringify(name.length > DESCRIBE_TEXT_CHARS ? `${name.slice(0, DESCRIBE_TEXT_CHARS - 1)}…` : name)}`;
   return element.id === "" ? tag : `${tag}#${element.id}`;
 }

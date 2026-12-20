@@ -22,7 +22,8 @@ import { elementMarkdown, pageMarkdown, type PageMarkdown } from "./markdown-wal
 import { compactOutline, formatOutline, keepInteractive, limitDepth, type OutlineChild } from "./outline.ts";
 import { renderedOrder, renderedText } from "./rendered.ts";
 import { FrameNumbers, RefRegistry } from "./refs.ts";
-import { readValue, secretField, type FieldValue } from "./value.ts";
+import { secretField } from "./secret.ts";
+import { readValue, type FieldValue } from "./value.ts";
 import { nodeOf, walkDocument, walkScope } from "./walk.ts";
 
 export interface SnapshotOptions {

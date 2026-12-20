@@ -1466,7 +1466,7 @@ function answered<T>(answer: PageAnswer<T>, waitedMs = ACTIONABLE_WAIT_MS): T {
     case "no-match":
       throw new RpcError(ErrorCodes.noMatch, `nothing matches ${target}. Run \`snapshot\` to see the elements on the page.`);
     case "bad-selector":
-      throw new RpcError(ErrorCodes.badTarget, `Firefox rejects ${target} as a CSS selector. Run \`help targets\` for the ways to name an element.`);
+      throw new RpcError(ErrorCodes.badTarget, `can't use ${target} as a CSS selector. Run \`help targets\` for the ways to name an element.`);
     case "several": {
       const left = answer.count - answer.matches.length;
       const lines = [

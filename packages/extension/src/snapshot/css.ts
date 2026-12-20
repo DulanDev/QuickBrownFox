@@ -10,6 +10,9 @@
  * Compounds (`button.primary:not(.x)`) are never taken apart, so what is
  * inside `:is()`, `:not()` or `:has()` still matches within one tree.
  *
+ * A selector is also changed here so that it can't test secret fields' values
+ * (`exceptValueTests`), before it is split.
+ *
  * Splitting is pure, and matching works on any tree, so both are tested
  * without a page.
  */
@@ -105,6 +108,59 @@ export function splitSelector(selector: string): ComplexSelector[] | undefined {
   if (pending !== undefined && pending !== " ") return undefined;
   list.push(steps);
   return list;
+}
+
+/** The attributes that hold a field's value. The name of each has "value" in it. */
+const VALUE_ATTRIBUTES = new Set(["value", "aria-valuetext", "aria-valuenow"]);
+
+/**
+ * The selector, changed so that its tests of a value, such as `[value^="4"]`,
+ * match no element that `except` matches: it reads as if those elements had
+ * no such attribute, inside `:has()` and `:not()` too.
+ *
+ * Undefined if the selector mentions a value and this simple reading of it
+ * could differ from the browser's: a test could then hide from it. So
+ * comments and `url()` are refused, and strings or brackets not closed.
+ */
+export function exceptValueTests(selector: string, except: string): string | undefined {
+  if (!/value/i.test(unescaped(selector))) return selector;
+  // Escapes and strings are read whole, so that a bracket in one counts for nothing.
+  const token = /\\[^]|"(?:\\[^]|[^"\\\n\r\f])*"|'(?:\\[^]|[^'\\\n\r\f])*'|\/\*|url\(|[^]/gi;
+  let out = "";
+  /** The attribute test being read, from its bracket on. */
+  let test: string | undefined;
+  /** An escape that may stand for a letter was read: a function after it may be `url`. */
+  let escaped = false;
+  for (const [piece] of selector.matchAll(token)) {
+    if (piece === "/*" || /^url\($/i.test(piece) || piece === '"' || piece === "'") return undefined;
+    if (/^\\[\da-z]/i.test(piece)) escaped = true;
+    if (piece === "(" && escaped) return undefined;
+    if (test === undefined) {
+      if (piece === "[") test = piece;
+      else out += piece;
+      continue;
+    }
+    test += piece;
+    if (piece !== "]") continue;
+    out += testsValue(test) ? `${test}:not(${except})` : test;
+    test = undefined;
+  }
+  return test === undefined ? out : undefined;
+}
+
+/** The selector with its escapes read: `v\61lue` is `value`. */
+function unescaped(selector: string): string {
+  return selector.replace(/\\(?:([\da-f]{1,6})(?:\r\n|[ \t\n\r\f])?|([^]))/gi, (_, hex: string | undefined, char: string) => {
+    if (hex === undefined) return char;
+    const code = parseInt(hex, 16);
+    return code <= 0x10ffff ? String.fromCodePoint(code) : "\ufffd";
+  });
+}
+
+/** Whether an attribute test may be of a field's value. One whose name isn't written plainly, as with an escape, may be. */
+function testsValue(test: string): boolean {
+  const plain = /^\[\s*(?:(?:\*|[\w-]*)\|)?([\w-]+)\s*(?:[~|^$*]?=|\])/.exec(test);
+  return plain === null || VALUE_ATTRIBUTES.has(plain[1]!.toLowerCase());
 }
 
 /** Whether the element matches any of the complex selectors. */
