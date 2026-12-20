@@ -51,7 +51,11 @@ const consent = new Consent(
   () => stop.isStopped(),
 );
 // The hooks ask the tabs for each frame's access, so they come after: `tabs` calls back only during an action.
-const tabs = new AgentTabs(consent, () => hooks.settled());
+const tabs = new AgentTabs(
+  consent,
+  () => hooks.settled(),
+  () => notifyPopup({ type: "leftovers-changed" }),
+);
 const network = new NetworkCapture();
 const audit = new AuditLog(
   () => notifyPopup({ type: "audit-changed" }),
@@ -176,7 +180,7 @@ const moveLink = (result: PortResult): PortResult => {
 const POPUP_URL = browser.runtime.getURL("popup.html");
 
 browser.runtime.onMessage.addListener((message: PopupRequest, sender) => {
-  // Only our popup may pair, un-pair, change the port or change consent: never a content script or another extension.
+  // Only our popup may pair, un-pair, change the port, change consent or close leftover tabs: never a content script or another extension.
   if (sender.id !== browser.runtime.id || !sender.url?.startsWith(POPUP_URL)) return undefined;
   switch (message?.type) {
     case "status":
@@ -232,6 +236,11 @@ browser.runtime.onMessage.addListener((message: PopupRequest, sender) => {
     case "set-eval":
       if (typeof message.on !== "boolean") return undefined;
       return evalSetting.set(message.on).then(() => evalSetting.isOn());
+    case "leftovers":
+      return tabs.leftovers();
+    case "close-leftovers":
+      if (!Array.isArray(message.shown)) return undefined;
+      return tabs.closeLeftovers(message.shown.map(Number)).then(() => tabs.leftovers());
     default:
       return undefined;
   }

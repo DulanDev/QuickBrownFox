@@ -30,7 +30,10 @@ export type PopupRequest =
   | { type: "resume" }
   | { type: "eval-state" }
   /** The user turned `eval` on, past its warning, or off. */
-  | { type: "set-eval"; on: boolean };
+  | { type: "set-eval"; on: boolean }
+  | { type: "leftovers" }
+  /** `shown` is the ids of the tabs the button spoke of: no other tab is closed. */
+  | { type: "close-leftovers"; shown: number[] };
 
 /** What the background page tells an open popup. */
 export type PopupNotice =
@@ -39,4 +42,5 @@ export type PopupNotice =
   | { type: "audit-changed" }
   | { type: "stop-changed"; stopped: boolean }
   | { type: "eval-changed"; on: boolean }
-  | { type: "data-consent-changed"; given: boolean };
+  | { type: "data-consent-changed"; given: boolean }
+  | { type: "leftovers-changed" };

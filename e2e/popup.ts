@@ -33,6 +33,8 @@ export interface ExtensionPage {
   fill(label: string, value: string): Promise<void>;
   /** Click the visible button named `name`: its text, or its accessible label. */
   click(name: string): Promise<void>;
+  /** Send the background page a message from this page, as a script in it could. Returns the answer, null if there is none. */
+  send(message: object): Promise<unknown>;
 }
 
 export type Popup = ExtensionPage;
@@ -40,8 +42,6 @@ export type Popup = ExtensionPage;
 export interface WelcomePage extends ExtensionPage {
   /** Press a key, named as in `KeyboardEvent.key`, where the focus is. Returns the name of what has the focus then. */
   press(key: string): Promise<string>;
-  /** Send the background page a message from this page, as a script in it could. Returns the answer, null if there is none. */
-  send(message: object): Promise<unknown>;
 }
 
 // Each finds one page's `pageBrowser`, for IN_PAGE.
@@ -107,7 +107,9 @@ export async function openPopup(marionette: Marionette, timeoutMs = 10_000): Pro
         `const b = document.querySelector("browser.webextension-popup-browser");
          // A panel that is still "showing" drops input, as it would a user's.
          return !!b && b.closest("panel")?.state === "open" && b.currentURI.spec.endsWith("/popup.html") &&
-           b.contentDocument?.readyState === "complete";`,
+           b.contentDocument?.readyState === "complete" &&
+           // It draws once the background page has answered: before that there is nothing to click.
+           b.contentDocument.querySelector("main") !== null;`,
       ),
     timeoutMs,
     "the popup to open",
@@ -131,14 +133,6 @@ export async function welcomePage(marionette: Marionette, timeoutMs = 10_000): P
          pressKeys([arguments[0]]);
          return doc.activeElement.getAttribute("aria-label") ?? doc.activeElement.textContent.trim();`,
         key,
-      ),
-    send: (message) =>
-      marionette.scriptAsync(
-        `${WELCOME_TAB}${IN_PAGE}
-         const { browser } = win.wrappedJSObject;
-         const answer = await browser.runtime.sendMessage(Cu.cloneInto(JSON.parse(arguments[0]), win));
-         return answer === undefined ? null : JSON.parse(JSON.stringify(answer));`,
-        JSON.stringify(message),
       ),
   };
 }
@@ -182,6 +176,14 @@ function extensionPage(marionette: Marionette, find: string): ExtensionPage {
         name,
       );
     },
+    send: (message) =>
+      marionette.scriptAsync(
+        `${prelude}
+         const { browser } = win.wrappedJSObject;
+         const answer = await browser.runtime.sendMessage(Cu.cloneInto(JSON.parse(arguments[0]), win));
+         return answer === undefined ? null : JSON.parse(JSON.stringify(answer));`,
+        JSON.stringify(message),
+      ),
   };
 }
 

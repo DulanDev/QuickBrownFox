@@ -68,7 +68,7 @@ export interface ItemAction {
   /** Only a primary action carries an icon; row actions are plain text. */
   icon?: LucideIcon;
   label: string;
-  /** The accessible name, which says which Site the button is for. */
+  /** The accessible name, which says which Site or App the button is for. */
   name: string;
   onClick: () => void;
   primary?: boolean;

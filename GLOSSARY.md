@@ -29,7 +29,11 @@ Any tab the user opened themselves. An agent may read it (with Read consent) but
 What an agent tab is once the user moves it out of the agent tab group: a user tab again, at once. Acting on it fails with `TAKEN_OVER`, "taken over by the user".
 
 **Agent tab group**:
-The tab group holding one Session's agent tabs, titled "QBF - " and its App's name, as in "QBF - claude-code". While a group already has that title, a new Session's group is numbered, as in "QBF - claude-code (2)". A new Session of the same App adopts a group that no live Session owns, if the extension made that group since it started: never a group the user made. Orphaned groups stay open until the user closes them.
+The tab group holding one Session's agent tabs, titled "QBF - " and its App's name, as in "QBF - claude-code". While a group already has that title, a new Session's group is numbered, as in "QBF - claude-code (2)". A new Session of the same App adopts a group that no live Session owns, if the extension made that group since it started: never a group the user made.
+
+**Leftover group**:
+An agent tab group that no live Session owns. It stays open until the user closes it, in the popup or the tab strip, or a new Session of the same App adopts it. The popup lists those the extension made since it started (ADR 0014), while a tab that an agent opened is left in them. After the link to the Daemon drops, a group is listed only once its Session is known to have ended. Closing one there closes the tabs agents opened and moves out those the user put in it or opened from such a tab.
+_Avoid_: orphaned group, abandoned tabs
 
 **Blocked popup**:
 A new tab or window that a page asked for and Firefox's popup blocker stopped. After an agent's action the extension may open an agent tab in its place (ADR 0008); otherwise the step reports it.
