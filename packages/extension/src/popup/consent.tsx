@@ -32,7 +32,7 @@ function useChange(view: ConsentView, show: Show): [busy: boolean, send: (reques
 const actingRuledOut = (view: ConsentView, site: string) => !view.interaction || view.readOnly.includes(site);
 
 /** The button of a Site's row that makes it read-only: none once it is. */
-const makeReadOnly = (view: ConsentView, site: string, show: Show): ItemAction[] =>
+const readOnlyActions = (view: ConsentView, site: string, show: Show): ItemAction[] =>
   view.readOnly.includes(site)
     ? []
     : [{ label: "Make read-only", name: `Make read-only ${site}`, onClick: () => change({ type: "make-read-only", site }, show) }];
@@ -185,7 +185,7 @@ export function Grants({ view, show }: { view: ConsentView; show: Show }) {
             text={site}
             actions={[
               { label: "Revoke", name: `Revoke ${site}`, onClick: () => change({ type: "revoke", site }, show) },
-              ...makeReadOnly(view, site, show),
+              ...readOnlyActions(view, site, show),
             ]}
           />
         ))}
@@ -213,7 +213,7 @@ export function InteractGrants({ view, show }: { view: ConsentView; show: Show }
                 name: session ? `Revoke Interact for ${site}, session ${shortSession(session.id)}` : `Revoke Interact for ${site}`,
                 onClick: () => change({ type: "revoke", site, level: "interact", ...(session ? { session: session.id } : {}) }, show),
               },
-              ...makeReadOnly(view, site, show),
+              ...readOnlyActions(view, site, show),
             ]}
           />
         ))}

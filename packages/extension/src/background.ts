@@ -177,6 +177,9 @@ const moveLink = (result: PortResult): PortResult => {
   return result;
 };
 
+/** The user made `site` read-only: takes back the answers queued there. Not waited for, as a page that hangs must not hold up the popup. */
+const afterReadOnly = (site: string) => void dialogs.withdrawAnswers(site);
+
 const POPUP_URL = browser.runtime.getURL("popup.html");
 
 browser.runtime.onMessage.addListener((message: PopupRequest, sender) => {
@@ -218,14 +221,13 @@ browser.runtime.onMessage.addListener((message: PopupRequest, sender) => {
     case "make-read-only": {
       const site = String(message.site);
       return consent.makeReadOnly(site).then(() => {
-        // As for the Interaction switch below: an answer already in a page there is taken back, and not waited for.
-        void dialogs.withdrawAnswers(site);
+        afterReadOnly(site);
         return consent.view();
       });
     }
     case "make-typed-read-only":
       return consent.makeTypedReadOnly(String(message.input ?? "")).then((result) => {
-        if (result.ok) void dialogs.withdrawAnswers(result.site);
+        if (result.ok) afterReadOnly(result.site);
         return result;
       });
     case "lift-read-only":

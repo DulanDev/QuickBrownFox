@@ -889,7 +889,13 @@ export class AgentTabs {
     if (last === undefined || last === frameId) return;
     const frames = await allFrames(tabId);
     const url = frames.get(last)?.url;
-    if (url !== undefined && (await this.mayInteract(tabId, last, frames))) await runInFrame(tabId, last, url, "leaveFocus", undefined);
+    // Asked again once that frame's page has loaded. A refusal there only leaves it untold: the action is for another frame.
+    const mayTell = async () => {
+      if (!(await this.mayInteract(tabId, last, frames))) throw new Error("the agent may no longer act in that frame");
+    };
+    if (url !== undefined && (await this.mayInteract(tabId, last, frames))) {
+      await runInFrame(tabId, last, url, "leaveFocus", undefined, mayTell).catch(() => undefined);
+    }
     const tab = await requireTab(tabId);
     enforce(await this.check(session, { action: "interact", tab }));
     if (frameId !== 0) await this.enforceFrameChain(session, tab, frameChain(frames, frameId) ?? [], "interact");

@@ -729,7 +729,7 @@ const dialog: CommandSpec = {
     "Works only in this Session's own agent tabs, under the user's Interact consent for the page's Site.\n" +
     "In the user's own tabs, dialogs show as usual, for the user to answer. A dialog that opens as a page\n" +
     "starts loading may show as usual too: a confirm or prompt then waits for a person.\n" +
-    `${ACTING_RULED_OUT_HELP} Both also take back an answer queued before.`,
+    `${ACTING_RULED_OUT_HELP} Turning interaction off, or making the\nSite read-only, also takes back an answer queued before.`,
   args: [{ name: "answer", required: true }, { name: "text", secret: true }],
   check({ args: [answer, text] }) {
     if (!(DIALOG_ANSWERS as readonly string[]).includes(answer!)) {
