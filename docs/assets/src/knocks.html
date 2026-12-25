@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<script>if (new URLSearchParams(location.search).get("theme") === "dark") document.documentElement.classList.add("dark");</script>
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/node_modules/@fontsource/space-grotesk/files/space-grotesk-latin-400-normal.woff2">
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/node_modules/@fontsource/space-grotesk/files/space-grotesk-latin-500-normal.woff2">
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/node_modules/@fontsource/space-grotesk/files/space-grotesk-latin-700-normal.woff2">
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/node_modules/@fontsource/space-mono/files/space-mono-latin-400-normal.woff2">
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/node_modules/@fontsource/space-mono/files/space-mono-latin-700-normal.woff2">
+<link rel="stylesheet" href="cards.css">
+<script>
+  // Tell scripts/readme-images.mjs how tall the picture is, once the fonts are in.
+  addEventListener("load", () => document.fonts.ready.then(() =>
+    fetch("/size?h=" + Math.ceil(document.querySelector(".card").getBoundingClientRect().bottom) + "&sh=" + document.documentElement.scrollHeight + "&ih=" + innerHeight)));
+</script>
+<title>The fox knocks</title>
+<style>
+  .grid { display: grid; grid-template-columns: 1fr 330px; gap: 22px; margin-top: 32px; align-items: start; }
+  .ladder { display: grid; gap: 10px; }
+  .rung { background: var(--chip); border: 1px solid var(--line); border-radius: 14px; padding: 14px 18px; }
+  .rung .name { font-family: "Space Mono", monospace; font-weight: 700; font-size: 13px; letter-spacing: 0.16em; text-transform: uppercase; }
+  .rung p { margin-top: 4px; font-size: 14.5px; line-height: 1.4; color: var(--soft); }
+  .rung.blocked .name { color: var(--soft); }
+  .rung.read .name { color: var(--ink); }
+  .rung.interact .name { color: var(--fox); }
+  .side { display: grid; gap: 12px; }
+  .panel.small { font-size: 12.5px; white-space: pre-wrap; padding: 18px 20px; }
+  .popup { background: var(--chip); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; font-size: 14px; }
+  .popup .kicker { font-size: 11px; font-weight: 700; letter-spacing: 0.12em; color: var(--fox); margin-bottom: 6px; }
+  .popup .ask { font-weight: 700; line-height: 1.35; margin-bottom: 10px; }
+  .buttons { display: flex; gap: 6px; flex-wrap: wrap; }
+  .btn { border: 1px solid var(--line); border-radius: 8px; padding: 5px 9px; font-weight: 500; font-size: 13px; background: var(--card); }
+  .btn.primary { background: var(--fox); border-color: var(--fox); color: #fff; }
+  .stop { background: var(--chip); border: 1px solid var(--line); border-radius: 14px; padding: 12px 16px; display: flex; align-items: center; justify-content: space-between; font-size: 14px; color: var(--soft); }
+  .stop .btn { white-space: nowrap; background: #c0341d; border-color: #c0341d; color: #fff; font-weight: 700; }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>Letting an agent into your browser is letting a fox into the henhouse. <em>This one knocks.</em></h1>
+  <div class="grid">
+    <div class="ladder">
+      <div class="rung blocked"><div class="name">Blocked</div><p>Never read, opened or touched. Not even when you let agents read any site.</p></div>
+      <div class="rung"><div class="name">Read-only</div><p>Agents never act there, and never ask to. Reading still needs your yes.</p></div>
+      <div class="rung read"><div class="name">Read</div><p>Agents may read the site's pages. You allow each site, or turn on Read any site.</p></div>
+      <div class="rung interact"><div class="name">Interact</div><p>Agents may click and type there, for one session or always. Only in their own tabs: never in yours.</p></div>
+    </div>
+    <div class="side">
+<div class="panel small"><span class="no">✗</span> fill e4
+<span class="soft">no Interact consent for qbf.test. Ask the user to allow it: they click the QuickBrownFox button in the Firefox toolbar and choose Allow Interact for qbf.test.</span></div>
+      <div class="popup">
+        <div class="kicker">REQUESTS</div>
+        <div class="ask">Claude Code asks to interact with qbf.test. Allow Interact:</div>
+        <div class="buttons"><span class="btn primary">This session</span><span class="btn">Always</span><span class="btn">Never</span><span class="btn">Deny</span></div>
+      </div>
+      <div class="stop"><span>One click halts every session.</span><span class="btn">Stop all agents</span></div>
+    </div>
+  </div>
+  <p class="foot"><b>Only you widen consent, in the popup.</b> Nothing an agent or the Daemon sends can. Every call goes in the audit log.</p>
+</div>
+</body>
+</html>

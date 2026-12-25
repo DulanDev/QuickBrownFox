@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<script>if (new URLSearchParams(location.search).get("theme") === "dark") document.documentElement.classList.add("dark");</script>
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/node_modules/@fontsource/space-grotesk/files/space-grotesk-latin-400-normal.woff2">
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/node_modules/@fontsource/space-grotesk/files/space-grotesk-latin-500-normal.woff2">
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/node_modules/@fontsource/space-grotesk/files/space-grotesk-latin-700-normal.woff2">
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/node_modules/@fontsource/space-mono/files/space-mono-latin-400-normal.woff2">
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/node_modules/@fontsource/space-mono/files/space-mono-latin-700-normal.woff2">
+<link rel="stylesheet" href="cards.css">
+<script>
+  // Tell scripts/readme-images.mjs how tall the picture is, once the fonts are in.
+  addEventListener("load", () => document.fonts.ready.then(() =>
+    fetch("/size?h=" + Math.ceil(document.querySelector(".card").getBoundingClientRect().bottom) + "&sh=" + document.documentElement.scrollHeight + "&ih=" + innerHeight)));
+</script>
+<title>Banner</title>
+<style>
+  .card { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 40px 48px 44px; }
+  .logo { width: 116px; height: 116px; }
+  .name { margin-top: 20px; font-family: "Space Mono", monospace; font-weight: 700; font-size: 58px; line-height: 1; letter-spacing: -0.01em; color: var(--fox); }
+  .slogan { margin-top: 24px; font-weight: 700; font-size: 27px; line-height: 1.2; }
+  .slogan em { font-style: normal; color: var(--fox); }
+  .what { margin-top: 12px; font-size: 17px; line-height: 1.45; color: var(--soft); }
+</style>
+</head>
+<body>
+<div class="card">
+  <!-- The mark of packages/extension/src/icon.svg, without its background. -->
+  <svg class="logo" viewBox="14 14 100 100" aria-hidden="true">
+    <path d="M18 38V18h20M90 18h20v20M110 90v20H90M38 110H18V90" fill="none" style="stroke: var(--fox)" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+    <path style="fill: var(--fox)" d="M38 34l16 16h20l16-16 3 34-29 30-29-30z"/>
+    <path fill="#fff" d="M43 69l21 5 21-5-21 29z"/>
+    <circle cx="54" cy="62" r="3.8" fill="#2B1A0E"/>
+    <circle cx="74" cy="62" r="3.8" fill="#2B1A0E"/>
+    <path fill="#2B1A0E" d="M59.5 91h9L64 98z"/>
+  </svg>
+  <div class="name">QuickBrownFox</div>
+  <div class="slogan">The quick brown <em>fox</em> clicks over the lazy DOM.</div>
+  <p class="what">An MCP server + extension that lets AI apps read and act in your real browser.<br>AI browser control for Firefox.</p>
+</div>
+</body>
+</html>

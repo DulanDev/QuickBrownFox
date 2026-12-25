@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<script>if (new URLSearchParams(location.search).get("theme") === "dark") document.documentElement.classList.add("dark");</script>
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/node_modules/@fontsource/space-grotesk/files/space-grotesk-latin-400-normal.woff2">
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/node_modules/@fontsource/space-grotesk/files/space-grotesk-latin-500-normal.woff2">
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/node_modules/@fontsource/space-grotesk/files/space-grotesk-latin-700-normal.woff2">
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/node_modules/@fontsource/space-mono/files/space-mono-latin-400-normal.woff2">
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/node_modules/@fontsource/space-mono/files/space-mono-latin-700-normal.woff2">
+<link rel="stylesheet" href="cards.css">
+<script>
+  // Tell scripts/readme-images.mjs how tall the picture is, once the fonts are in.
+  addEventListener("load", () => document.fonts.ready.then(() =>
+    fetch("/size?h=" + Math.ceil(document.querySelector(".card").getBoundingClientRect().bottom) + "&sh=" + document.documentElement.scrollHeight + "&ih=" + innerHeight)));
+</script>
+<title>One tool</title>
+<style>
+  .grid { display: grid; grid-template-columns: 272px 1fr; gap: 16px; margin-top: 32px; }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>Most browser MCPs hand your agent a drawer of tools. QuickBrownFox hands it <em>one</em>.</h1>
+  <p class="lede">The <span class="mono">browser</span> tool takes command lines. Many steps go in one call, and the call stops at the first error.</p>
+  <div class="grid">
+<div class="panel"><span class="head">The agent sends</span><span class="fox">goto</span> qbf.test/signup
+<span class="fox">snapshot</span> -i
+<span class="fox">fill</span> <span class="ref">e4</span> "grace@example.com"
+<span class="fox">click</span> <span class="ref">e13</span></div>
+<div class="panel"><span class="head">It gets back</span><span class="ok">✓</span> goto http://qbf.test/signup
+<span class="soft">Sign up</span>
+<span class="ok">✓</span> snapshot --interactive
+<span class="soft">- form "Sign up":</span>
+<span class="soft">  - textbox "Name"</span> <span class="ref">[ref=e3]</span><span class="soft">: "Ada Lovelace"</span>
+<span class="soft">  - textbox "Email"</span> <span class="ref">[ref=e4]</span>
+<span class="soft">  - textbox "Password"</span> <span class="ref">[ref=e5]</span>
+<span class="soft">  - checkbox "Send me news" [checked]</span> <span class="ref">[ref=e11]</span>
+<span class="soft">  - button "Create account"</span> <span class="ref">[ref=e13]</span>
+<span class="ok">✓</span> fill e4
+<span class="ok">✓</span> click e13</div>
+  </div>
+  <p class="foot">Every element the agent can act on gets a Ref. And look at <span class="mono">✓ fill e4</span>: <b>a step never repeats what the agent typed.</b></p>
+</div>
+</body>
+</html>

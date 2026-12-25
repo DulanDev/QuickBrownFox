@@ -1,10 +1,29 @@
 <p align="center">
-  <img src="docs/assets/readme-banner.png" alt="QuickBrownFox – AI browser control for Firefox" width="75%">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme-banner-dark.png">
+    <img src="docs/assets/readme-banner.png" width="75%" alt="QuickBrownFox: the quick brown fox clicks over the lazy DOM. An MCP server and extension that lets AI apps read and act in your real browser.">
+  </picture>
 </p>
 
-# QuickBrownFox – AI browser control for Firefox
+<p align="center">
+  <a href="https://www.npmjs.com/package/@dulanh/quickbrownfox"><img src="https://img.shields.io/npm/v/@dulanh/quickbrownfox?style=flat-square&color=E8501A&label=npm" alt="npm"></a>
+  <a href="https://addons.mozilla.org/firefox/addon/quickbrownfox-mcp/"><img src="https://img.shields.io/amo/v/quickbrownfox-mcp?style=flat-square&color=E8501A&label=firefox%20add-on" alt="Firefox add-on"></a>
+  <img src="https://img.shields.io/badge/firefox-142%2B-2B1A0E?style=flat-square" alt="Firefox 142 or later">
+  <img src="https://img.shields.io/badge/license-MIT-2B1A0E?style=flat-square" alt="MIT license">
+</p>
 
-QuickBrownFox is an [MCP](https://modelcontextprotocol.io) server and a browser extension that let AI apps, such as Claude Code or Claude Desktop, read and interact with pages in **your own Firefox**, with your sign-ins and tabs, under your control.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.png">
+    <img src="docs/assets/hero.png" width="880" alt="Your agent gets a browser. Yours. A Firefox window with your own tabs, Inbox and Team docs, and a tab group named Claude Code. In it, the agent fills in the email field of a sign-up form with fill e4, then clicks e13.">
+  </picture>
+</p>
+
+Your agent wants a browser. Not a fresh, empty one that has never heard of you: yours, with your sign-ins and the forty tabs you will read one day.
+
+Letting it in is letting a fox into the henhouse. QuickBrownFox is the fox that knocks. It reads a site only after you say so, and clicks only after you say so again. It works in its own tabs and leaves yours alone. Press Stop, and every agent stops.
+
+QuickBrownFox is an [MCP](https://modelcontextprotocol.io) server and a Firefox extension. It works with Claude Code, Claude Desktop, OpenCode, GitHub Copilot and any other app that speaks MCP.
 
 > **Early preview.** Agents can read pages, click, type, fill in forms, take screenshots, and upload and download files, each within the consent you give.
 
@@ -12,227 +31,120 @@ QuickBrownFox is an [MCP](https://modelcontextprotocol.io) server and a browser 
 
 You need Node.js 20 or later and Firefox 142 or later.
 
-### 1. Add the MCP server to your AI apps
+**1. Add the MCP server to your AI apps:**
 
 ```bash
 npx @dulanh/quickbrownfox setup
 ```
 
-This finds Claude Code, Claude Desktop, OpenCode, GitHub Copilot CLI and GitHub Copilot in VS Code on your computer. It shows the change for each one, and makes it only after you say yes. Restart the apps you added it to.
+This finds Claude Code, Claude Desktop, OpenCode, GitHub Copilot CLI and GitHub Copilot in VS Code. It shows the change for each one and makes it only after you say yes. Then restart those apps.
 
-The MCP server is the [`@dulanh/quickbrownfox`](https://www.npmjs.com/package/@dulanh/quickbrownfox) package on npm. Your AI app runs it with `npx`, so there is nothing else to install. To add it yourself, see [Add the MCP server by hand](#add-the-mcp-server-by-hand).
+**2. Install [QuickBrownFox from addons.mozilla.org](https://addons.mozilla.org/firefox/addon/quickbrownfox-mcp/).** Firefox keeps it up to date.
 
-### 2. Install the extension
+**3. Pair.** The first time an agent uses the browser, the call fails with a short Pairing code. Click the QuickBrownFox button in the Firefox toolbar and type the code into the popup. When Firefox asks if QuickBrownFox may collect browsing activity and website content, allow it, so that the extension can pass them to your AI app. You pair once per Firefox profile.
 
-Install [QuickBrownFox from addons.mozilla.org](https://addons.mozilla.org/firefox/addon/quickbrownfox-mcp/). Firefox keeps it up to date.
+That's it. The fox is in.
 
-After the first install it opens a page with these same steps, which shows when your AI app connects and when Pairing is done. While nothing is connected, **How to set up** in the popup opens it again.
-
-### 3. Pair
-
-The first time an agent uses the browser, the call fails with a short Pairing code. Click the QuickBrownFox button in the Firefox toolbar and type the code into the popup. Firefox then asks if QuickBrownFox may collect browsing activity and website content: allow it, so that the extension can share them with your AI app. Pairing is done once per computer and Firefox profile. After you reinstall the add-on, or to move to another Firefox profile, pair again the same way: the new code replaces the old Pairing.
-
-### If it doesn't connect
+Something not working? This checks each step in order and says what to fix:
 
 ```bash
 npx @dulanh/quickbrownfox doctor
 ```
 
-This checks each step in order: Node.js, QuickBrownFox's home folder, the Daemon and its port, the add-on, Pairing, data consent, and whether the two versions work together. It stops at the first one that fails and says what to do. Its exit code is 0 when all is well, and 1 when not.
+To add the server to an app by hand, see [docs/install.md](docs/install.md).
 
-It changes no settings. If no Daemon is running, it starts one for the check and stops it again. The output holds no secrets and no sites, and shows your home folder as `~`, so you can paste it into an issue.
+## One tool, a little language
 
-### Add the MCP server by hand
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/one-tool-dark.png">
+    <img src="docs/assets/one-tool.png" width="880" alt="Most browser MCPs hand your agent a drawer of tools. QuickBrownFox hands it one. The agent sends four lines in one call: goto, snapshot -i, fill e4 with an email address, click e13. It gets back the page title, an outline of the form with a Ref on each field, and a check mark for each step. The fill step doesn't repeat the email address.">
+  </picture>
+</p>
 
-For Claude Code:
+The MCP server has one tool, `browser`, and it takes command lines. One call can hold many of them. They run in order, and the call stops at the first error, so the agent always knows where it got to.
 
-```bash
-claude mcp add --scope user quickbrownfox -- npx -y @dulanh/quickbrownfox
-```
+`snapshot` outlines the page and gives each element the agent can act on a Ref, such as `e12`. Commands take a Ref, a locator such as `getByRole('button', {name: 'Go'})`, or a CSS selector. There are commands to move around (`goto`, `back`, `tab`), to read (`snapshot`, `find`, `get markdown`, `screenshot`, `console`, `requests`), and to act (`click`, `fill`, `type`, `press`, `select`, `drag`, `upload`, `download`).
 
-For apps configured by JSON (such as Claude Desktop):
+The agent can run `help` for the list. You can read [docs/commands.md](docs/commands.md).
 
-```json
-{
-  "mcpServers": {
-    "quickbrownfox": {
-      "command": "npx",
-      "args": ["-y", "@dulanh/quickbrownfox"]
-    }
-  }
-}
-```
+## Small snapshots
 
-For OpenCode:
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/sizes-dark.png">
+    <img src="docs/assets/sizes.png" width="880" alt="135,000 characters of Wikipedia, 15,000 for your agent. On one Wikipedia article: raw HTML 134,840 characters, get markdown 20,111, snapshot -i 15,252 with 407 things to click, get text 12,581.">
+  </picture>
+</p>
 
-```bash
-opencode mcp add quickbrownfox --global -- npx -y @dulanh/quickbrownfox
-```
+An agent reads with its context window, and every character it reads costs time and money. `snapshot -i` keeps only what the agent can act on, and `get markdown` only the part of the page that matters. Output is capped, and a long text comes in parts, with the command for the next part at the end. One page never floods the context.
 
-OpenCode 1.x has no `--global`: leave it out there. Or add it to `~/.config/opencode/opencode.json` yourself:
+## The fox knocks first
 
-```json
-{
-  "$schema": "https://opencode.ai/config.json",
-  "mcp": {
-    "servers": {
-      "quickbrownfox": {
-        "type": "local",
-        "command": ["npx", "-y", "@dulanh/quickbrownfox"]
-      }
-    }
-  }
-}
-```
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/knocks-dark.png">
+    <img src="docs/assets/knocks.png" width="880" alt="Letting an agent into your browser is letting a fox into the henhouse. This one knocks. Four levels: Blocked sites are never read, opened or touched. Read-only sites are never acted on, and reading them still needs consent. Read lets agents read a site's pages. Interact lets them click and type there, in their own tabs only. Next to them: a fill step that failed with no Interact consent, the popup's request with This session, Always, Never and Deny, and the Stop all agents button.">
+  </picture>
+</p>
 
-For GitHub Copilot CLI:
+The extension enforces the rules, whatever the Daemon or an agent asks:
 
-```bash
-copilot mcp add quickbrownfox -- npx -y @dulanh/quickbrownfox
-```
+- **Read** needs your yes for each site, or *Read any site*, which you turn on in the popup.
+- **Interact** needs a second yes, for one session or always. *Read any site* never gives it.
+- **Read-only sites** may be read, with your consent, but never acted on. Agents don't even ask. Press *Never* on a request, or add the site in the popup.
+- **Turn off interaction** in the popup, and agents can only open pages and read, on every site, until you turn it on again.
+- **Blocked sites** are off limits, even under *Read any site*. Block your bank and your email first.
+- **Agent tabs only.** Agents may read your own tabs, with consent, but act only in tabs they opened.
+- **Stop all agents** in the popup halts every session at once.
+- **Typed text** stays out of QuickBrownFox's own step lines, errors and audit log.
 
-For GitHub Copilot in VS Code, add it to `~/.copilot/mcp-config.json` for every workspace (the Copilot CLI reads this file too), or to `.mcp.json` at the root of one workspace:
+Only you widen consent, and only in the popup. When an agent needs a site you haven't allowed, its step waits up to 45 seconds for your answer. If you leave agents to work alone, press *Don't wait* and such steps fail at once. All the rules are in [docs/safety.md](docs/safety.md).
 
-```json
-{
-  "mcpServers": {
-    "quickbrownfox": {
-      "type": "stdio",
-      "command": "npx",
-      "args": ["-y", "@dulanh/quickbrownfox"],
-      "tools": ["*"]
-    }
-  }
-}
-```
+## Several apps, one Firefox
 
-## Commands
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/tabs-dark.png">
+    <img src="docs/assets/tabs.png" width="880" alt="Three AI apps, one Firefox, nobody touches your tabs. A tab strip with your own tabs, Inbox and Bank, then three tab groups: Claude Code, Copilot and OpenCode. Agents may read your tabs with your consent but never act on them. Agent tabs are grouped and named after the app.">
+  </picture>
+</p>
 
-### Tabs and navigation
-
-| Command | What it does |
-| --- | --- |
-| `goto <url>` | Open a URL in the session's agent tab and wait for it to load |
-| `back`, `forward`, `reload` | Move in the current tab's history, or load the page again |
-| `tab list`, `tab select <id>`, `tab close [<id>]` | List the tabs, choose the one later commands use, or close an agent tab |
-
-### Read
-
-| Command | What it does |
-| --- | --- |
-| `snapshot [<target>] [-i] [--depth <n>]` | Outline the page's accessible elements, or one element's part of the page, with a Ref (such as `e12`) on each element you can act on |
-| `find "<text>"` | List the visible elements whose name or text contains the text, with their Refs |
-| `get url\|title\|text` | Read the current tab's URL, title or visible text. A long text comes in parts: the note under each part gives the command for the next, such as `get text --offset 20000` |
-| `get markdown [<target>]` | Read the page's main part, or one element, as Markdown: headings, lists, links, tables, quotes and code. A page that marks no main part is read whole, and the first line says so. `--offset <n>` reads on |
-| `get links [<target>]` | List the links the page or one element shows, with their text and URLs. `--offset <n>` skips the first links |
-| `get text\|value <target>`, `get count <target>` | Read one element's text or a field's value, or count the elements a target matches |
-| `wait <ms>`, `wait <target>`, `wait --text "<text>"` | Wait a time, or until an element or some text shows |
-| `screenshot [<target>] [--full]` | Take an image of the visible part of the tab, one element or the whole page |
-| `console [--errors] [--clear]` | Show an agent tab's console messages and uncaught errors |
-| `requests [<id>] [--body]` | List the requests the tab made, or show one with its headers and response body. `--failed`, `--type`, `--method` and `--url` filter the list |
-
-### Interact
-
-These work only in the session's own agent tabs, under your Interact consent for the site.
-
-| Command | What it does |
-| --- | --- |
-| `click <target>`, `dblclick <target>`, `hover <target>` | Click, double-click or move the pointer onto an element |
-| `fill <target> "<text>" [--submit]` | Replace a field's text, and optionally submit its form |
-| `type <target> "<text>"` | Type into a field key by key, for autocompletes and keyboard widgets |
-| `press [<target>] <key>` | Press a key, with or without modifiers |
-| `select <target> <option>...` | Choose options in a `<select>`, by value or label |
-| `check <target>`, `uncheck <target>` | Set a checkbox or switch, or check a radio button |
-| `scroll down\|up [<pixels>]`, `scroll <target>` | Scroll the page, or bring an element into view |
-| `drag <source> <target>` | Drag one element onto another |
-| `dialog accept ["<text>"]`, `dialog dismiss` | Set the answer for the next alert, confirm or prompt |
-| `upload <target> <path>...` | Attach files to a file input, from [folders you allow](#allow-uploads) |
-| `download <url\|target>` | Download a file from its URL or by clicking its link, and report where Firefox saved it |
-| `eval "<script>"` | Run a script in the page and show its result. Off until you turn it on in the popup |
-
-### Help
-
-| Command | What it does |
-| --- | --- |
-| `status` | Check that the extension is connected, and show its version and the Daemon's |
-| `help [<command>]` | List the commands, or show how to use one |
-
-One call can hold several commands, one per line. They run in order, and the call stops at the first error.
-
-A `<target>` names an element by its Ref from a snapshot (`e12`), by locator (`getByRole('button', {name: 'Go'})`, `getByLabel('Email')`, `getByText('Sign in')`, `getByPlaceholder('Search')`), or by CSS selector. A target that matches several elements fails and lists them with their Refs. `help targets` has the details.
-
-Actions use synthetic events, because Firefox gives extensions no way to send trusted ones. A page that insists on trusted input may ignore them.
-
-## You stay in control
-
-The extension enforces these rules, whatever the Daemon or an agent asks:
-
-- **Pairing.** The extension talks only to the Daemon you paired it with, and refuses any message that is not correctly signed.
-- **Data consent.** Nothing about your tabs or pages is shared until you accept Firefox's prompt when you pair. You can take that back in `about:addons`.
-- **Per-site consent.** Agents read a site's pages only after you allow that site in the popup. You can instead turn on *Read any site*, until Firefox closes or always. Only you can widen consent, in the popup.
-- **Interact consent.** Acting on a site needs its own permission, for one session or always. *Read any site* never gives it.
-- **Waiting for your answer.** When an agent needs a site you have not allowed, its step waits up to 45 seconds for you to answer in the popup, then goes on. If you leave agents to work alone, press *Don't wait* in the popup, and such steps fail at once.
-- **Stop.** *Stop all agents* in the popup halts every session at once, until you press Resume.
-- **Blocked sites.** Sites you block are off limits, even under *Read any site*.
-- **Agent tabs.** Agents open their own tabs, in a tab group named after the AI app. They may read your own tabs, with consent, but never act on them.
-- **Tabs left open.** When a session ends, its tabs stay open. The popup lists those groups under *Tabs agents left open*, and *Close* closes the tabs agents opened. A tab you put in the group stays open. The list starts empty after Firefox or the extension restarts: close older groups in the tab strip.
-- **Scripts.** `eval` is off until you turn it on in the popup.
-- **Off-limits pages.** QuickBrownFox works only on `http(s)` pages. It never touches `about:` pages, extension pages or the add-ons store.
-- **Audit log.** Every call is recorded with the app and session that made it. You can view the log from the popup. Calls in private windows are logged too, but never saved: they are gone once Firefox or the extension restarts.
-- **Local link.** The extension sends data only to the Daemon on your computer, over loopback. The Daemon gives your AI app what its agent asks for, and that app may send it to its AI provider. QuickBrownFox has no servers or analytics of its own.
-
-The Daemon adds two more:
-
-- **Typed text.** What an agent types is kept out of QuickBrownFox's own step lines, errors and audit log.
-- **Uploads.** Agents can upload files only from folders you list. None are allowed at first.
-
-## Configuration
-
-| Variable | Default | Meaning |
-| --- | --- | --- |
-| `QUICKBROWNFOX_HOME` | `~/.quickbrownfox` | Where the Daemon keeps its state, Pairing and log |
-| `QUICKBROWNFOX_PORT` | the first free one of `8089`, `14089` and `24089` | Loopback port the extension connects to. If you set it, save the same port in the popup |
-
-### Change the port
-
-You normally don't need to. The Daemon takes the first free port of 8089, 14089 and 24089, and the extension looks on all three. So another program on one of them, such as Browser Control MCP on 8089, is not in the way. `status` and the popup show the port in use.
-
-To find the Daemon, the extension has to try those ports, about every 5 seconds while it isn't connected. Browser Control MCP takes any visitor for its own add-on, so each try on 8089 cuts it off from the real one until its server restarts. To use both add-ons in one Firefox, choose a port for QuickBrownFox yourself, as below. The extension then leaves 8089 alone.
-
-Also choose one if all three are taken, or if the popup says that more than one program answers as the Daemon. Both sides then use only that port, so the two settings must match:
-
-1. Set `QUICKBROWNFOX_PORT` to a free port from 1024 to 65535 in the MCP config of every AI app that uses QuickBrownFox, then restart those apps.
-2. Click the QuickBrownFox button in the Firefox toolbar, type the same number under **Daemon port** and click **Save port**. The popup refuses the few ports that Firefox itself blocks, such as 6000. The extension connects there at once and remembers the port. **Use default ports** goes back to all three.
-
-If more than one program answers, the second step is enough: type the port your AI app names. Once you have paired, you can go back to the default ports, as the extension then recognizes its own Daemon.
-
-All your AI apps share one Daemon, and a running Daemon keeps its port. If one is still running on the old port, stop it first: its process id is the `pid` in `daemon.json`, in the `QUICKBROWNFOX_HOME` folder.
-
-For example, with Claude Code:
-
-```bash
-claude mcp add quickbrownfox --env QUICKBROWNFOX_PORT=8123 -- npx -y @dulanh/quickbrownfox
-```
-
-### Allow uploads
-
-`upload` reads files only from the folders listed in `upload-folders.json`, in the `QUICKBROWNFOX_HOME` folder:
-
-```json
-{ "folders": ["~/Documents/uploads"] }
-```
-
-A change takes effect at the next upload, with no restart. Files and folders whose names start with a dot are always refused.
+Every AI app on your computer shares one Daemon, so Claude Code can work in one tab group while Copilot works in the next. Each session has its own current tab and its own Refs. When a session ends, its tabs stay open: the popup lists them under *Tabs agents left open*, and *Close* closes them.
 
 ## How it works
 
-```
-AI app ─stdio─▶ quickbrownfox (thin forwarder) ─▶ Daemon (one per user) ─▶ QuickBrownFox extension in Firefox
-```
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/how-it-works-dark.png">
+    <img src="docs/assets/how-it-works.png" width="880" alt="The Daemon does the thinking, the extension has the last word. Each AI app runs a thin forwarder that connects to one Daemon per user. The Daemon parses command lines, resolves targets and Refs, caps output and keeps one session per app. It talks to the Firefox extension over a signed loopback connection. The extension holds the policy: Pairing, consent, Blocked sites, agent tabs, the Stop button and the audit log, plus a content engine in every frame.">
+  </picture>
+</p>
 
-- Each AI app starts `quickbrownfox` as an MCP server. It starts one shared Daemon in the background, so several apps can use the same Firefox at once, each in its own tab group.
-- The extension connects to the Daemon over loopback only and trusts it only after you pair them.
-- The MCP server has one tool, `browser`, which takes command lines such as `goto example.com` or `snapshot -i`. Run `help` for the list.
+Each AI app starts `quickbrownfox` as an MCP server: a thin forwarder that starts one shared Daemon in the background. The extension connects to that Daemon over loopback, and trusts it only after you pair them. [AGENTS.md](AGENTS.md) has the architecture, and [docs/adr](docs/adr) the decisions behind it.
+
+## FAQ
+
+**Why Firefox?**
+Chrome already has plenty of these. Firefox also has APIs that help: it can screenshot a tab you aren't looking at, and read response bodies without a debugger. And some of us never left.
+
+**Can it read my bank?**
+Only if you let it. Block the site in the popup, and no agent can open it, read it or touch it, even with *Read any site* on. If it may look but not touch, make the site read-only instead.
+
+**Does it see my passwords?**
+No. Password, card number, security code and one-time code fields never give their values to an agent: not in snapshots, not in page text, not through `get value`. And what an agent types stays out of QuickBrownFox's own step lines, errors and audit log.
+
+**Can a website tell it's not me?**
+Sometimes. Firefox gives extensions no way to send trusted input events, so a page that insists on them may ignore the fox. Most pages don't check.
+
+**Does it phone home?**
+QuickBrownFox has no servers or analytics. The extension sends data only to the Daemon on your computer, and the Daemon gives your AI app what its agent asks for. That app may send it on to its AI provider, so check what yours does.
+
+**Does it work with another port, or alongside Browser Control MCP?**
+Yes. See [docs/configuration.md](docs/configuration.md).
+
+**Why the name?**
+"The quick brown fox jumps over the lazy dog" uses every letter of the alphabet. QuickBrownFox types every letter too, and keeps them out of its own log.
 
 ## Roadmap
 
@@ -242,49 +154,9 @@ AI app ─stdio─▶ quickbrownfox (thin forwarder) ─▶ Daemon (one per user
 - [x] **Power features.** `screenshot`, `eval` (off until you turn it on), dialogs, console and network requests, `upload`, `download` and `drag`.
 - [ ] **Polish and release.** A redesigned popup and audit log viewer. `npx @dulanh/quickbrownfox setup` adds QuickBrownFox to your AI apps, and the [listing on addons.mozilla.org](https://addons.mozilla.org/firefox/addon/quickbrownfox-mcp/) is live.
 
-## Development
+## Contributing
 
-To build QuickBrownFox from source you also need pnpm:
-
-```bash
-git clone https://github.com/DulanDev/QuickBrownFox.git
-```
-
-```bash
-cd QuickBrownFox && pnpm install && pnpm build
-```
-
-To try your build in your own Firefox, open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on…**, and choose `packages/extension/dist/manifest.json`. A temporary add-on stays until Firefox restarts. To run the server you built, use `node /path/to/QuickBrownFox/packages/daemon/dist/cli.js` as the command in your AI app.
-
-To work on the code, run:
-
-```bash
-pnpm dev
-```
-
-This opens a Firefox with the extension loaded, its own profile and its own Daemon on port 8099, so it never touches your own Firefox or Daemon. Each change in `packages/extension/src` rebuilds the extension and Firefox reloads it. The profile and Daemon home live in `.dev/`, so the dev Firefox stays paired between runs. Delete `.dev/` to start over. The command prints the MCP server settings to connect an AI app to this dev Daemon. Daemon code is built once at start: restart `pnpm dev` after changing it.
-
-To work on the popup, open the extension's debugger (**Inspect** on `about:debugging`) and turn on **Disable popup auto-hide** in its ⋯ menu, or open `moz-extension://<Internal UUID>/popup.html` in a tab. The welcome page is `welcome.html` at the same address. It doesn't open by itself for a temporary add-on.
-
-```bash
-pnpm typecheck
-```
-
-```bash
-pnpm test:unit
-```
-
-```bash
-pnpm test:e2e
-```
-
-```bash
-pnpm lint:extension
-```
-
-This lints the built extension the way addons.mozilla.org does. It fails on any error or warning except two known ones in react-dom (its `dangerouslySetInnerHTML` support, which the popup never uses); mention those in the reviewer notes of each AMO submission.
-
-The end-to-end tests drive a real Firefox with `web-ext`, in a temporary profile and home folder. Set `QBF_FIREFOX` to choose the Firefox binary, and `QBF_HEADFUL=1` to watch it. [AGENTS.md](AGENTS.md) describes the architecture, [GLOSSARY.md](GLOSSARY.md) the terms, and [docs/adr](docs/adr) the main decisions.
+To build from source, run the tests or work on the extension, see [CONTRIBUTING.md](CONTRIBUTING.md). [GLOSSARY.md](GLOSSARY.md) has the terms, and [SECURITY.md](SECURITY.md) says how to report a security problem.
 
 ## License
 

@@ -1,0 +1,180 @@
+/* The README pictures. One style for every card, in the colours of readme-banner.
+   scripts/readme-images.mjs renders each card twice, light and dark, 880 CSS px wide at zoom 2. */
+
+@font-face {
+  font-family: "Space Grotesk";
+  font-weight: 400;
+  src: url("/node_modules/@fontsource/space-grotesk/files/space-grotesk-latin-400-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Space Grotesk";
+  font-weight: 500;
+  src: url("/node_modules/@fontsource/space-grotesk/files/space-grotesk-latin-500-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Space Grotesk";
+  font-weight: 700;
+  src: url("/node_modules/@fontsource/space-grotesk/files/space-grotesk-latin-700-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Space Mono";
+  font-weight: 400;
+  src: url("/node_modules/@fontsource/space-mono/files/space-mono-latin-400-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Space Mono";
+  font-weight: 700;
+  src: url("/node_modules/@fontsource/space-mono/files/space-mono-latin-700-normal.woff2") format("woff2");
+}
+
+:root {
+  --page: #ffffff;
+  --card: #fff4e8;
+  --ink: #2b1a0e;
+  --soft: #6b5747;
+  --faint: #b9a593;
+  --fox: #e8501a;
+  --line: #ecdcc9;
+  --panel: #2b1a0e;
+  --panel-ink: #fff4e8;
+  --panel-soft: #b9a593;
+  --panel-line: #4a3526;
+  --ok: #4cc26a;
+  --no: #ff7a59;
+  --chip: #ffffff;
+  --blue: #3d7fd9;
+  --green: #2e9a57;
+}
+:root.dark {
+  --page: #0d1117;
+  --card: #1d1510;
+  --ink: #fff4e8;
+  --soft: #bfa894;
+  --faint: #6f5b4b;
+  --fox: #f0703f;
+  --line: #3a2b20;
+  --panel: #120c08;
+  --panel-ink: #fff4e8;
+  --panel-soft: #a8927f;
+  --panel-line: #33251b;
+  --chip: #2a1f17;
+  --blue: #6aa2f0;
+  --green: #4cc26a;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+/* Drawn at twice the size, for sharp pictures: the script renders 1760 px wide. */
+html { zoom: 2; }
+
+html, body {
+  width: 880px;
+  background: var(--page);
+  color: var(--ink);
+  font-family: "Space Grotesk", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.card {
+  margin: 0;
+  background: var(--card);
+  border-radius: 28px;
+  padding: 52px 56px 56px;
+  overflow: hidden;
+}
+
+h1 {
+  font-weight: 700;
+  font-size: 42px;
+  line-height: 1.1;
+  letter-spacing: -0.01em;
+  max-width: 740px;
+}
+h1 em { font-style: normal; color: var(--fox); }
+
+.lede {
+  margin-top: 16px;
+  font-size: 18px;
+  line-height: 1.45;
+  color: var(--soft);
+  max-width: 680px;
+}
+
+.foot {
+  margin-top: 28px;
+  font-size: 15px;
+  line-height: 1.45;
+  color: var(--soft);
+}
+.foot b { color: var(--ink); font-weight: 500; }
+
+/* A terminal-like panel for browser calls and their output. */
+.panel {
+  background: var(--panel);
+  color: var(--panel-ink);
+  border-radius: 16px;
+  padding: 22px 24px;
+  font-family: "Space Mono", monospace;
+  font-size: 13.5px;
+  line-height: 1.6;
+  white-space: pre;
+  overflow: hidden;
+}
+.panel .soft { color: var(--panel-soft); }
+.panel .fox { color: #ff8a5c; }
+.panel .ok { color: var(--ok); }
+.panel .no { color: var(--no); }
+.panel .ref { color: #ffc6a8; }
+.panel .head {
+  font-size: 11px;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--panel-soft);
+  margin-bottom: 10px;
+  display: block;
+}
+
+.mono { font-family: "Space Mono", monospace; }
+
+/* A browser window, drawn simply. */
+.window {
+  background: var(--chip);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  overflow: hidden;
+}
+.tabstrip {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  padding: 12px 14px 0;
+  background: var(--line);
+  font-size: 13px;
+}
+.dots { display: flex; gap: 6px; padding: 0 8px 12px 2px; }
+.dots i { width: 10px; height: 10px; border-radius: 50%; background: var(--faint); opacity: 0.7; }
+.tab {
+  padding: 8px 14px 10px;
+  border-radius: 10px 10px 0 0;
+  color: var(--soft);
+  white-space: nowrap;
+}
+.tab.on { background: var(--chip); color: var(--ink); }
+.group {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  padding-left: 4px;
+  border-bottom: 3px solid var(--g);
+}
+.group > .name {
+  align-self: center;
+  margin-bottom: 8px;
+  background: var(--g);
+  color: #fff;
+  font-weight: 700;
+  font-size: 12px;
+  padding: 3px 9px;
+  border-radius: 7px;
+  white-space: nowrap;
+}
