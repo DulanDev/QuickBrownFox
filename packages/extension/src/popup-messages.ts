@@ -21,6 +21,8 @@ export type PopupRequest =
   | { type: "block"; input: string }
   | { type: "unblock"; site: string }
   | { type: "read-any-site"; mode: ReadAnySite }
+  /** The user turned Interaction on or off (ADR 0015). */
+  | { type: "set-interaction"; on: boolean }
   /** The user turned a step's wait for their answer on or off. */
   | { type: "set-waits"; on: boolean }
   | { type: "audit" }

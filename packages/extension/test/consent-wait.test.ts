@@ -56,11 +56,11 @@ beforeEach(() => {
 });
 afterEach(() => vi.useRealTimers());
 
-/** A step that reads the tab's page, asking the real policy as `AgentTabs` does. */
-const read: RpcHandler = async () => {
+/** A step that uses the tab's page, asking the real policy as `AgentTabs` does. */
+const step = (action: "read" | "interact"): RpcHandler => async () => {
   const url = page.url();
   if (url === undefined) throw new RpcError(ErrorCodes.tabClosed, "the tab was closed.");
-  const decision = decide(await consent.state(), { action: "read", session: { id: SESSION.id }, tab: { id: TAB, url } });
+  const decision = decide(await consent.state(), { action, session: { id: SESSION.id, popupTabIds: [TAB] }, tab: { id: TAB, url } });
   if (!decision.allow) {
     const asked = decision.code === ErrorCodes.noConsent ? await consent.request(decision.site!, decision.level!, SESSION) : undefined;
     throw asked ? new NoConsentError(decision.message, asked, url) : new RpcError(decision.code, decision.message);
@@ -68,6 +68,8 @@ const read: RpcHandler = async () => {
   ran.push(url);
   return siteOf(url);
 };
+const read = step("read");
+const interact = step("interact");
 
 /** Runs the step, and follows how it ended. */
 function start(params: object = { consentWaitMs: CONSENT_WAIT_MS }, method = "page.text", handler: RpcHandler = read) {
@@ -196,6 +198,30 @@ describe("a step without consent", () => {
     await consent.setWaits(false);
     await pass(0);
     expect(step.error).toMatchObject({ code: "NO_CONSENT" });
+  });
+
+  it("fails at once when the user turns Interaction off meanwhile, if it needs Interact consent", async () => {
+    const step = start(undefined, "page.click", interact);
+    await pass(1_000);
+    expect((await consent.view()).pending).toMatchObject([{ site: "qbf.test", level: "interact" }]);
+    await consent.setInteraction(false);
+    await pass(0);
+    expect(step.error).toMatchObject({ code: "INTERACTION_OFF" });
+    expect((await consent.view()).pending).toEqual([]);
+    await consent.setInteraction(true);
+    await pass(1_000);
+    expect(ran).toEqual([]);
+  });
+
+  it("goes on waiting for Read consent when the user turns Interaction off", async () => {
+    const step = start();
+    await pass(1_000);
+    await consent.setInteraction(false);
+    await pass(1_000);
+    expect(step).toEqual({});
+    await consent.allowRead("qbf.test");
+    await pass(0);
+    expect(step).toEqual({ result: "qbf.test" });
   });
 
   it("ends its wait for a frame's Site when the user blocks the page's", async () => {

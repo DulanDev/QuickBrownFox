@@ -1,6 +1,6 @@
 /**
  * The consent sections: agents' requests to read or act on a Site, the Read
- * any site switch, whether steps wait for an answer, the Sites agents may read, the Sites agents may act on,
+ * any site switch, the Interaction switch, whether steps wait for an answer, the Sites agents may read, the Sites agents may act on,
  * and the Blocked sites. Only the user widens consent, here.
  */
 import { useEffect, useRef, useState } from "react";
@@ -17,7 +17,20 @@ type Show = (view: ConsentView) => void;
 /** Sends a change to the background page and shows the consent view it answers with. */
 const change = (request: PopupRequest, show: Show) => void ask<ConsentView>(request).then(show);
 
+/** `change` for a switch's buttons: once one is pressed they are `busy`, until the background page answers with a new view. */
+function useChange(view: ConsentView, show: Show): [busy: boolean, send: (request: PopupRequest) => void] {
+  const [busy, setBusy] = useState(false);
+  useEffect(() => setBusy(false), [view]);
+  const send = (request: PopupRequest) => {
+    setBusy(true);
+    change(request, show);
+  };
+  return [busy, send];
+}
+
 export function Requests({ view, show }: { view: ConsentView; show: Show }) {
+  // While Interaction is off, a Read request offers Read alone.
+  const offersInteract = (sessions: SessionOwner[]) => view.interaction && sessions.length > 0;
   if (view.pending.length === 0) return null;
   return (
     <Section id="requests" title="Requests" urgent>
@@ -27,11 +40,11 @@ export function Requests({ view, show }: { view: ConsentView; show: Show }) {
             <Item
               key={`read ${site}`}
               text={`${apps.join(", ")} asks to read ${site}`}
-              note={sessions.length > 0 ? interactNote(sessions) : undefined}
+              note={offersInteract(sessions) ? interactNote(sessions) : undefined}
               actions={[
                 { icon: Check, label: "Allow Read", name: `Allow Read for ${site}`, onClick: () => change({ type: "allow-read", site }, show), primary: true },
                 // "This session" covers the Sessions that wait: with none left, it would cover nobody.
-                ...(sessions.length > 0
+                ...(offersInteract(sessions)
                   ? [
                       {
                         label: "Allow Interact",
@@ -92,13 +105,8 @@ const READ_ANY_TEXT: Record<ReadAnyMode, string> = {
 
 export function ReadAnySite({ view, show }: { view: ConsentView; show: Show }) {
   const mode = view.readAnySite;
-  // A pressed button stays disabled until the background page answers with a new view.
-  const [busy, setBusy] = useState(false);
-  useEffect(() => setBusy(false), [view]);
-  const set = (to: ReadAnyMode) => {
-    setBusy(true);
-    change({ type: "read-any-site", mode: to }, show);
-  };
+  const [busy, send] = useChange(view, show);
+  const set = (to: ReadAnyMode) => send({ type: "read-any-site", mode: to });
   return (
     <Section id="read-any" title="Read any site">
       <State tone={mode === "off" ? "idle" : "warn"}>{READ_ANY_TEXT[mode]}</State>
@@ -120,15 +128,28 @@ export function ReadAnySite({ view, show }: { view: ConsentView; show: Show }) {
   );
 }
 
+/** Whether agents may act on pages at all (the default), where they have Interact consent, or only read them (ADR 0015). */
+export function Interaction({ view, show }: { view: ConsentView; show: Show }) {
+  const [busy, send] = useChange(view, show);
+  const set = (on: boolean) => send({ type: "set-interaction", on });
+  return (
+    <Section id="interaction" title="Interaction">
+      <State tone="idle">
+        {view.interaction
+          ? "On. Agents may click, type and otherwise act on the sites where you allow it."
+          : "Off. Agents can't click, type or otherwise act on any site, and don't ask to. They can still open pages, and read the sites you allow."}
+      </State>
+      <Button icon={view.interaction ? Power : MousePointerClick} disabled={busy} onClick={() => set(!view.interaction)}>
+        {view.interaction ? "Turn off interaction" : "Turn on interaction"}
+      </Button>
+    </Section>
+  );
+}
+
 /** Whether a step on a Site without consent waits for the user's answer (the default), or fails at once. */
 export function Waiting({ view, show }: { view: ConsentView; show: Show }) {
-  // A pressed button stays disabled until the background page answers with a new view.
-  const [busy, setBusy] = useState(false);
-  useEffect(() => setBusy(false), [view]);
-  const set = (on: boolean) => {
-    setBusy(true);
-    change({ type: "set-waits", on }, show);
-  };
+  const [busy, send] = useChange(view, show);
+  const set = (on: boolean) => send({ type: "set-waits", on });
   return (
     <Section id="waiting" title="Waiting for your answer">
       <State tone="idle">
@@ -163,16 +184,17 @@ export function Grants({ view, show }: { view: ConsentView; show: Show }) {
   );
 }
 
-/** The Interact grants, each with how long it lasts. Agents may also read these Sites. */
+/** The Interact grants, each with how long it lasts, and "paused" while Interaction is off. Agents may also read these Sites. */
 export function InteractGrants({ view, show }: { view: ConsentView; show: Show }) {
   const grants = view.grants.flatMap((g) => (g.level === "interact" ? [g] : []));
+  const paused = view.interaction ? "" : " · paused";
   return (
     <Section id="interact" title="Sites agents may act on">
       <ul className="list">
         {grants.map(({ site, session }) => (
           <Item
             key={`${site} ${session?.id ?? ""}`}
-            text={session ? `${site} · this session of ${session.app} (${shortSession(session.id)})` : `${site} · always`}
+            text={`${site} · ${session ? `this session of ${session.app} (${shortSession(session.id)})` : "always"}${paused}`}
             actions={[
               {
                 label: "Revoke",
@@ -184,7 +206,11 @@ export function InteractGrants({ view, show }: { view: ConsentView; show: Show }
         ))}
       </ul>
       {grants.length === 0 && (
-        <p className="muted">None. When an agent asks to click or type on a site, you can allow it for that session or always.</p>
+        <p className="muted">
+          {view.interaction
+            ? "None. When an agent asks to click or type on a site, you can allow it for that session or always."
+            : "None. Agents can't ask to click or type on a site while interaction is off."}
+        </p>
       )}
     </Section>
   );

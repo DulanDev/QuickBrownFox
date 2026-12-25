@@ -37,6 +37,8 @@ export interface PolicyState {
   readAnySite?: boolean;
   /** The user pressed Stop and has not pressed Resume: every request is refused. Off if unset. */
   stopped?: boolean;
+  /** The user turned Interaction off (ADR 0015): no Interact consent counts, and none is asked for. On if unset. */
+  interactionOff?: boolean;
   /** The user turned on `eval` in the popup, past its warning. Off if unset. */
   evalOn?: boolean;
 }
@@ -227,11 +229,16 @@ export const EVAL_OFF_MESSAGE =
   "eval is off. Ask the user to turn on eval in the QuickBrownFox popup (they click the QuickBrownFox button " +
   "in the Firefox toolbar), if they want this agent to run scripts in pages. Until then, use the other commands.";
 
+/** How a step that acts fails while Interaction is off. */
+export const INTERACTION_OFF_MESSAGE =
+  "interaction is off: the user lets no agent act on any page. Reading, goto, back, forward and reload still work. " +
+  "Only the user can turn it on, in the QuickBrownFox popup. Tell them if you need it, and don't retry until they say so.";
+
 /**
  * Reading needs the user's Read consent for the page's (or the frame's) Site,
  * or Read any site; acting needs Interact consent, which Read any site never
- * gives. An Interact grant counts as Read consent too, and a "This session"
- * grant counts only for its own Session.
+ * gives, and Interaction to be on. An Interact grant counts as Read consent
+ * too, and a "This session" grant counts only for its own Session.
  */
 function requireConsent(
   state: PolicyState,
@@ -242,6 +249,8 @@ function requireConsent(
 ): Decision {
   const refusal = refusePage(state, url);
   if (refusal) return refusal;
+  // Before the grants, and with no Site: a refusal the user has already decided on must not ask them for consent.
+  if (level === "interact" && state.interactionOff === true) return refuse(ErrorCodes.interactionOff, INTERACTION_OFF_MESSAGE);
   if (level === "read" && state.readAnySite === true) return ALLOW;
   const site = siteOf(url)!;
   const covers = (g: Grant) =>

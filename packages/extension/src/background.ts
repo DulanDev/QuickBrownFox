@@ -218,6 +218,13 @@ browser.runtime.onMessage.addListener((message: PopupRequest, sender) => {
     case "read-any-site":
       if (!READ_ANY_SITE_MODES.includes(message.mode as ReadAnySite)) return undefined;
       return consent.setReadAnySite(message.mode).then(() => consent.view());
+    case "set-interaction":
+      if (typeof message.on !== "boolean") return undefined;
+      return consent.setInteraction(message.on).then(() => {
+        // An answer already in a page is an action yet to come. Not waited for: a page that hangs must not hold up the popup.
+        if (!message.on) void dialogs.withdrawAnswers();
+        return consent.view();
+      });
     case "set-waits":
       if (typeof message.on !== "boolean") return undefined;
       return consent.setWaits(message.on).then(() => consent.view());

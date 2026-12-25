@@ -4,7 +4,8 @@
  * the requests agents are waiting on (shown on the toolbar badge and in the
  * popup until the user allows or denies them), the Blocked sites, for
  * which consent can never be granted (kept in storage until unblocked), the
- * Read any site switch (ADR 0005), and whether steps wait for the user (ADR 0011).
+ * Read any site switch (ADR 0005), the Interaction switch (ADR 0015), and
+ * whether steps wait for the user (ADR 0011).
  */
 import { siteOfInput, type ConsentLevel, type Grant, type PolicyState, type SessionOwner } from "./policy.ts";
 
@@ -74,6 +75,8 @@ export interface ConsentView {
   grants: Grant[];
   blocked: string[];
   readAnySite: ReadAnySite;
+  /** Agents may act where they have Interact consent. While false, the Interact grants are paused. */
+  interaction: boolean;
   /** A step without consent waits for the user's answer, rather than fail at once. */
   waits: boolean;
 }
@@ -85,12 +88,14 @@ const GRANTS_KEY = "grants";
 const BLOCKED_KEY = "blocked";
 const READ_ANY_SITE_KEY = "readAnySite";
 const WAITS_KEY = "waitForConsent";
+const INTERACTION_KEY = "interaction";
 
 export class Consent {
   private grants: Grant[] = [];
   private blocked: string[] = [];
   private readAnySite: ReadAnySite = "off";
   private waits = true;
+  private interaction = true;
   /** By `pendingKey`: one request per Site and level. */
   private readonly pending = new Map<string, Pending>();
   private readonly steps = new Set<RunningStep>();
@@ -109,7 +114,13 @@ export class Consent {
   async state(): Promise<PolicyState> {
     await this.loaded;
     const stopped = await this.isStopped();
-    return { grants: [...this.grants], blocked: [...this.blocked], readAnySite: this.readAnySite !== "off", stopped };
+    return {
+      grants: [...this.grants],
+      blocked: [...this.blocked],
+      readAnySite: this.readAnySite !== "off",
+      interactionOff: !this.interaction,
+      stopped,
+    };
   }
 
   async view(): Promise<ConsentView> {
@@ -124,6 +135,7 @@ export class Consent {
       grants: [...this.grants],
       blocked: [...this.blocked],
       readAnySite: this.readAnySite,
+      interaction: this.interaction,
       waits: this.waits,
     };
   }
@@ -150,7 +162,20 @@ export class Consent {
   async setReadAnySite(mode: ReadAnySite): Promise<void> {
     await this.loaded;
     this.readAnySite = mode;
-    if (mode !== "off") for (const [key, p] of this.pending) if (p.level === "read") this.drop(key, "changed");
+    if (mode !== "off") this.dropAll("read");
+    await this.save();
+    await this.changed();
+  }
+
+  /**
+   * Turn Interaction on or off (ADR 0015). Turning it off drops the pending
+   * Interact requests for good, and keeps the grants for when it is on again.
+   * An action that has started finishes.
+   */
+  async setInteraction(on: boolean): Promise<void> {
+    await this.loaded;
+    this.interaction = on;
+    if (!on) this.dropAll("interact");
     await this.save();
     await this.changed();
   }
@@ -161,8 +186,8 @@ export class Consent {
    */
   async request(site: string, level: ConsentLevel, session: SessionOwner): Promise<AskedConsent | undefined> {
     await this.loaded;
-    // The user may have blocked the Site since the policy refused the call.
-    if (this.blocked.includes(site)) return undefined;
+    // The user may have blocked the Site, or turned Interaction off, since the policy refused the call.
+    if (this.blocked.includes(site) || (level === "interact" && !this.interaction)) return undefined;
     const key = pendingKey(site, level);
     const pending = this.pending.get(key) ?? { site, level, apps: new Set(), sessions: new Map(), waiting: new Map() };
     pending.apps.add(session.app);
@@ -204,6 +229,11 @@ export class Consent {
     if (pending) settleWaits(pending, answer);
   }
 
+  /** Take away every request for `level`, and have the steps that wait on one ask the policy again. */
+  private dropAll(level: ConsentLevel): void {
+    for (const [key, pending] of this.pending) if (pending.level === level) this.drop(key, "changed");
+  }
+
   async allowRead(site: string): Promise<void> {
     await this.loaded;
     // A request shown before the user blocked its Site can never be allowed.
@@ -227,6 +257,8 @@ export class Consent {
   async allowInteract(site: string, duration: "session", shown: readonly string[]): Promise<void>;
   async allowInteract(site: string, duration: InteractDuration, shown: readonly string[] = []): Promise<void> {
     await this.loaded;
+    // Pressed in a popup drawn before Interaction went off: it grants nothing, and a Read request stays to answer.
+    if (!this.interaction) return this.changed();
     const keys = [pendingKey(site, "read"), pendingKey(site, "interact")];
     if (this.blocked.includes(site)) {
       for (const key of keys) this.drop(key, "changed");
@@ -348,7 +380,8 @@ export class Consent {
       [BLOCKED_KEY]: blocked,
       [READ_ANY_SITE_KEY]: readAnySite,
       [WAITS_KEY]: waits,
-    } = await browser.storage.local.get([GRANTS_KEY, BLOCKED_KEY, READ_ANY_SITE_KEY, WAITS_KEY]);
+      [INTERACTION_KEY]: interaction,
+    } = await browser.storage.local.get([GRANTS_KEY, BLOCKED_KEY, READ_ANY_SITE_KEY, WAITS_KEY, INTERACTION_KEY]);
     // Only grants that last are stored: a "This session" grant never outlives its Session.
     this.grants = Array.isArray(stored)
       ? stored
@@ -358,6 +391,7 @@ export class Consent {
     this.blocked = Array.isArray(blocked) ? blocked.filter((s): s is string => typeof s === "string") : [];
     this.readAnySite = readAnySite === "always" ? "always" : "off";
     this.waits = waits !== false;
+    this.interaction = interaction !== false;
   }
 
   private async save(): Promise<void> {
@@ -369,6 +403,7 @@ export class Consent {
       // "off" is stored, not removed: Firefox's `remove` can resolve before the change is on disk.
       [READ_ANY_SITE_KEY]: this.readAnySite === "always" ? "always" : "off",
       [WAITS_KEY]: this.waits,
+      [INTERACTION_KEY]: this.interaction,
     });
   }
 
@@ -377,7 +412,10 @@ export class Consent {
     this.onChange(await this.view());
   }
 
-  /** The badge: STOP while stopped, else the number of pending requests, else ANY while Read any site is on. */
+  /**
+   * The badge: STOP while stopped, else the number of pending requests, else ANY while Read any site is on.
+   * That Interaction is off shows only in the tooltip.
+   */
   async showBadge(): Promise<void> {
     if (await this.isStopped()) {
       await browser.browserAction.setBadgeText({ text: "STOP" });
@@ -388,8 +426,14 @@ export class Consent {
     // A pending request needs the user more than a reminder that Read any site is on.
     const on = this.readAnySite !== "off";
     await browser.browserAction.setBadgeText({ text: count > 0 ? String(count) : on ? "ANY" : "" });
-    await browser.browserAction.setTitle({ title: on ? "QuickBrownFox: agents may read any site" : null });
+    await browser.browserAction.setTitle({ title: tooltip(on, this.interaction) });
   }
+}
+
+/** The toolbar button's tooltip while not stopped: null is the manifest's own. */
+function tooltip(readAnySite: boolean, interaction: boolean): string | null {
+  if (readAnySite) return `QuickBrownFox: agents may read any site${interaction ? "" : ". Interaction is off, so they can't act on any"}`;
+  return interaction ? null : "QuickBrownFox: interaction is off. Agents can't act on any site";
 }
 
 /** Whether `grant` is an Interact grant for `site`, of either duration. */

@@ -5,7 +5,8 @@
  * before the page first uses it.
  *
  * The frame does not know at first whether it is in an agent tab: it asks the
- * background, and the answer comes a moment later. Until then its role is
+ * background, and the answer comes a moment later. It asks again when the page
+ * is restored from the back-forward cache. Until then its role is
  * "unknown". Events hooks report are sent in an agent tab and, so that a step
  * that loads the page can report them, while the role is unknown; the
  * background drops those from user tabs. Once the role is "user", hooks report nothing.
@@ -59,11 +60,19 @@ export function startFrame(): HookFrame {
   const fallback = setTimeout(() => {
     if (role === "unknown") apply({ role: "user", hooks: {} });
   }, HELLO_WAIT_MS);
-  browser.runtime
-    .sendMessage({ type: HOOKS_MESSAGE, kind: "hello" } satisfies HooksRequest)
-    .then((state: FrameState | undefined) => apply(state?.role === "agent" ? state : { role: "user", hooks: {} }))
-    .catch(() => apply({ role: "user", hooks: {} }))
-    .finally(() => clearTimeout(fallback));
+  const hello = () =>
+    browser.runtime
+      .sendMessage({ type: HOOKS_MESSAGE, kind: "hello" } satisfies HooksRequest)
+      .then((state: FrameState | undefined) => apply(state?.role === "agent" ? state : { role: "user", hooks: {} }))
+      .catch(() => apply({ role: "user", hooks: {} }));
+  void hello().finally(() => clearTimeout(fallback));
+  // No update reaches a page in the back-forward cache: once restored, what it knew, such as a queued
+  // answer, may have been taken back. This runs before the page's own listeners.
+  window.addEventListener("pageshow", (event) => {
+    if (!event.persisted) return;
+    hooks = {};
+    void hello();
+  });
 
   return {
     page: (window as unknown as { wrappedJSObject: Record<string, unknown> }).wrappedJSObject,

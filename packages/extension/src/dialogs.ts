@@ -62,8 +62,16 @@ export class Dialogs {
     }
     await this.requireInteract(params);
     await this.hooks.activate();
+    // Asked again right before it is queued: the user may have turned Interaction off, which takes back only what is queued.
+    await this.requireInteract(params);
     this.queued.set(tabId, { accept, ...(text !== undefined ? { text } : {}) });
     await this.hooks.refresh(tabId);
+  }
+
+  /** Takes back every queued answer, from the pages too: the user turned Interaction off. */
+  async withdrawAnswers(): Promise<void> {
+    this.queued.clear();
+    await this.hooks.refresh().catch(() => {});
   }
 
   /**
