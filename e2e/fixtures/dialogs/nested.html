@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+  <head><meta charset="utf-8"><title>Nested dialogs</title></head>
+  <body>
+    <p id="out">Nothing asked</p>
+    <button id="ask">Ask inside</button>
+    <!-- A frame from other.test, which holds one from this page's own Site, which opens the dialog. -->
+    <script>
+      const middle = document.createElement("iframe");
+      middle.src = `${location.protocol}//other.test:${location.port}/dialogs/middle.html`;
+      document.body.append(middle);
+      const ask = document.getElementById("ask");
+      ask.addEventListener("click", () => middle.contentWindow.frames[0].postMessage("ask", "*"));
+      addEventListener("message", (event) => (document.getElementById("out").textContent = event.data));
+    </script>
+  </body>
+</html>

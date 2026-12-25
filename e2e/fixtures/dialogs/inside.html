@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="en">
+  <head><meta charset="utf-8"><title>Inside</title></head>
+  <body>
+    <script>
+      addEventListener("message", () => top.postMessage(`inside: ${prompt("Inside?")}`, "*"));
+      top.postMessage("inside is ready", "*");
+    </script>
+  </body>
+</html>
