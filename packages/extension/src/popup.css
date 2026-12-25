@@ -310,6 +310,14 @@ button.primary:hover:not(:disabled) {
   margin: 0;
 }
 
+/* Two buttons leave a long text little room: it then takes its own line, above them. */
+.list li:has(button + button) {
+  flex-wrap: wrap;
+}
+.list li:has(button + button) > span {
+  flex-basis: auto;
+}
+
 /* The audit log: newest first, scrolls in place. */
 .audit {
   list-style: none;
@@ -345,6 +353,13 @@ section.urgent .list li {
 section.urgent .list li > span {
   flex-basis: 100%;
   font-weight: 550;
+}
+/* Tighter than other rows, so that the four answers to an Interact request fit on one line. */
+section.urgent .list li {
+  column-gap: 4px;
+}
+section.urgent .list li button {
+  padding-inline: 7px;
 }
 /* What an answer adds, under the request and above its buttons. */
 section.urgent .list li > p {

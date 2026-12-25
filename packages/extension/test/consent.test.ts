@@ -379,3 +379,74 @@ describe("the Interaction switch (ADR 0015)", () => {
     expect(fake.badge).toEqual({ text: "", title: null });
   });
 });
+
+describe("Read-only sites (ADR 0015)", () => {
+  const readOnly = async (c = consent) => (await c.view()).readOnly;
+
+  it("reads what the user typed as a Site, or says why it has none, and lasts across restarts until lifted", async () => {
+    expect(await consent.makeTypedReadOnly("https://www.qbf.test/a?b=1")).toEqual({ ok: true, site: "qbf.test" });
+    expect(await consent.makeTypedReadOnly("qbf.test")).toEqual({ ok: true, site: "qbf.test" });
+    expect(await consent.makeTypedReadOnly(" ")).toEqual({ ok: false, reason: "Type a site to make read-only, such as example.com." });
+    expect(await consent.makeTypedReadOnly("about:config")).toMatchObject({ ok: false });
+    const restarted = new Consent(() => {});
+    expect(await readOnly(restarted)).toEqual(["qbf.test"]);
+    expect((await restarted.state()).readOnly).toEqual(["qbf.test"]);
+    await restarted.liftReadOnly("qbf.test");
+    expect(await readOnly(new Consent(() => {}))).toEqual([]);
+  });
+
+  it("gives no Read consent, and keeps the Site's grants for when it is lifted", async () => {
+    await consent.allowInteract("qbf.test", "always");
+    const before = (await consent.view()).grants;
+    await consent.makeReadOnly("qbf.test");
+    await consent.makeReadOnly("other.test");
+    expect((await consent.view()).grants).toEqual(before);
+    await consent.liftReadOnly("qbf.test");
+    expect((await consent.view()).grants).toEqual(before);
+    expect(await readOnly()).toEqual(["other.test"]);
+  });
+
+  it("stays read-only through a time as a Blocked site", async () => {
+    await consent.makeReadOnly("qbf.test");
+    await consent.block("qbf.test");
+    expect(await readOnly()).toEqual(["qbf.test"]);
+    await consent.unblock("qbf.test");
+    expect((await consent.state()).readOnly).toEqual(["qbf.test"]);
+  });
+
+  it("drops the Site's Interact request for good, and leaves its Read request and other Sites' requests", async () => {
+    const interact = await consent.request("qbf.test", "interact", A);
+    await consent.request("qbf.test", "read", A);
+    await consent.request("other.test", "interact", A);
+    await consent.makeReadOnly("qbf.test");
+    expect(await interact!.answer).toBe("changed");
+    const left = async () => (await consent.view()).pending.map(({ site, level }) => `${level} ${site}`);
+    expect(await left()).toEqual(["read qbf.test", "interact other.test"]);
+    await consent.liftReadOnly("qbf.test");
+    expect(await left()).toEqual(["read qbf.test", "interact other.test"]);
+  });
+
+  it("has steps that wait for another Site ask again: theirs may be a frame on one of its pages", async () => {
+    const frame = await consent.request("pay.test", "interact", A);
+    await consent.makeReadOnly("qbf.test");
+    expect(await frame!.answer).toBe("changed");
+  });
+
+  it("asks for no Interact consent there, even for a step refused just before, but still for Read, and elsewhere", async () => {
+    await consent.makeReadOnly("qbf.test");
+    expect(await consent.request("qbf.test", "interact", A)).toBeUndefined();
+    expect(fake.badge.text).toBe("");
+    expect(await consent.request("qbf.test", "read", A)).toBeDefined();
+    expect(await consent.request("other.test", "interact", A)).toBeDefined();
+  });
+
+  it("grants nothing when a popup shown before still sends Allow Interact, and leaves the Read request to answer", async () => {
+    await consent.request("qbf.test", "read", A);
+    await consent.makeReadOnly("qbf.test");
+    await consent.allowInteract("qbf.test", "session", [A.id]);
+    await consent.allowInteract("qbf.test", "always");
+    const view = await consent.view();
+    expect(view.grants).toEqual([]);
+    expect(view.pending).toHaveLength(1);
+  });
+});

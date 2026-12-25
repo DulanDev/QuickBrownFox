@@ -565,10 +565,11 @@ const ACTION_CHECKS =
   "3 s, then fails with NOT_VISIBLE, DISABLED, COVERED or NO_MATCH. A COVERED error names what covers the\n" +
   'element, such as `covered by div "Cookie banner"`: close that first, then try again.';
 
-/** How a step that acts fails once the user has turned Interaction off: in the help of every command that acts. */
-const INTERACTION_OFF_HELP =
+/** How a step that acts fails once the user has turned Interaction off, or made the Site read-only: in the help of every command that acts. */
+const ACTING_RULED_OUT_HELP =
   "While the user has interaction turned off in the popup, the step fails at once with INTERACTION_OFF, on\n" +
-  "every Site: don't retry until they say so.";
+  "every Site. On a Site they made read-only, and in a frame that shows one, it fails at once with READ_ONLY.\n" +
+  "Either way, don't retry until they say so.";
 
 /** Where an action may act, and what it needs from the user: in each one's help. */
 const ACTION_RULES =
@@ -579,7 +580,7 @@ const ACTION_RULES =
   "An element in a frame from another Site needs that Site's own Interact consent. The target must\n" +
   "name exactly one element, and may be in a frame or a shadow root. The events are synthetic: a page\n" +
   "that insists on trusted input may ignore them.\n" +
-  INTERACTION_OFF_HELP;
+  ACTING_RULED_OUT_HELP;
 
 /** A command that does a pointer action on one element: `click`, `dblclick` or `hover`. */
 const pointerAction = (name: "click" | "dblclick" | "hover", method: string, summary: string, what: string): CommandSpec => ({
@@ -728,7 +729,7 @@ const dialog: CommandSpec = {
     "Works only in this Session's own agent tabs, under the user's Interact consent for the page's Site.\n" +
     "In the user's own tabs, dialogs show as usual, for the user to answer. A dialog that opens as a page\n" +
     "starts loading may show as usual too: a confirm or prompt then waits for a person.\n" +
-    `${INTERACTION_OFF_HELP} Turning it off also takes back an answer queued before.`,
+    `${ACTING_RULED_OUT_HELP} Turning interaction off, or making the\nSite read-only, also takes back an answer queued before.`,
   args: [{ name: "answer", required: true }, { name: "text", secret: true }],
   check({ args: [answer, text] }) {
     if (!(DIALOG_ANSWERS as readonly string[]).includes(answer!)) {
@@ -766,7 +767,7 @@ const evaluate: CommandSpec = {
     "check what they act on. Even when eval is on, it works only in this Session's own agent tabs, under\n" +
     "the user's Interact consent for the page's Site. Stop fails the step at once, but a script already\n" +
     "running in the page goes on. The user's audit log records a short hash of the script, never the\n" +
-    `script itself, nor the text of an error it threw.\n${INTERACTION_OFF_HELP}`,
+    `script itself, nor the text of an error it threw.\n${ACTING_RULED_OUT_HELP}`,
   args: [{ name: "script", required: true }],
   check({ args: [script] }) {
     if (script!.trim() === "") throw new ParseError("eval: the script is empty. Run `help eval` for usage.");
@@ -879,7 +880,7 @@ const scroll: CommandSpec = {
     "Interact consent for the page's Site, which Read consent and Read any site do not give. Without it\n" +
     "the step waits a while for the user to allow it. If they don't, it fails and says what to ask them.\n" +
     "A target must name exactly one element, and waits up to 3 s for it to show.\n" +
-    `${INTERACTION_OFF_HELP}\n\n` +
+    `${ACTING_RULED_OUT_HELP}\n\n` +
     SEE_TARGETS,
   args: [{ name: "down|up|target", required: true }, { name: "down|up|pixels" }, { name: "pixels" }],
   check({ args }) {
@@ -1157,7 +1158,7 @@ const download: CommandSpec = {
     "must be one: run goto first), and needs the user's Interact consent, for the page's Site when it\n" +
     "clicks, for the URL's Site when it downloads a URL. Read consent and Read any site do not give it.\n" +
     "The user's audit log records each download with its URL and the path of the file.\n" +
-    `${INTERACTION_OFF_HELP}\n\n` +
+    `${ACTING_RULED_OUT_HELP}\n\n` +
     SEE_TARGETS,
   args: [{ name: "url|target", required: true }],
   flags: [

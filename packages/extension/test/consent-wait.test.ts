@@ -224,6 +224,29 @@ describe("a step without consent", () => {
     expect(step).toEqual({ result: "qbf.test" });
   });
 
+  it("fails at once when the user makes the Site read-only meanwhile, if it needs Interact consent", async () => {
+    const step = start(undefined, "page.click", interact);
+    await pass(1_000);
+    await consent.makeReadOnly("qbf.test");
+    await pass(0);
+    expect(step.error).toMatchObject({ code: "READ_ONLY" });
+    expect((await consent.view()).pending).toEqual([]);
+    await consent.liftReadOnly("qbf.test");
+    await pass(1_000);
+    expect(ran).toEqual([]);
+  });
+
+  it("goes on waiting for Read consent when the user makes the Site read-only", async () => {
+    const step = start();
+    await pass(1_000);
+    await consent.makeReadOnly("qbf.test");
+    await pass(1_000);
+    expect(step).toEqual({});
+    await consent.allowRead("qbf.test");
+    await pass(0);
+    expect(step).toEqual({ result: "qbf.test" });
+  });
+
   it("ends its wait for a frame's Site when the user blocks the page's", async () => {
     const step = start(undefined, "page.text", async () => {
       const decision = decide(await consent.state(), {

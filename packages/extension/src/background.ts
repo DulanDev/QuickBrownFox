@@ -177,6 +177,9 @@ const moveLink = (result: PortResult): PortResult => {
   return result;
 };
 
+/** The user made `site` read-only: takes back the answers queued there. Not waited for, as a page that hangs must not hold up the popup. */
+const afterReadOnly = (site: string) => void dialogs.withdrawAnswers(site);
+
 const POPUP_URL = browser.runtime.getURL("popup.html");
 
 browser.runtime.onMessage.addListener((message: PopupRequest, sender) => {
@@ -215,6 +218,20 @@ browser.runtime.onMessage.addListener((message: PopupRequest, sender) => {
       return consent.block(String(message.input ?? ""));
     case "unblock":
       return consent.unblock(String(message.site)).then(() => consent.view());
+    case "make-read-only": {
+      const site = String(message.site);
+      return consent.makeReadOnly(site).then(() => {
+        afterReadOnly(site);
+        return consent.view();
+      });
+    }
+    case "make-typed-read-only":
+      return consent.makeTypedReadOnly(String(message.input ?? "")).then((result) => {
+        if (result.ok) afterReadOnly(result.site);
+        return result;
+      });
+    case "lift-read-only":
+      return consent.liftReadOnly(String(message.site)).then(() => consent.view());
     case "read-any-site":
       if (!READ_ANY_SITE_MODES.includes(message.mode as ReadAnySite)) return undefined;
       return consent.setReadAnySite(message.mode).then(() => consent.view());
