@@ -114,4 +114,20 @@ describe("dialogs in agent tabs", () => {
     expect(reply.isError).toBe(true);
     expect(reply.text).toMatch(/✗ step 2 of 2 failed: dialog accept\n.*agent tab/);
   });
+
+  it("answers dialogs of a page left open by an ended Session, once the App's next Session adopts its tab", async () => {
+    const { app, harness } = await onPage();
+    await app.close();
+
+    const next = await harness.connectApp("Test App");
+    await next.browser(`goto ${harness.siteUrl("qbf.test", "/nav/a.html")}`);
+    const listed = (await next.browser("tab list")).text;
+    const id = /tab (\d+) \(agent\): Dialogs/.exec(listed)?.[1];
+    expect(id, listed).toBeDefined();
+
+    const confirmed = await next.browser(`tab select ${id}\nclick ${CONFIRM}`);
+
+    expect(confirmed.text).toMatch(/\ndialog: confirm "Delete it\?" — dismissed, by default\./);
+    expect(await out(next)).toBe("confirm: false");
+  });
 });

@@ -107,4 +107,20 @@ describe("console", () => {
     expect(audit).toMatch(/console · qbf\.test · refused: no Read consent for qbf\.test\./);
     expect(audit).toMatch(/console · qbf\.test · refused: console works only in agent tabs: QuickBrownFox never hooks the user's own pages\./);
   });
+
+  it("records again on a page left open by an ended Session, once the App's next Session adopts its tab", async () => {
+    const { app, harness } = await onPage("/console/ticking.html");
+    await consoleUntil(app, "", /\[log\] tick/);
+    await app.close();
+
+    const next = await harness.connectApp("Test App");
+    await next.browser(`goto ${harness.siteUrl("qbf.test", "/nav/a.html")}`);
+    const listed = (await next.browser("tab list")).text;
+    const id = /tab (\d+) \(agent\): Ticking/.exec(listed)?.[1];
+    expect(id, listed).toBeDefined();
+
+    await next.browser(`tab select ${id}`);
+
+    await consoleUntil(next, "", /\[log\] tick/);
+  });
 });

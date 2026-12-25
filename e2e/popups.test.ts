@@ -62,6 +62,21 @@ describe("a link with a target", () => {
     expect(await referrerIn(app, sister, first)).toBe(harness.siteUrl("qbf.test", "/"));
   });
 
+  it("opens from a page left open by an ended Session, once the App's next Session adopts its tab", async () => {
+    const { app, harness } = await onPage();
+    await app.close();
+
+    const next = await harness.connectApp("Test App");
+    await next.browser(`goto ${harness.siteUrl("qbf.test", "/nav/a.html")}`);
+    const listed = (await next.browser("tab list")).text;
+    const id = /tab (\d+) \(agent\): Popups/.exec(listed)?.[1];
+    expect(id, listed).toBeDefined();
+
+    const reply = await next.browser(`tab select ${id}\nclick ${link("Plain")}`);
+
+    openedTab(reply.text, harness.siteUrl("qbf.test", "/referrer?plain"));
+  });
+
   it("never passes a page on another Site off as the target's own", async () => {
     const { app, firefox, harness } = await onPage();
     const first = await currentTab(app);
