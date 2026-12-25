@@ -405,24 +405,37 @@ export class AgentTabs {
 
   /**
    * What the policy lets the Session that owns the tab do in one of its
-   * frames, asking the user for nothing; undefined if the tab is no live
-   * Session's agent tab. For when a frame is known only by its URL, as to the page hooks.
+   * frames, at `url`, and so in every frame it sits in, asking the user for
+   * nothing; undefined if the tab is no live Session's agent tab. For the page
+   * hooks, whose frames say themselves what they show.
    */
   async frameAccess(tabId: number, frameId: number, url: string): Promise<FrameAccess | undefined> {
     const tab = await getTab(tabId);
     const sessionId = this.openerSession(tab);
     if (tab === undefined || sessionId === undefined) return undefined;
-    const state = await this.consent.state();
+    const urls = frameId === 0 ? [] : await this.urlsAround(tabId, frameId, url);
     const session = await this.sessionFacts({ id: sessionId, app: "" });
+    // Last, so that it is the user's latest word.
+    const state = await this.consent.state();
     const facts = tabFacts(tab);
-    const allowed = (request: PolicyRequest) => decide(state, request).allow;
-    const top = frameId === 0;
+    const allowed = (action: "read" | "interact") =>
+      frameId === 0
+        ? decide(state, { action, session, tab: { ...facts, url } }).allow
+        : urls !== undefined && urls.every((frameUrl) => decide(state, { action: `${action}-frame`, session, tab: facts, frame: { url: frameUrl } }).allow);
     return {
       session: sessionId,
-      read: allowed(top ? { action: "read", session, tab: { ...facts, url } } : { action: "read-frame", session, tab: facts, frame: { url } }),
-      interact: allowed(top ? { action: "interact", session, tab: { ...facts, url } } : { action: "interact-frame", session, tab: facts, frame: { url } }),
+      read: allowed("read"),
+      interact: allowed("interact"),
       ...(siteOf(url) !== undefined ? { site: siteOf(url)! } : {}),
     };
+  }
+
+  /** `url`, which the frame shows, and those of the frames it sits in, below the top one. Undefined if one, or the tab, is gone. */
+  private async urlsAround(tabId: number, frameId: number, url: string): Promise<string[] | undefined> {
+    const frames = await allFrames(tabId).catch(() => undefined);
+    const frame = frames?.get(frameId);
+    const around = frames && frame && frameChain(frames, frame.parentFrameId);
+    return around && [url, ...around];
   }
 
   async navigate(params: NavigateParams): Promise<TabInfo> {
@@ -797,7 +810,7 @@ export class AgentTabs {
         // Neither of these moves focus.
         if (spec.action !== "hover" && spec.action !== "upload") await this.leaveLastFrame(session, tabId, frame.frameId);
         watch(frame.frameId);
-        return runInFrame(tabId, frame.frameId, frame.url, "act", { ...spec, target: t }, () => this.mayStillAct(session, tabId));
+        return runInFrame(tabId, frame.frameId, frame.url, "act", { ...spec, target: t }, () => this.mayStillAct(session, tabId, frame.frameId));
       });
     });
   }
@@ -824,7 +837,7 @@ export class AgentTabs {
           }
           watch(frame.frameId);
           const ends = { target: source, to: found.ok.target };
-          const acted = await runInFrame(tabId, frame.frameId, frame.url, "drag", ends, () => this.mayStillAct(session, tabId));
+          const acted = await runInFrame(tabId, frame.frameId, frame.url, "drag", ends, () => this.mayStillAct(session, tabId, frame.frameId));
           if (acted === undefined && frame.frameId !== 0) throw frameSilent(describeTarget(target));
           return acted;
         });
@@ -865,10 +878,17 @@ export class AgentTabs {
 
   /**
    * `runInFrame`'s last check for an action: the page may have been loading for a long time, while the user
-   * pressed Stop, turned Interaction off or revoked consent. Fails unless the Session may still act on the tab.
+   * pressed Stop, ruled out acting or revoked consent. Fails unless the Session may still act on the tab, and in
+   * the frame `frameId` and every frame it sits in.
    */
-  private async mayStillAct(session: SessionRef, tabId: number): Promise<void> {
-    enforce(await this.check(session, { action: "interact", tab: await requireTab(tabId) }));
+  private async mayStillAct(session: SessionRef, tabId: number, frameId = 0): Promise<void> {
+    const tab = await requireTab(tabId);
+    enforce(await this.check(session, { action: "interact", tab }));
+    if (frameId === 0) return;
+    const chain = frameChain(await allFrames(tabId), frameId);
+    // Not an RpcError: `runInFrame` then answers as for any frame that is gone.
+    if (chain === undefined) throw new Error("the frame is gone");
+    await this.enforceFrameChain(session, tab, chain, "interact");
   }
 
   /**
@@ -884,7 +904,13 @@ export class AgentTabs {
     if (last === undefined || last === frameId) return;
     const frames = await allFrames(tabId);
     const url = frames.get(last)?.url;
-    if (url !== undefined && (await this.mayInteract(tabId, last, frames))) await runInFrame(tabId, last, url, "leaveFocus", undefined);
+    // Asked again once that frame's page has loaded. A refusal there only leaves it untold: the action is for another frame.
+    const mayTell = async () => {
+      if (!(await this.mayInteract(tabId, last, frames))) throw new Error("the agent may no longer act in that frame");
+    };
+    if (url !== undefined && (await this.mayInteract(tabId, last, frames))) {
+      await runInFrame(tabId, last, url, "leaveFocus", undefined, mayTell).catch(() => undefined);
+    }
     const tab = await requireTab(tabId);
     enforce(await this.check(session, { action: "interact", tab }));
     if (frameId !== 0) await this.enforceFrameChain(session, tab, frameChain(frames, frameId) ?? [], "interact");
@@ -892,10 +918,8 @@ export class AgentTabs {
 
   /** Whether the Session that owns the tab may act in the frame, and so in every frame it sits in. Asks the user for nothing. */
   private async mayInteract(tabId: number, frameId: number, frames: Map<number, FrameFacts>): Promise<boolean> {
-    const urls = frameId === 0 ? [frames.get(0)?.url ?? ""] : frameChain(frames, frameId);
-    if (urls === undefined) return false;
-    const access = await Promise.all(urls.map((url) => this.frameAccess(tabId, frameId, url)));
-    return access.every((frame) => frame?.interact === true);
+    const url = effectiveUrl(frames, frameId);
+    return url !== undefined && (await this.frameAccess(tabId, frameId, url))?.interact === true;
   }
 
   /**
@@ -913,7 +937,7 @@ export class AgentTabs {
     const arg = { ...(direction !== undefined ? { direction } : {}), ...(pixels !== undefined ? { pixels } : {}) };
     if (target !== undefined) {
       return this.onTarget(session, tabId, target, (frame, t) =>
-        runInFrame(tabId, frame.frameId, frame.url, "scroll", { ...arg, target: t }, () => this.mayStillAct(session, tabId)),
+        runInFrame(tabId, frame.frameId, frame.url, "scroll", { ...arg, target: t }, () => this.mayStillAct(session, tabId, frame.frameId)),
       );
     }
     const tab = await requireTab(tabId);
@@ -1099,7 +1123,7 @@ export class AgentTabs {
         popups.actsIn(frame.frameId);
         clickedIn.push(frame.url);
         watch ??= watchNewDownloads((item) => clickedIn.some((url) => fromPage(item, { url, incognito: page.incognito })));
-        return runInFrame(tabId, frame.frameId, frame.url, "act", { action: "click", target: t }, () => this.mayStillAct(session, tabId));
+        return runInFrame(tabId, frame.frameId, frame.url, "act", { action: "click", target: t }, () => this.mayStillAct(session, tabId, frame.frameId));
       });
       popups.acted();
       const deadline = Date.now() + timeoutMs;
@@ -1447,7 +1471,7 @@ export class AgentTabs {
     if (!decision.allow && decision.code === ErrorCodes.noConsent && decision.site !== undefined) {
       const asked = await this.consent.request(decision.site, decision.level ?? "read", session);
       if (asked !== undefined) return { ...decision, request: { asked, pageUrl: tab?.url ?? "" } };
-      // The user has just blocked the Site or turned Interaction off: that is why it fails, and there is nothing to ask them.
+      // The user has just blocked the Site or ruled out acting there: that is why it fails, and there is nothing to ask them.
       return this.check(session, request, evalOn);
     }
     return decision;

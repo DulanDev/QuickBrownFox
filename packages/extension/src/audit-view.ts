@@ -33,6 +33,7 @@ const REFUSALS: readonly ErrorCode[] = [
   ErrorCodes.notAgentTab,
   ErrorCodes.stopped,
   ErrorCodes.interactionOff,
+  ErrorCodes.readOnly,
 ];
 
 /**

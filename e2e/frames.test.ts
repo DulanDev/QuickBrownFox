@@ -227,7 +227,7 @@ describe("cross-Site iframes (ADR 0006)", () => {
     await popup.waitForText(/Test App asks to read other\.test/);
 
     await popup.click("Allow Read for other.test");
-    await popup.waitForText(/Sites agents may read\n+(qbf\.test\n+Revoke\n+)?other\.test/i);
+    await popup.waitForText(/Sites agents may read\n+(qbf\.test\n+Revoke\n+Make read-only\n+)?other\.test/i);
 
     const reply = await app.browser("snapshot");
     expect(reply).toEqual({

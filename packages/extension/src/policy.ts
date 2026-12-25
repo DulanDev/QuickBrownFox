@@ -39,6 +39,8 @@ export interface PolicyState {
   stopped?: boolean;
   /** The user turned Interaction off (ADR 0015): no Interact consent counts, and none is asked for. On if unset. */
   interactionOff?: boolean;
+  /** The Read-only sites (ADR 0015), as `siteOf` gives them: no Interact consent counts there, and none is asked for. None if unset. */
+  readOnly?: readonly string[];
   /** The user turned on `eval` in the popup, past its warning. Off if unset. */
   evalOn?: boolean;
 }
@@ -105,7 +107,7 @@ export type Decision =
   | { allow: true }
   /**
    * `site` is set when the refusal is about the page's Site: NO_CONSENT, which
-   * the user could allow, and BLOCKED, which they never will. A NO_CONSENT
+   * the user could allow, and BLOCKED and READ_ONLY, which they have ruled out. A NO_CONSENT
    * refusal also says which `level` of consent the user could allow.
    */
   | { allow: false; code: ErrorCode; message: string; site?: string; level?: ConsentLevel };
@@ -154,11 +156,12 @@ export function siteOf(url: string): string | undefined {
 /**
  * The Site the user means by what they typed: a URL, or a bare host with or
  * without a port. Input with no Site (blank, an `about:` page, a public
- * suffix such as `co.uk`) gives a message saying why instead.
+ * suffix such as `co.uk`) gives a message saying why instead. `purpose` is
+ * what the field is for, as the message for a blank one says it.
  */
-export function siteOfInput(input: string): { site: string } | { error: string } {
+export function siteOfInput(input: string, purpose: "block" | "make read-only"): { site: string } | { error: string } {
   const typed = input.trim();
-  if (typed === "") return { error: "Type a site to block, such as example.com." };
+  if (typed === "") return { error: `Type a site to ${purpose}, such as example.com.` };
   // A scheme with "//" is a URL. Any other "word:" start is one too (about:, data:), unless it is a host and port.
   const isUrl = /^[a-z][a-z\d+.-]*:\/\//i.test(typed) || /^[a-z][a-z\d+.-]*:(?!\d+(\/|$))/i.test(typed);
   const site = siteOf(isUrl ? typed : `http://${typed}`);
@@ -234,10 +237,16 @@ export const INTERACTION_OFF_MESSAGE =
   "interaction is off: the user lets no agent act on any page. Reading, goto, back, forward and reload still work. " +
   "Only the user can turn it on, in the QuickBrownFox popup. Tell them if you need it, and don't retry until they say so.";
 
+/** How a step that acts fails on a Read-only site, or in a frame that shows one. */
+export const readOnlyMessage = (site: string, what: "page" | "frame" = "page"): string =>
+  `${site}${what === "frame" ? ", which a frame on this page shows," : ""} is read-only: the user lets no agent act on it. ` +
+  "Reading, goto, back, forward and reload work as before. " +
+  "Only the user can lift this, in the QuickBrownFox popup. Tell them if you need it, and don't retry until they say so.";
+
 /**
  * Reading needs the user's Read consent for the page's (or the frame's) Site,
  * or Read any site; acting needs Interact consent, which Read any site never
- * gives, and Interaction to be on. An Interact grant counts as Read consent
+ * gives, Interaction to be on, and a Site that is not read-only. An Interact grant counts as Read consent
  * too, and a "This session" grant counts only for its own Session.
  */
 function requireConsent(
@@ -249,10 +258,14 @@ function requireConsent(
 ): Decision {
   const refusal = refusePage(state, url);
   if (refusal) return refusal;
-  // Before the grants, and with no Site: a refusal the user has already decided on must not ask them for consent.
-  if (level === "interact" && state.interactionOff === true) return refuse(ErrorCodes.interactionOff, INTERACTION_OFF_MESSAGE);
-  if (level === "read" && state.readAnySite === true) return ALLOW;
   const site = siteOf(url)!;
+  // Before the grants: a refusal the user has already decided on must not ask them for consent.
+  if (level === "interact") {
+    // Interaction first: while it is off, lifting the Site alone would not help.
+    if (state.interactionOff === true) return refuse(ErrorCodes.interactionOff, INTERACTION_OFF_MESSAGE);
+    if (state.readOnly?.includes(site)) return { allow: false, code: ErrorCodes.readOnly, site, message: readOnlyMessage(site, what) };
+  }
+  if (level === "read" && state.readAnySite === true) return ALLOW;
   const covers = (g: Grant) =>
     g.site === site &&
     (g.level === "interact" ? g.session === undefined || (session?.id !== undefined && g.session.id === session.id) : level === "read");

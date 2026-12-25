@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<script>if (new URLSearchParams(location.search).get("theme") === "dark") document.documentElement.classList.add("dark");</script>
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/node_modules/@fontsource/space-grotesk/files/space-grotesk-latin-400-normal.woff2">
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/node_modules/@fontsource/space-grotesk/files/space-grotesk-latin-500-normal.woff2">
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/node_modules/@fontsource/space-grotesk/files/space-grotesk-latin-700-normal.woff2">
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/node_modules/@fontsource/space-mono/files/space-mono-latin-400-normal.woff2">
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/node_modules/@fontsource/space-mono/files/space-mono-latin-700-normal.woff2">
+<link rel="stylesheet" href="cards.css">
+<script>
+  // Tell scripts/readme-images.mjs how tall the picture is, once the fonts are in.
+  addEventListener("load", () => document.fonts.ready.then(() =>
+    fetch("/size?h=" + Math.ceil(document.querySelector(".card").getBoundingClientRect().bottom) + "&sh=" + document.documentElement.scrollHeight + "&ih=" + innerHeight)));
+</script>
+<title>Several apps</title>
+<style>
+  .window { margin-top: 34px; }
+  .tabstrip { flex-wrap: nowrap; font-size: 12.5px; }
+  .tab { padding: 8px 11px 10px; }
+  .legend { display: grid; grid-template-columns: 1fr 1fr; gap: 0; }
+  .legend > div { padding: 22px 26px 26px; }
+  .legend > div + div { border-left: 1px solid var(--line); }
+  .legend h3 { font-size: 17px; margin-bottom: 6px; }
+  .legend p { font-size: 14.5px; line-height: 1.45; color: var(--soft); }
+  .swatches { display: flex; gap: 6px; margin-bottom: 10px; }
+  .swatches i { width: 26px; height: 6px; border-radius: 3px; }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>Three AI apps. One Firefox. <em>Nobody touches your tabs.</em></h1>
+  <p class="lede">One Daemon serves every AI app on your computer. Each session gets its own tab group, its own current tab and its own Refs.</p>
+  <div class="window">
+    <div class="tabstrip">
+      <div class="dots"><i></i><i></i><i></i></div>
+      <div class="tab on">Inbox</div>
+      <div class="tab">Bank</div>
+      <div class="group" style="--g: var(--fox)"><span class="name">Claude Code</span><div class="tab">Sign up</div><div class="tab">Docs</div></div>
+      <div class="group" style="--g: var(--blue)"><span class="name">Copilot</span><div class="tab">Issues</div></div>
+      <div class="group" style="--g: var(--green)"><span class="name">OpenCode</span><div class="tab">npm</div></div>
+    </div>
+    <div class="legend">
+      <div>
+        <div class="swatches"><i style="background: var(--faint)"></i></div>
+        <h3>Your tabs</h3>
+        <p>Agents may read them, with your consent. They never click or type in them.</p>
+      </div>
+      <div>
+        <div class="swatches"><i style="background: var(--fox)"></i><i style="background: var(--blue)"></i><i style="background: var(--green)"></i></div>
+        <h3>Agent tabs</h3>
+        <p>Grouped and named after the app. When a session ends, the popup offers to close what it left open.</p>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

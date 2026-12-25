@@ -28,9 +28,23 @@ export async function buildDaemon() {
     logLevel: "warning",
   });
   // npm shows the package's own README and LICENSE: copy the repo's.
-  for (const file of ["README.md", "LICENSE"]) {
-    await cp(`${root}${file}`, `${root}packages/daemon/${file}`);
-  }
+  await writeFile(`${root}packages/daemon/README.md`, linksToGitHub(await readFile(`${root}README.md`, "utf8")));
+  await cp(`${root}LICENSE`, `${root}packages/daemon/LICENSE`);
+}
+
+/**
+ * npm reads the README's relative links from packages/daemon, where docs/ and the pictures
+ * are not: point them at the repo on GitHub instead, pictures at their raw files.
+ */
+function linksToGitHub(markdown) {
+  const repo = "DulanDev/QuickBrownFox";
+  const relative = (path) => !/^([a-z]+:|#|\/)/i.test(path);
+  const page = (path) => (relative(path) ? `https://github.com/${repo}/blob/main/${path}` : path);
+  const picture = (path) => (relative(path) ? `https://raw.githubusercontent.com/${repo}/main/${path}` : path);
+  return markdown
+    .replace(/(<(?:img|source)\b[^>]*?\s(?:src|srcset)=")([^"]+)"/g, (_, before, path) => `${before}${picture(path)}"`)
+    .replace(/(<a\b[^>]*?\shref=")([^"]+)"/g, (_, before, path) => `${before}${page(path)}"`)
+    .replace(/(!?)\[([^\]]*)\]\(([^)\s]+)\)/g, (_, bang, text, path) => `${bang}[${text}](${bang ? picture(path) : page(path)})`);
 }
 
 export async function buildExtension() {
