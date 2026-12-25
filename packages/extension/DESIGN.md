@@ -247,7 +247,7 @@ A single column, 340px wide, sized to its content; the popup scrolls once, with 
 
 Rows are a flex line: text that takes the space, then its buttons. In the urgent group the request sentence takes its own line, any note its own below that, and the buttons wrap below them. Input rows pair a field with its submit button with a 6px gap. The spacing rhythm is small and even: 4, 6, 8, 10, 12px.
 
-Group order is fixed by importance: Requests (only when pending), Tabs agents left open (only when there are leftover groups), Connection (with the add-on's and the Daemon's versions, Pairing, then the Daemon port, inside it), Read any site, Waiting for your answer, Sites agents may read, Blocked sites, Audit log.
+Group order is fixed by importance: Requests (only when pending), Tabs agents left open (only when there are leftover groups), Connection (with the add-on's and the Daemon's versions, Pairing, then the Daemon port, inside it), Read any site, Interaction, Waiting for your answer, Sites agents may read, Blocked sites, Audit log.
 
 ## Elevation & Depth
 
@@ -272,7 +272,7 @@ Quiet, native-feeling, one accent at most per group.
 - **Primary hover:** fill and border move to Ember (accent-hover); the text colour stays. No brightness filters.
 - **Secondary:** Control fill, Control-line border, Ink text; hover moves to Control-hover.
 - **Row action:** a secondary button at 3px 9px, text only (Allow Interact on a Read request, Deny, Revoke, Unblock, Block, Close). Its accessible name says which Site or App it acts on.
-- **Icons:** Lucide at 14px, decorative (`aria-hidden`), only on primary and mode actions (Allow Read, Allow Interact this session, Pair, Un-pair, Until Firefox closes, Always, Turn off, Don't wait, Wait for me) and on the welcome page's Copy buttons.
+- **Icons:** Lucide at 14px, decorative (`aria-hidden`), only on primary and mode actions (Allow Read, Allow Interact this session, Pair, Un-pair, Until Firefox closes, Always, Turn off, Turn off interaction, Turn on interaction, Don't wait, Wait for me) and on the welcome page's Copy buttons.
 - **Disabled:** 55% opacity, default cursor. A row's buttons stay disabled once pressed until the list changes.
 - **Focus:** 2px accent outline, 2px offset.
 
@@ -288,9 +288,12 @@ Quiet, native-feeling, one accent at most per group.
 
 ### Requests
 Each request is a sentence in body strong (who asks for what, on which Site), then its answers on one line.
-- **Read request:** Allow Read (primary), Allow Interact (secondary), Deny. A soft-grey note under the sentence says what Allow Interact gives, to which Sessions and for how long: "Allow Interact lets Claude Code read, click, type and otherwise act there, until its session ends." It answers both levels in one press, for the Sessions the note names only. With no Session left waiting, the note and the button are left out.
+- **Read request:** Allow Read (primary), Allow Interact (secondary), Deny. A soft-grey note under the sentence says what Allow Interact gives, to which Sessions and for how long: "Allow Interact lets Claude Code read, click, type and otherwise act there, until its session ends." It answers both levels in one press, for the Sessions the note names only. With no Session left waiting, or with Interaction off, the note and the button are left out.
 - **Interact request:** This session (primary), Always, Deny.
 - **Names:** where an App has several Sessions waiting, each is named with its short id. A Site can have both requests at once, so each button's accessible name is its own: "Allow Interact and Read this session for …" on the Read request, "Allow Interact this session for …" on the Interact request.
+
+### Interaction
+A state line and one secondary button, as under Read any site. Both states are idle: on is the default and grants nothing by itself, and off is the user's own choice, not a warning. On offers "Turn off interaction"; off offers "Turn on interaction", and its line says that agents can still open and read pages. While it is off, each row under Sites agents may act on ends in "paused" ("example.com · always · paused"), and its empty state says that agents can't ask. The badge doesn't change; the toolbar button's tooltip says that interaction is off.
 
 ### Waiting for your answer
 A state line and one secondary button, as under Read any site. Both states are idle: neither widens consent. On (the default) offers "Don't wait"; off offers "Wait for me", and its line says that requests still show.

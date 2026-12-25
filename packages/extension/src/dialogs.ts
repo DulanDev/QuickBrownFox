@@ -66,6 +66,12 @@ export class Dialogs {
     await this.hooks.refresh(tabId);
   }
 
+  /** Takes back every queued answer, from the pages too: the user turned Interaction off. */
+  async withdrawAnswers(): Promise<void> {
+    this.queued.clear();
+    await this.hooks.refresh().catch(() => {});
+  }
+
   /**
    * Wraps a call's handler so that, for a navigation or an action, its result
    * lists the dialogs the page opened meanwhile. The hooks are registered first,

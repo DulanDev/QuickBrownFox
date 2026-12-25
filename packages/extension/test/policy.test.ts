@@ -615,3 +615,58 @@ describe("eval: off until the user turns it on, then as Interact", () => {
     expect(evaluate({ ...interactAlways, evalOn: true, blocked: ["example.com"] })).toMatchObject({ code: "BLOCKED" });
   });
 });
+
+describe("Interaction off: nothing that needs Interact consent runs, whatever the user granted (ADR 0015)", () => {
+  const page = "https://example.com/";
+  const off: PolicyState = {
+    grants: [
+      { site: "example.com", level: "interact" },
+      { site: "pay.example", level: "interact" },
+    ],
+    blocked: ["blocked.com"],
+    evalOn: true,
+    interactionOff: true,
+  };
+  const session = agentSession;
+
+  it.each([
+    ["interact", { action: "interact", session, tab: agentTab() }],
+    ["interact in a frame", { action: "interact-frame", session, tab: agentTab(), frame: { url: "https://pay.example/" } }],
+    ["download a URL", { action: "download", session, tab: agentTab(), url: page }],
+    ["run a script", { action: "eval", session, tab: agentTab() }],
+  ] as const)("refuses to %s despite an Always grant, naming no Site the user could allow", (_, request) => {
+    expect(decide({ ...off, interactionOff: false }, request)).toEqual({ allow: true });
+    const decision = decide(off, request);
+    expect(decision).toMatchObject({ allow: false, code: "INTERACTION_OFF" });
+    expect(decision).not.toHaveProperty("site");
+    expect(decision.allow || decision.message).toMatch(/Only the user can turn it on, in the QuickBrownFox popup.*don't retry until they say so/);
+  });
+
+  it("refuses a Site without a grant the same way, so no consent is asked for", () => {
+    expect(decide({ ...off, grants: [], readAnySite: true }, { action: "interact", session, tab: agentTab() })).toMatchObject({ code: "INTERACTION_OFF" });
+  });
+
+  it.each([
+    ["navigate", { action: "navigate", url: page }],
+    ["go back, forward or reload", { action: "act", session, tab: agentTab() }],
+    ["close an agent tab", { action: "close", session, tab: agentTab() }],
+    ["read a page, as an Interact grant still implies Read", { action: "read", session, tab: agentTab() }],
+    ["read a frame", { action: "read-frame", session, tab: agentTab(), frame: { url: "https://pay.example/" } }],
+    ["read a user tab's info", { action: "read-tab-info", session, tab: userTab() }],
+  ] as const)("still lets agents %s", (_, request) => {
+    expect(decide(off, request)).toEqual({ allow: true });
+  });
+
+  it("still asks for Read consent where there is none", () => {
+    expect(decide({ ...off, grants: [] }, { action: "read", session, tab: agentTab() })).toMatchObject({ code: "NO_CONSENT", level: "read" });
+  });
+
+  it("leaves Stop, the agent-tab rule, Blocked sites, protected pages and eval's own setting to refuse first", () => {
+    const interact = (state: PolicyState, tab: { url: string; groupId?: number }) => decide(state, { action: "interact", session, tab });
+    expect(interact({ ...off, stopped: true }, agentTab())).toMatchObject({ code: "STOPPED" });
+    expect(interact(off, userTab())).toMatchObject({ code: "NOT_AGENT_TAB" });
+    expect(interact(off, agentTab("https://blocked.com/"))).toMatchObject({ code: "BLOCKED" });
+    expect(interact(off, agentTab("about:config"))).toMatchObject({ code: "REFUSED" });
+    expect(decide({ ...off, evalOn: false }, { action: "eval", session, tab: agentTab() })).toMatchObject({ code: "EVAL_OFF" });
+  });
+});
