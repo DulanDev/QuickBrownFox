@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="en">
+  <head><meta charset="utf-8"><title>Middle</title></head>
+  <body>
+    <script>
+      const inside = document.createElement("iframe");
+      inside.src = `${location.protocol}//qbf.test:${location.port}/dialogs/inside.html`;
+      document.body.append(inside);
+    </script>
+  </body>
+</html>

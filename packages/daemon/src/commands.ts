@@ -722,14 +722,14 @@ const dialog: CommandSpec = {
     "dialog dismiss        the next dialog is dismissed: a confirm returns false, a prompt null.\n" +
     "Queue the answer before the step that opens the dialog. It is used for one dialog only, the next one in\n" +
     "the tab, in a page loaded later too; a later `dialog` replaces it. An answer is never given to a frame\n" +
-    "from a Site without the user's Interact consent: its dialogs get the defaults.\n\n" +
+    "from a Site without the user's Interact consent, nor to one inside it: their dialogs get the defaults.\n\n" +
     "The text is never echoed: not in the step's line, which shows `✓ dialog accept`, not in any error, and\n" +
     "not in the user's audit log, nor in the reports of the dialogs it answers.\n\n" +
     `${DIALOGS_HELP}\n\n` +
     "Works only in this Session's own agent tabs, under the user's Interact consent for the page's Site.\n" +
     "In the user's own tabs, dialogs show as usual, for the user to answer. A dialog that opens as a page\n" +
     "starts loading may show as usual too: a confirm or prompt then waits for a person.\n" +
-    `${ACTING_RULED_OUT_HELP} Turning interaction off, or making the\nSite read-only, also takes back an answer queued before.`,
+    `${ACTING_RULED_OUT_HELP} Turning interaction off, making the\nSite read-only, blocking it or revoking consent there also takes back an answer queued before.`,
   args: [{ name: "answer", required: true }, { name: "text", secret: true }],
   check({ args: [answer, text] }) {
     if (!(DIALOG_ANSWERS as readonly string[]).includes(answer!)) {

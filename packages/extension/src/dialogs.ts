@@ -36,8 +36,8 @@ const REPORTING: ReadonlySet<string> = new Set([
 ]);
 
 export class Dialogs {
-  /** Each tab's queued answer, until a dialog uses it, and the Site of the page the tab showed when it was queued. */
-  private readonly queued = new Map<number, { answer: QueuedAnswer; site: string | undefined }>();
+  /** Each tab's queued answer, until a dialog uses it: the id of the Session that queued it, and the Site of the page the tab showed then. */
+  private readonly queued = new Map<number, { answer: QueuedAnswer; session: string; site: string | undefined }>();
   private readonly log = new DialogLog();
 
   /** `requireInteract` fails unless the Session may act on the tab: one of its agent tabs, under Interact consent. */
@@ -45,8 +45,12 @@ export class Dialogs {
     private readonly hooks: PageHooks,
     private readonly requireInteract: (params: DialogParams) => Promise<void>,
   ) {
-    // An answer is typed text: only frames the agent may act in get it.
-    hooks.provide(DIALOG_HOOK, (frame) => (frame.access.interact ? this.queued.get(frame.tabId)?.answer : undefined));
+    // An answer is typed text: only frames the agent may act in get it, and only while the tab is still the Session's
+    // that queued it, as a later one may adopt the tab.
+    hooks.provide(DIALOG_HOOK, ({ tabId, access }) => {
+      const queued = this.queued.get(tabId);
+      return access.interact && queued?.session === access.session ? queued.answer : undefined;
+    });
     hooks.listen(DIALOG_HOOK, (frame, event) => this.record(frame, event));
     browser.tabs.onRemoved.addListener((tabId) => {
       this.queued.delete(tabId);
@@ -66,22 +70,27 @@ export class Dialogs {
     const site = await siteOfTab(tabId);
     // Asked again right before it is queued: the user may have ruled out acting there, which takes back only what is queued.
     await this.requireInteract(params);
-    this.queued.set(tabId, { answer: { accept, ...(text !== undefined ? { text } : {}) }, site });
+    this.queued.set(tabId, { answer: { accept, ...(text !== undefined ? { text } : {}) }, session: params.session.id, site });
     await this.hooks.refresh(tabId);
   }
 
   /**
    * Takes back queued answers, from the pages too: every one, as the user
-   * turned Interaction off, or those for `site`, as they made it read-only.
+   * turned Interaction off, or those for `site`, as they blocked it, made it
+   * read-only or revoked consent there. `keeps` says which Sessions, by id,
+   * may still act there: their answers stay.
    * An answer is for a Site if its tab shows a page there, or did when it was
    * queued. In a tab on another Site, only the frames that show `site` lose it.
    */
-  async withdrawAnswers(site?: string): Promise<void> {
+  async withdrawAnswers(site?: string, keeps: (session: string) => boolean = () => false): Promise<void> {
     if (site === undefined) this.queued.clear();
     else {
       await Promise.all(
         [...this.queued].map(async ([tabId, queued]) => {
-          if (queued.site === site || (await siteOfTab(tabId)) === site) this.queued.delete(tabId);
+          if (keeps(queued.session)) return;
+          const isForSite = queued.site === site || (await siteOfTab(tabId)) === site;
+          // Not one queued meanwhile, which the policy has just allowed.
+          if (isForSite && this.queued.get(tabId) === queued) this.queued.delete(tabId);
         }),
       );
     }

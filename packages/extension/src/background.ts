@@ -177,8 +177,14 @@ const moveLink = (result: PortResult): PortResult => {
   return result;
 };
 
-/** The user made `site` read-only: takes back the answers queued there. Not waited for, as a page that hangs must not hold up the popup. */
-const afterReadOnly = (site: string) => void dialogs.withdrawAnswers(site);
+/** The user blocked `site` or made it read-only: takes back the answers queued there. Not waited for, as a page that hangs must not hold up the popup. */
+const afterRuledOut = (site: string) => void dialogs.withdrawAnswers(site);
+
+/** The user revoked a grant for `site`: takes back the answers of the Sessions that `grants`, what is left, no longer lets act there. Not waited for either. */
+const afterRevoke = (site: string, { grants }: ConsentView) =>
+  void dialogs.withdrawAnswers(site, (id) =>
+    grants.some((g) => g.site === site && g.level === "interact" && (g.session === undefined || g.session.id === id)),
+  );
 
 const POPUP_URL = browser.runtime.getURL("popup.html");
 
@@ -206,28 +212,33 @@ browser.runtime.onMessage.addListener((message: PopupRequest, sender) => {
       return consent.allowInteract(String(message.site), "session", message.shown.map(String)).then(() => consent.view());
     case "deny":
       return consent.deny(String(message.site), levelOf(message.level)).then(() => consent.view());
-    case "revoke":
+    case "revoke": {
+      const site = String(message.site);
       return consent
-        .revoke(
-          String(message.site),
-          levelOf(message.level),
-          typeof message.session === "string" ? message.session : undefined,
-        )
-        .then(() => consent.view());
+        .revoke(site, levelOf(message.level), typeof message.session === "string" ? message.session : undefined)
+        .then(() => consent.view())
+        .then((view) => {
+          afterRevoke(site, view);
+          return view;
+        });
+    }
     case "block":
-      return consent.block(String(message.input ?? ""));
+      return consent.block(String(message.input ?? "")).then((result) => {
+        if (result.ok) afterRuledOut(result.site);
+        return result;
+      });
     case "unblock":
       return consent.unblock(String(message.site)).then(() => consent.view());
     case "make-read-only": {
       const site = String(message.site);
       return consent.makeReadOnly(site).then(() => {
-        afterReadOnly(site);
+        afterRuledOut(site);
         return consent.view();
       });
     }
     case "make-typed-read-only":
       return consent.makeTypedReadOnly(String(message.input ?? "")).then((result) => {
-        if (result.ok) afterReadOnly(result.site);
+        if (result.ok) afterRuledOut(result.site);
         return result;
       });
     case "lift-read-only":
