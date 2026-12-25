@@ -12,12 +12,15 @@
     "build": "node scripts/build.mjs",
     "dev": "node scripts/dev.mjs",
     "lint:extension": "node scripts/lint-extension.mjs",
+    "readme-images": "node scripts/readme-images.mjs",
     "typecheck": "pnpm -r typecheck && tsc -p tsconfig.json",
     "test": "vitest run",
     "test:unit": "vitest run --project unit",
     "test:e2e": "vitest run --project e2e"
   },
   "devDependencies": {
+    "@fontsource/space-grotesk": "^5.3.1",
+    "@fontsource/space-mono": "^5.3.1",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@quickbrownfox/protocol": "workspace:*",
     "@types/node": "^25.0.0",

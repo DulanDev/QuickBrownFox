@@ -23,7 +23,7 @@ QuickBrownFox is an early preview. Only the latest release, or the `main` branch
 
 ## What counts
 
-The extension enforces its safety rules whatever the Daemon or an agent asks. Most of them are in the README's [You stay in control](README.md#you-stay-in-control) section. A way around any of them is a vulnerability. For example:
+The extension enforces its safety rules whatever the Daemon or an agent asks. Most of them are listed in [docs/safety.md](docs/safety.md). A way around any of them is a vulnerability. For example:
 
 - A process that isn't the paired Daemon gets the extension to accept a message, or someone pairs without typing the code into the popup.
 - An agent reads a site without consent, or reads a Blocked site.

@@ -1,6 +1,6 @@
 /**
  * How to add the QuickBrownFox MCP server to an App. The commands and the JSON are
- * the README's own: a test compares the two, so change both together.
+ * those of docs/install.md and the README: a test compares them, so change both together.
  */
 
 /** Adds the server to every App it finds, after asking about each. */
@@ -18,7 +18,7 @@ export interface AppGuide {
 const INTO_A_FILE_IN_USE =
   'If the file has something in it already, keep what it has. Add only the "mcpServers" part or, if the file has that part too, only the "quickbrownfox" entry inside it.';
 
-/** The Apps whose setup the README covers, in its order. */
+/** The Apps whose setup docs/install.md covers, in its order. */
 export const APP_GUIDES: readonly AppGuide[] = [
   {
     app: "Claude Code",
