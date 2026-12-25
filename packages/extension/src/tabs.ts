@@ -795,7 +795,7 @@ export class AgentTabs {
         // Neither of these moves focus.
         if (spec.action !== "hover" && spec.action !== "upload") await this.leaveLastFrame(session, tabId, frame.frameId);
         watch(frame.frameId);
-        return runInFrame(tabId, frame.frameId, frame.url, "act", { ...spec, target: t }, () => this.mayStillAct(session, tabId));
+        return runInFrame(tabId, frame.frameId, frame.url, "act", { ...spec, target: t }, () => this.mayStillAct(session, tabId, frame.frameId));
       });
     });
   }
@@ -822,7 +822,7 @@ export class AgentTabs {
           }
           watch(frame.frameId);
           const ends = { target: source, to: found.ok.target };
-          const acted = await runInFrame(tabId, frame.frameId, frame.url, "drag", ends, () => this.mayStillAct(session, tabId));
+          const acted = await runInFrame(tabId, frame.frameId, frame.url, "drag", ends, () => this.mayStillAct(session, tabId, frame.frameId));
           if (acted === undefined && frame.frameId !== 0) throw frameSilent(describeTarget(target));
           return acted;
         });
@@ -863,10 +863,17 @@ export class AgentTabs {
 
   /**
    * `runInFrame`'s last check for an action: the page may have been loading for a long time, while the user
-   * pressed Stop, turned Interaction off or revoked consent. Fails unless the Session may still act on the tab.
+   * pressed Stop, ruled out acting or revoked consent. Fails unless the Session may still act on the tab, and in
+   * the frame `frameId` and every frame it sits in.
    */
-  private async mayStillAct(session: SessionRef, tabId: number): Promise<void> {
-    enforce(await this.check(session, { action: "interact", tab: await requireTab(tabId) }));
+  private async mayStillAct(session: SessionRef, tabId: number, frameId = 0): Promise<void> {
+    const tab = await requireTab(tabId);
+    enforce(await this.check(session, { action: "interact", tab }));
+    if (frameId === 0) return;
+    const chain = frameChain(await allFrames(tabId), frameId);
+    // Not an RpcError: `runInFrame` then answers as for any frame that is gone.
+    if (chain === undefined) throw new Error("the frame is gone");
+    await this.enforceFrameChain(session, tab, chain, "interact");
   }
 
   /**
@@ -911,7 +918,7 @@ export class AgentTabs {
     const arg = { ...(direction !== undefined ? { direction } : {}), ...(pixels !== undefined ? { pixels } : {}) };
     if (target !== undefined) {
       return this.onTarget(session, tabId, target, (frame, t) =>
-        runInFrame(tabId, frame.frameId, frame.url, "scroll", { ...arg, target: t }, () => this.mayStillAct(session, tabId)),
+        runInFrame(tabId, frame.frameId, frame.url, "scroll", { ...arg, target: t }, () => this.mayStillAct(session, tabId, frame.frameId)),
       );
     }
     const tab = await requireTab(tabId);
@@ -1097,7 +1104,7 @@ export class AgentTabs {
         popups.actsIn(frame.frameId);
         clickedIn.push(frame.url);
         watch ??= watchNewDownloads((item) => clickedIn.some((url) => fromPage(item, { url, incognito: page.incognito })));
-        return runInFrame(tabId, frame.frameId, frame.url, "act", { action: "click", target: t }, () => this.mayStillAct(session, tabId));
+        return runInFrame(tabId, frame.frameId, frame.url, "act", { action: "click", target: t }, () => this.mayStillAct(session, tabId, frame.frameId));
       });
       popups.acted();
       const deadline = Date.now() + timeoutMs;
@@ -1445,7 +1452,7 @@ export class AgentTabs {
     if (!decision.allow && decision.code === ErrorCodes.noConsent && decision.site !== undefined) {
       const asked = await this.consent.request(decision.site, decision.level ?? "read", session);
       if (asked !== undefined) return { ...decision, request: { asked, pageUrl: tab?.url ?? "" } };
-      // The user has just blocked the Site or turned Interaction off: that is why it fails, and there is nothing to ask them.
+      // The user has just blocked the Site or ruled out acting there: that is why it fails, and there is nothing to ask them.
       return this.check(session, request, evalOn);
     }
     return decision;

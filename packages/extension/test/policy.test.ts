@@ -311,7 +311,7 @@ describe("Read any site", () => {
   });
 });
 
-describe("siteOfInput: what the user types to block a Site", () => {
+describe("siteOfInput: what the user types to block a Site or make it read-only", () => {
   it.each([
     ["https://mail.example.com/x?y=1", "example.com"],
     ["example.com", "example.com"],
@@ -323,7 +323,7 @@ describe("siteOfInput: what the user types to block a Site", () => {
     ["[::1]:3000", "[::1]"],
     ["http://user:pass@a.b.example.com:8080/", "example.com"],
   ])("reduces %j to %s", (input, site) => {
-    expect(siteOfInput(input)).toEqual({ site });
+    expect(siteOfInput(input, "block")).toEqual({ site });
   });
 
   it.each([
@@ -338,9 +338,14 @@ describe("siteOfInput: what the user types to block a Site", () => {
     ["github.io", /github\.io is shared by many sites/],
     ["com", /com is shared by many sites/],
   ])("rejects %j, saying why", (input, reason) => {
-    const result = siteOfInput(input);
+    const result = siteOfInput(input, "block");
     expect(result).not.toHaveProperty("site");
     expect("error" in result && result.error).toMatch(reason);
+  });
+
+  it("says what the field is for when nothing was typed", () => {
+    expect(siteOfInput(" ", "block")).toEqual({ error: "Type a site to block, such as example.com." });
+    expect(siteOfInput(" ", "make read-only")).toEqual({ error: "Type a site to make read-only, such as example.com." });
   });
 });
 
@@ -668,5 +673,63 @@ describe("Interaction off: nothing that needs Interact consent runs, whatever th
     expect(interact(off, agentTab("https://blocked.com/"))).toMatchObject({ code: "BLOCKED" });
     expect(interact(off, agentTab("about:config"))).toMatchObject({ code: "REFUSED" });
     expect(decide({ ...off, evalOn: false }, { action: "eval", session, tab: agentTab() })).toMatchObject({ code: "EVAL_OFF" });
+  });
+});
+
+describe("a Read-only site: nothing that needs Interact consent runs there, whatever the user granted (ADR 0015)", () => {
+  const page = "https://www.example.com/";
+  const state: PolicyState = {
+    grants: [
+      { site: "example.com", level: "interact" },
+      { site: "pay.example", level: "interact" },
+    ],
+    blocked: [],
+    evalOn: true,
+    readOnly: ["example.com"],
+  };
+  const session = agentSession;
+  const interact = (s: PolicyState, tab: { url: string; groupId?: number } = agentTab(page)) => decide(s, { action: "interact", session, tab });
+  const inFrame = (s: PolicyState, top: string, frame: string) => decide(s, { action: "interact-frame", session, tab: agentTab(top), frame: { url: frame } });
+
+  it.each([
+    ["interact, on a subdomain too", { action: "interact", session, tab: agentTab(page) }],
+    ["interact in a frame from a Site that allows it", { action: "interact-frame", session, tab: agentTab(page), frame: { url: "https://pay.example/" } }],
+    ["download a URL there from another Site's page", { action: "download", session, tab: agentTab("https://pay.example/"), url: page }],
+    ["run a script", { action: "eval", session, tab: agentTab(page) }],
+  ] as const)("refuses to %s", (_, request) => {
+    expect(decide({ ...state, readOnly: [] }, request)).toEqual({ allow: true });
+    const decision = decide(state, request);
+    expect(decision).toMatchObject({ allow: false, code: "READ_ONLY", site: "example.com" });
+    expect(decision.allow || decision.message).toMatch(/^example\.com is read-only.*Only the user can lift this, in the QuickBrownFox popup.*don't retry until they say so/);
+  });
+
+  it("refuses it without a grant the same way, so no consent is asked for", () => {
+    expect(interact({ ...state, grants: [], readAnySite: true })).toMatchObject({ code: "READ_ONLY" });
+  });
+
+  it("rules out only itself: other Sites, the page around its frame, and a download from its page", () => {
+    expect(interact(state, agentTab("https://pay.example/"))).toEqual({ allow: true });
+    const frame = inFrame(state, "https://pay.example/", page);
+    expect(frame).toMatchObject({ code: "READ_ONLY", site: "example.com" });
+    expect(frame.allow || frame.message).toMatch(/^example\.com, which a frame on this page shows, is read-only/);
+    expect(decide(state, { action: "download", session, tab: agentTab(page), url: "https://pay.example/a.csv" })).toEqual({ allow: true });
+  });
+
+  it("still lets agents open, reload and read it, and gives no Read consent", () => {
+    for (const request of [
+      { action: "navigate", url: page },
+      { action: "act", session, tab: agentTab(page) },
+      { action: "read", session, tab: agentTab(page) },
+    ] as const) {
+      expect(decide(state, request)).toEqual({ allow: true });
+    }
+    expect(decide({ ...state, grants: [] }, { action: "read", session, tab: agentTab(page) })).toMatchObject({ code: "NO_CONSENT", level: "read" });
+  });
+
+  it("leaves Stop, the agent-tab rule, Blocked sites and Interaction off to refuse first", () => {
+    expect(interact({ ...state, stopped: true })).toMatchObject({ code: "STOPPED" });
+    expect(interact(state, userTab())).toMatchObject({ code: "NOT_AGENT_TAB" });
+    expect(interact({ ...state, blocked: ["example.com"], interactionOff: true })).toMatchObject({ code: "BLOCKED" });
+    expect(interact({ ...state, interactionOff: true })).toMatchObject({ code: "INTERACTION_OFF" });
   });
 });

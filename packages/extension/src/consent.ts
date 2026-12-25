@@ -4,6 +4,7 @@
  * the requests agents are waiting on (shown on the toolbar badge and in the
  * popup until the user allows or denies them), the Blocked sites, for
  * which consent can never be granted (kept in storage until unblocked), the
+ * Read-only sites, where no Interact consent counts (kept in storage until lifted, ADR 0015), the
  * Read any site switch (ADR 0005), the Interaction switch (ADR 0015), and
  * whether steps wait for the user (ADR 0011).
  */
@@ -74,6 +75,8 @@ export interface ConsentView {
   pending: PendingRequest[];
   grants: Grant[];
   blocked: string[];
+  /** The Read-only sites. Their Interact grants are paused. */
+  readOnly: string[];
   readAnySite: ReadAnySite;
   /** Agents may act where they have Interact consent. While false, the Interact grants are paused. */
   interaction: boolean;
@@ -81,11 +84,12 @@ export interface ConsentView {
   waits: boolean;
 }
 
-/** The outcome of blocking what the user typed: the Site it was reduced to, or why it has none. */
-export type BlockResult = { ok: true; site: string } | { ok: false; reason: string };
+/** The outcome of blocking what the user typed, or making it read-only: the Site it was reduced to, or why it has none. */
+export type SiteResult = { ok: true; site: string } | { ok: false; reason: string };
 
 const GRANTS_KEY = "grants";
 const BLOCKED_KEY = "blocked";
+const READ_ONLY_KEY = "readOnlySites";
 const READ_ANY_SITE_KEY = "readAnySite";
 const WAITS_KEY = "waitForConsent";
 const INTERACTION_KEY = "interaction";
@@ -93,6 +97,7 @@ const INTERACTION_KEY = "interaction";
 export class Consent {
   private grants: Grant[] = [];
   private blocked: string[] = [];
+  private readOnly: string[] = [];
   private readAnySite: ReadAnySite = "off";
   private waits = true;
   private interaction = true;
@@ -117,6 +122,7 @@ export class Consent {
     return {
       grants: [...this.grants],
       blocked: [...this.blocked],
+      readOnly: [...this.readOnly],
       readAnySite: this.readAnySite !== "off",
       interactionOff: !this.interaction,
       stopped,
@@ -134,6 +140,7 @@ export class Consent {
       })),
       grants: [...this.grants],
       blocked: [...this.blocked],
+      readOnly: [...this.readOnly],
       readAnySite: this.readAnySite,
       interaction: this.interaction,
       waits: this.waits,
@@ -186,8 +193,8 @@ export class Consent {
    */
   async request(site: string, level: ConsentLevel, session: SessionOwner): Promise<AskedConsent | undefined> {
     await this.loaded;
-    // The user may have blocked the Site, or turned Interaction off, since the policy refused the call.
-    if (this.blocked.includes(site) || (level === "interact" && !this.interaction)) return undefined;
+    // The user may have blocked the Site, made it read-only or turned Interaction off since the policy refused the call.
+    if (this.blocked.includes(site) || (level === "interact" && this.actingRuledOut(site))) return undefined;
     const key = pendingKey(site, level);
     const pending = this.pending.get(key) ?? { site, level, apps: new Set(), sessions: new Map(), waiting: new Map() };
     pending.apps.add(session.app);
@@ -198,6 +205,11 @@ export class Consent {
     pending.waiting.set(session.id, wait);
     await this.changed();
     return wait.asked;
+  }
+
+  /** Whether the user ruled out acting on `site`, whatever its Interact grants: Interaction is off, or the Site is read-only. */
+  private actingRuledOut(site: string): boolean {
+    return !this.interaction || this.readOnly.includes(site);
   }
 
   /** A step of the Session begins: until `endStep`, its `over` says whether it may still wait and run again. */
@@ -257,8 +269,8 @@ export class Consent {
   async allowInteract(site: string, duration: "session", shown: readonly string[]): Promise<void>;
   async allowInteract(site: string, duration: InteractDuration, shown: readonly string[] = []): Promise<void> {
     await this.loaded;
-    // Pressed in a popup drawn before Interaction went off: it grants nothing, and a Read request stays to answer.
-    if (!this.interaction) return this.changed();
+    // Pressed in a popup drawn before the user ruled out acting there: it grants nothing, and a Read request stays to answer.
+    if (this.actingRuledOut(site)) return this.changed();
     const keys = [pendingKey(site, "read"), pendingKey(site, "interact")];
     if (this.blocked.includes(site)) {
       for (const key of keys) this.drop(key, "changed");
@@ -349,11 +361,12 @@ export class Consent {
 
   /**
    * Block the Site of what the user typed (a host or a URL): revoke its grant
-   * and drop its request. Unblocking it later restores neither.
+   * and drop its request. Unblocking it later restores neither. A Read-only
+   * site stays one, so that unblocking never lets agents act there.
    */
-  async block(input: string): Promise<BlockResult> {
+  async block(input: string): Promise<SiteResult> {
     await this.loaded;
-    const typed = siteOfInput(input);
+    const typed = siteOfInput(input, "block");
     if ("error" in typed) return { ok: false, reason: typed.error };
     const { site } = typed;
     if (!this.blocked.includes(site)) this.blocked.push(site);
@@ -374,21 +387,53 @@ export class Consent {
     await this.changed();
   }
 
+  /**
+   * Make `site` read-only (ADR 0015): drop its Interact request for good, and
+   * keep its grants for when it is lifted. An action that has started finishes.
+   */
+  async makeReadOnly(site: string): Promise<void> {
+    await this.loaded;
+    if (!this.readOnly.includes(site)) this.readOnly.push(site);
+    this.drop(pendingKey(site, "interact"), "changed");
+    // A step may wait for the consent of a frame on one of the Site's pages: it is refused now, too.
+    this.askAgain();
+    await this.save();
+    await this.changed();
+  }
+
+  /** `makeReadOnly` for the Site of what the user typed (a host or a URL). */
+  async makeTypedReadOnly(input: string): Promise<SiteResult> {
+    const typed = siteOfInput(input, "make read-only");
+    if ("error" in typed) return { ok: false, reason: typed.error };
+    await this.makeReadOnly(typed.site);
+    return { ok: true, site: typed.site };
+  }
+
+  /** The Site is no longer read-only: the Interact grants it has count again. */
+  async liftReadOnly(site: string): Promise<void> {
+    await this.loaded;
+    this.readOnly = this.readOnly.filter((s) => s !== site);
+    await this.save();
+    await this.changed();
+  }
+
   private async load(): Promise<void> {
     const {
       [GRANTS_KEY]: stored,
       [BLOCKED_KEY]: blocked,
+      [READ_ONLY_KEY]: readOnly,
       [READ_ANY_SITE_KEY]: readAnySite,
       [WAITS_KEY]: waits,
       [INTERACTION_KEY]: interaction,
-    } = await browser.storage.local.get([GRANTS_KEY, BLOCKED_KEY, READ_ANY_SITE_KEY, WAITS_KEY, INTERACTION_KEY]);
+    } = await browser.storage.local.get([GRANTS_KEY, BLOCKED_KEY, READ_ONLY_KEY, READ_ANY_SITE_KEY, WAITS_KEY, INTERACTION_KEY]);
     // Only grants that last are stored: a "This session" grant never outlives its Session.
     this.grants = Array.isArray(stored)
       ? stored
           .filter((g) => typeof g?.site === "string" && (g.level === "read" || g.level === "interact"))
           .map((g): Grant => ({ site: g.site, level: g.level }))
       : [];
-    this.blocked = Array.isArray(blocked) ? blocked.filter((s): s is string => typeof s === "string") : [];
+    this.blocked = storedSites(blocked);
+    this.readOnly = storedSites(readOnly);
     this.readAnySite = readAnySite === "always" ? "always" : "off";
     this.waits = waits !== false;
     this.interaction = interaction !== false;
@@ -399,6 +444,7 @@ export class Consent {
     await browser.storage.local.set({
       [GRANTS_KEY]: lasting,
       [BLOCKED_KEY]: this.blocked,
+      [READ_ONLY_KEY]: this.readOnly,
       // "Until Firefox closes" must not outlive this background page, so it is stored as "off".
       // "off" is stored, not removed: Firefox's `remove` can resolve before the change is on disk.
       [READ_ANY_SITE_KEY]: this.readAnySite === "always" ? "always" : "off",
@@ -434,6 +480,11 @@ export class Consent {
 function tooltip(readAnySite: boolean, interaction: boolean): string | null {
   if (readAnySite) return `QuickBrownFox: agents may read any site${interaction ? "" : ". Interaction is off, so they can't act on any"}`;
   return interaction ? null : "QuickBrownFox: interaction is off. Agents can't act on any site";
+}
+
+/** A list of Sites as it was stored. */
+function storedSites(stored: unknown): string[] {
+  return Array.isArray(stored) ? stored.filter((s): s is string => typeof s === "string") : [];
 }
 
 /** Whether `grant` is an Interact grant for `site`, of either duration. */
