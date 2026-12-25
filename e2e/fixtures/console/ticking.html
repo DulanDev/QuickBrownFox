@@ -4,7 +4,8 @@
   <body>
     <h1>Ticking</h1>
     <script>
-      setInterval(() => console.log("tick"), 200);
+      let ticks = 0;
+      setInterval(() => console.log(`tick ${++ticks}.`), 200);
     </script>
   </body>
 </html>

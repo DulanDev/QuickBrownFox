@@ -121,6 +121,9 @@ describe("console", () => {
 
     await next.browser(`tab select ${id}`);
 
-    await consoleUntil(next, "", /\[log\] tick/);
+    const text = await consoleUntil(next, "", /\[log\] tick/);
+    // Hooked once only: no message shows twice.
+    const ticks = text.match(/tick \d+\./g)!;
+    expect(ticks).toEqual([...new Set(ticks)]);
   });
 });
