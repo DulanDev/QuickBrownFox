@@ -62,6 +62,8 @@ export class Dialogs {
     }
     await this.requireInteract(params);
     await this.hooks.activate();
+    // Asked again right before it is queued: the user may have turned Interaction off, which takes back only what is queued.
+    await this.requireInteract(params);
     this.queued.set(tabId, { accept, ...(text !== undefined ? { text } : {}) });
     await this.hooks.refresh(tabId);
   }

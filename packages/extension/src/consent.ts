@@ -162,7 +162,7 @@ export class Consent {
   async setReadAnySite(mode: ReadAnySite): Promise<void> {
     await this.loaded;
     this.readAnySite = mode;
-    if (mode !== "off") for (const [key, p] of this.pending) if (p.level === "read") this.drop(key, "changed");
+    if (mode !== "off") this.dropAll("read");
     await this.save();
     await this.changed();
   }
@@ -175,7 +175,7 @@ export class Consent {
   async setInteraction(on: boolean): Promise<void> {
     await this.loaded;
     this.interaction = on;
-    if (!on) for (const [key, p] of this.pending) if (p.level === "interact") this.drop(key, "changed");
+    if (!on) this.dropAll("interact");
     await this.save();
     await this.changed();
   }
@@ -227,6 +227,11 @@ export class Consent {
     const pending = this.pending.get(key);
     this.pending.delete(key);
     if (pending) settleWaits(pending, answer);
+  }
+
+  /** Take away every request for `level`, and have the steps that wait on one ask the policy again. */
+  private dropAll(level: ConsentLevel): void {
+    for (const [key, pending] of this.pending) if (pending.level === level) this.drop(key, "changed");
   }
 
   async allowRead(site: string): Promise<void> {

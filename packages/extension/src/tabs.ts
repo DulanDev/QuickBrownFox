@@ -598,7 +598,8 @@ export class AgentTabs {
     }
     const tab = await requireTab(tabId);
     enforce(await this.check(session, { action: "eval", tab }, evalOn));
-    const answer = await runInFrame(tabId, 0, tab.url ?? "", "evaluate", { script, waitMs: MAX_EVAL_WAIT_MS, max: MAX_EVAL_RESULT_CHARS });
+    const arg = { script, waitMs: MAX_EVAL_WAIT_MS, max: MAX_EVAL_RESULT_CHARS };
+    const answer = await runInFrame(tabId, 0, tab.url ?? "", "evaluate", arg, () => this.mayStillAct(session, tabId));
     // The page changed since the policy allowed it: the script never ran.
     if (answer === undefined) throw new RpcError(ErrorCodes.navigationFailed, new PageChanged().message);
     if ("ok" in answer) return answer.ok;
@@ -794,7 +795,7 @@ export class AgentTabs {
         // Neither of these moves focus.
         if (spec.action !== "hover" && spec.action !== "upload") await this.leaveLastFrame(session, tabId, frame.frameId);
         watch(frame.frameId);
-        return runInFrame(tabId, frame.frameId, frame.url, "act", { ...spec, target: t });
+        return runInFrame(tabId, frame.frameId, frame.url, "act", { ...spec, target: t }, () => this.mayStillAct(session, tabId));
       });
     });
   }
@@ -819,10 +820,9 @@ export class AgentTabs {
               `${describeTarget(target)} and ${describeTarget(to)} are in different frames: drag works only within one frame.`,
             );
           }
-          // Ask again right before acting, as `onTarget` does.
-          enforce(await this.check(session, { action: "interact", tab: await requireTab(tabId) }));
           watch(frame.frameId);
-          const acted = await runInFrame(tabId, frame.frameId, frame.url, "drag", { target: source, to: found.ok.target });
+          const ends = { target: source, to: found.ok.target };
+          const acted = await runInFrame(tabId, frame.frameId, frame.url, "drag", ends, () => this.mayStillAct(session, tabId));
           if (acted === undefined && frame.frameId !== 0) throw frameSilent(describeTarget(target));
           return acted;
         });
@@ -850,8 +850,8 @@ export class AgentTabs {
   ): Promise<T> {
     const { answer, waitedMs } = await this.untilActionable(() =>
       this.readTarget(session, tabId, target, "interact", async (frame, t) => {
-        // Ask again right before acting: the user may have pressed Stop, or revoked consent, while the target was found.
-        enforce(await this.check(session, { action: "interact", tab: await requireTab(tabId) }));
+        // Ask again before anything is sent to the page: the user may have pressed Stop, or revoked consent, while the target was found.
+        await this.mayStillAct(session, tabId);
         const acted = await run(frame, t);
         // A frame that answers late may have acted: trying again could act twice.
         if (acted === undefined && frame.frameId !== 0) throw frameSilent(describeTarget(target));
@@ -859,6 +859,14 @@ export class AgentTabs {
       }),
     );
     return answered(answer, waitedMs);
+  }
+
+  /**
+   * `runInFrame`'s last check for an action: the page may have been loading for a long time, while the user
+   * pressed Stop, turned Interaction off or revoked consent. Fails unless the Session may still act on the tab.
+   */
+  private async mayStillAct(session: SessionRef, tabId: number): Promise<void> {
+    enforce(await this.check(session, { action: "interact", tab: await requireTab(tabId) }));
   }
 
   /**
@@ -902,11 +910,13 @@ export class AgentTabs {
     if (target === undefined && direction === undefined) throw new RpcError(ErrorCodes.refused, "scroll takes a direction, a target, or both.");
     const arg = { ...(direction !== undefined ? { direction } : {}), ...(pixels !== undefined ? { pixels } : {}) };
     if (target !== undefined) {
-      return this.onTarget(session, tabId, target, (frame, t) => runInFrame(tabId, frame.frameId, frame.url, "scroll", { ...arg, target: t }));
+      return this.onTarget(session, tabId, target, (frame, t) =>
+        runInFrame(tabId, frame.frameId, frame.url, "scroll", { ...arg, target: t }, () => this.mayStillAct(session, tabId)),
+      );
     }
     const tab = await requireTab(tabId);
     enforce(await this.check(session, { action: "interact", tab }));
-    const answer = await runInFrame(tabId, 0, tab.url ?? "", "scroll", arg);
+    const answer = await runInFrame(tabId, 0, tab.url ?? "", "scroll", arg, () => this.mayStillAct(session, tabId));
     if (answer === undefined) throw pageChanged();
     return answered(answer);
   }
@@ -1044,7 +1054,7 @@ export class AgentTabs {
       const tab = await requireTab(tabId);
       enforce(await this.check(session, { action: "interact", tab }));
       watch(0);
-      const answer = await runInFrame(tabId, 0, tab.url ?? "", "pressFocused", key);
+      const answer = await runInFrame(tabId, 0, tab.url ?? "", "pressFocused", key, () => this.mayStillAct(session, tabId));
       if (answer === undefined) throw pageChanged();
       answered(answer);
       this.focusSentTo.set(tabId, 0);
@@ -1087,7 +1097,7 @@ export class AgentTabs {
         popups.actsIn(frame.frameId);
         clickedIn.push(frame.url);
         watch ??= watchNewDownloads((item) => clickedIn.some((url) => fromPage(item, { url, incognito: page.incognito })));
-        return runInFrame(tabId, frame.frameId, frame.url, "act", { action: "click", target: t });
+        return runInFrame(tabId, frame.frameId, frame.url, "act", { action: "click", target: t }, () => this.mayStillAct(session, tabId));
       });
       popups.acted();
       const deadline = Date.now() + timeoutMs;
@@ -1435,6 +1445,8 @@ export class AgentTabs {
     if (!decision.allow && decision.code === ErrorCodes.noConsent && decision.site !== undefined) {
       const asked = await this.consent.request(decision.site, decision.level ?? "read", session);
       if (asked !== undefined) return { ...decision, request: { asked, pageUrl: tab?.url ?? "" } };
+      // The user has just blocked the Site or turned Interaction off: that is why it fails, and there is nothing to ask them.
+      return this.check(session, request, evalOn);
     }
     return decision;
   }
@@ -1801,6 +1813,9 @@ async function allFrames(tabId: number): Promise<Map<number, FrameFacts>> {
  * the frame no longer shows `url`, so a document the caller did not check is
  * never read. A frame other than the top one is also undefined if it is gone
  * or doesn't answer within FRAME_ANSWER_MS, as one still loading may not.
+ * It first waits for the frame's document to be parsed. An action passes
+ * `mayAct`, called after that wait and right before the method: if it throws,
+ * the method is never called, and this fails with its error.
  */
 async function runInFrame<M extends keyof PageEngine>(
   tabId: number,
@@ -1808,10 +1823,12 @@ async function runInFrame<M extends keyof PageEngine>(
   url: string,
   method: M,
   arg: Parameters<PageEngine[M]>[0],
+  mayAct?: () => Promise<void>,
 ): Promise<Awaited<ReturnType<PageEngine[M]>> | undefined> {
   const where = frameId === 0 ? { frameId } : { frameId, matchAboutBlank: true };
   const run = async (): Promise<Awaited<ReturnType<PageEngine[M]>> | undefined> => {
     await browser.tabs.executeScript(tabId, { file: "/snapshot.js", runAt: "document_idle", ...where });
+    await mayAct?.();
     const [result] = await browser.tabs.executeScript(tabId, {
       // An answer may be a promise, as an action's is: executeScript waits for it.
       code:
@@ -1827,7 +1844,12 @@ async function runInFrame<M extends keyof PageEngine>(
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<undefined>((resolve) => (timer = setTimeout(() => resolve(undefined), FRAME_ANSWER_MS)));
   try {
-    return await Promise.race([run().catch(() => undefined), late]);
+    // Firefox's own errors mean that the frame is gone; an RpcError is `mayAct`'s refusal.
+    const answer = run().catch((error: unknown) => {
+      if (error instanceof RpcError) throw error;
+      return undefined;
+    });
+    return await Promise.race([answer, late]);
   } finally {
     clearTimeout(timer);
   }

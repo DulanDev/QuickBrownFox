@@ -17,6 +17,17 @@ type Show = (view: ConsentView) => void;
 /** Sends a change to the background page and shows the consent view it answers with. */
 const change = (request: PopupRequest, show: Show) => void ask<ConsentView>(request).then(show);
 
+/** `change` for a switch's buttons: once one is pressed they are `busy`, until the background page answers with a new view. */
+function useChange(view: ConsentView, show: Show): [busy: boolean, send: (request: PopupRequest) => void] {
+  const [busy, setBusy] = useState(false);
+  useEffect(() => setBusy(false), [view]);
+  const send = (request: PopupRequest) => {
+    setBusy(true);
+    change(request, show);
+  };
+  return [busy, send];
+}
+
 export function Requests({ view, show }: { view: ConsentView; show: Show }) {
   // While Interaction is off, a Read request offers Read alone.
   const offersInteract = (sessions: SessionOwner[]) => view.interaction && sessions.length > 0;
@@ -94,13 +105,8 @@ const READ_ANY_TEXT: Record<ReadAnyMode, string> = {
 
 export function ReadAnySite({ view, show }: { view: ConsentView; show: Show }) {
   const mode = view.readAnySite;
-  // A pressed button stays disabled until the background page answers with a new view.
-  const [busy, setBusy] = useState(false);
-  useEffect(() => setBusy(false), [view]);
-  const set = (to: ReadAnyMode) => {
-    setBusy(true);
-    change({ type: "read-any-site", mode: to }, show);
-  };
+  const [busy, send] = useChange(view, show);
+  const set = (to: ReadAnyMode) => send({ type: "read-any-site", mode: to });
   return (
     <Section id="read-any" title="Read any site">
       <State tone={mode === "off" ? "idle" : "warn"}>{READ_ANY_TEXT[mode]}</State>
@@ -124,13 +130,8 @@ export function ReadAnySite({ view, show }: { view: ConsentView; show: Show }) {
 
 /** Whether agents may act on pages at all (the default), where they have Interact consent, or only read them (ADR 0015). */
 export function Interaction({ view, show }: { view: ConsentView; show: Show }) {
-  // A pressed button stays disabled until the background page answers with a new view.
-  const [busy, setBusy] = useState(false);
-  useEffect(() => setBusy(false), [view]);
-  const set = (on: boolean) => {
-    setBusy(true);
-    change({ type: "set-interaction", on }, show);
-  };
+  const [busy, send] = useChange(view, show);
+  const set = (on: boolean) => send({ type: "set-interaction", on });
   return (
     <Section id="interaction" title="Interaction">
       <State tone="idle">
@@ -147,13 +148,8 @@ export function Interaction({ view, show }: { view: ConsentView; show: Show }) {
 
 /** Whether a step on a Site without consent waits for the user's answer (the default), or fails at once. */
 export function Waiting({ view, show }: { view: ConsentView; show: Show }) {
-  // A pressed button stays disabled until the background page answers with a new view.
-  const [busy, setBusy] = useState(false);
-  useEffect(() => setBusy(false), [view]);
-  const set = (on: boolean) => {
-    setBusy(true);
-    change({ type: "set-waits", on }, show);
-  };
+  const [busy, send] = useChange(view, show);
+  const set = (on: boolean) => send({ type: "set-waits", on });
   return (
     <Section id="waiting" title="Waiting for your answer">
       <State tone="idle">

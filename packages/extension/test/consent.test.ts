@@ -343,11 +343,11 @@ describe("the Interaction switch (ADR 0015)", () => {
     await consent.request("qbf.test", "read", A);
     await consent.setInteraction(false);
     expect(await interact!.answer).toBe("changed");
-    const readOnly = [{ site: "qbf.test", level: "read", apps: ["Test App"], sessions: [A] }];
-    expect((await consent.view()).pending).toEqual(readOnly);
+    const readRequest = [{ site: "qbf.test", level: "read", apps: ["Test App"], sessions: [A] }];
+    expect((await consent.view()).pending).toEqual(readRequest);
     expect(fake.badge.text).toBe("1");
     await consent.setInteraction(true);
-    expect((await consent.view()).pending).toEqual(readOnly);
+    expect((await consent.view()).pending).toEqual(readRequest);
   });
 
   it("asks for no Interact consent while off, even for a step refused just before, but still for Read", async () => {

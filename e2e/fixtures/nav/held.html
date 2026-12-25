@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en">
+  <head><meta charset="utf-8"><title>Held page</title></head>
+  <body>
+    <h1>Held page</h1>
+    <p id="out">No key pressed</p>
+    <script>
+      document.addEventListener("keydown", (event) => (document.getElementById("out").textContent = `Pressed ${event.key}`));
+    </script>
+    <!-- Holds up the page, still loading, until the test raises the signal. -->
+    <script src="/held/page"></script>
+  </body>
+</html>

@@ -182,6 +182,42 @@ describe("the Interaction switch", () => {
     expect((await app.browser("click getByRole('button', {name: 'Confirm'})")).text).toMatch(/confirm "Delete it\?" — dismissed, by default/);
   });
 
+  it("withdraws a queued answer from a page the agent then goes back to", async () => {
+    const started = await onPage("/dialogs/page.html");
+    const { app, firefox, harness, url } = started;
+    await allowAlways(started, "qbf.test", "dialog accept");
+    // The page keeps its state, the answer included, in Firefox's back-forward cache.
+    expect((await app.browser(`dialog accept\ngoto ${harness.siteUrl("qbf.test", "/nav/a.html")}`)).isError).toBe(false);
+
+    await turnOff(firefox);
+
+    expect((await app.browser("back")).isError).toBe(false);
+    await firefox.showTab(url);
+    await expect.poll(() => firefox.clickLink("Ask in this tab").then(() => "clicked", String)).toBe("clicked");
+    await expect.poll(async () => (await firefox.tabs()).find((t) => t.active)?.title).toBe("confirm: false");
+  });
+
+  it("refuses an action that was still waiting for its page to load when it went off", async () => {
+    const started = await onPage();
+    const { app, firefox, harness } = started;
+    await allowAlways(started, "qbf.test", `click ${COUNT}`);
+    await (await firefox.openPopup()).click("Turn on eval");
+    const held = harness.siteUrl("qbf.test", "/nav/held.html");
+    const loading = app.browser(`goto ${held}`);
+    await expect.poll(async () => (await firefox.tabs()).some((t) => t.url === held)).toBe(true);
+    const steps = ["press Enter", "scroll down", 'eval "document.title = 1"'].map((step) => app.browser(step));
+    // Time for the steps to pass their first check, and wait for the page.
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+
+    await turnOff(firefox);
+    harness.signal("page");
+
+    for (const reply of await Promise.all(steps)) expect(reply.text).toMatch(OFF);
+    expect((await loading).isError).toBe(false);
+    expect((await app.browser("get text")).text).toMatch(/No key pressed/);
+    expect((await app.browser("get title")).text).toMatch(/Held page/);
+  });
+
   it("stays off after Daemon and Firefox restarts", async () => {
     harness = await startHarness();
     const profileDir = await harness.tempDir("qbf-profile-");

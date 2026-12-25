@@ -181,6 +181,7 @@ export interface Harness {
    * Raise a signal for fixture pages: the next request for `/signal/<name>`
    * answers "yes", and later ones "no" until it is raised again. A fixture
    * page polls it to act when the test says, such as a frame reloading itself.
+   * A script at `/held/<name>` arrives only once the signal is raised.
    */
   signal(name: string): void;
   /** A new empty folder, removed when the harness closes. */
@@ -691,6 +692,14 @@ async function serveFixtures(): Promise<{ url: string; signals: Set<string>; clo
       const raised = signals.delete(path.slice("/signal/".length));
       res.writeHead(200, { "content-type": "text/plain", "cache-control": "no-store" });
       res.end(raised ? "yes" : "no");
+      return;
+    }
+    if (path.startsWith("/held/")) {
+      // An empty script that arrives once the test raises the signal, so that a page using it goes on loading until then.
+      const name = path.slice("/held/".length);
+      while (!signals.delete(name) && !res.destroyed) await new Promise((r) => setTimeout(r, 50));
+      res.writeHead(200, { "content-type": "text/javascript" });
+      res.end();
       return;
     }
     if (path === "/referrer") {
