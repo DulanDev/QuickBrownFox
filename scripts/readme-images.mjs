@@ -2,6 +2,7 @@
 //
 // Each docs/assets/src/<name>.html becomes docs/assets/<name>.png and docs/assets/<name>-dark.png,
 // 1760 px wide: 880 CSS px at zoom 2. Run `node scripts/readme-images.mjs [name...]`.
+// A card in `transparent` has no background: it is also drawn on black, for cut-out.mjs.
 // Set QBF_FIREFOX to choose the Firefox binary.
 
 import { execFile } from "node:child_process";
@@ -11,6 +12,7 @@ import { tmpdir } from "node:os";
 import { dirname, extname, join, normalize, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { cutOut } from "./cut-out.mjs";
 
 // Not spawnSync: this process serves the page Firefox loads.
 const run = promisify(execFile);
@@ -23,6 +25,8 @@ const firefox =
   process.env.QBF_FIREFOX ??
   ["/Applications/Firefox.app/Contents/MacOS/firefox", "/usr/bin/firefox"].find((path) => existsSync(path)) ??
   "firefox";
+
+const transparent = ["hero"];
 
 const wanted = process.argv.slice(2);
 const cards = readdirSync(sources)
@@ -84,7 +88,13 @@ try {
         reported = undefined;
         await screenshot(url, file, width, 800);
         if (!reported) throw new Error("the page reported no height");
-        await screenshot(url, file, width, Number(reported.h));
+        const height = Number(reported.h);
+        await screenshot(url, file, width, height);
+        if (transparent.includes(name)) {
+          const onWhite = readFileSync(file);
+          await screenshot(`${url}${theme === "dark" ? "&" : "?"}backdrop=black`, file, width, height);
+          writeFileSync(file, cutOut(onWhite, readFileSync(file)));
+        }
       } catch (error) {
         throw new Error(`Firefox could not render ${name} (${theme}): ${error.stderr || error.message}`);
       }
