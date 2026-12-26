@@ -191,7 +191,7 @@ describe("dialogs in agent tabs", () => {
     const id = /tab (\d+) \(agent\): Dialogs/.exec(listed)?.[1];
     expect(id, listed).toBeDefined();
 
-    expect((await next.browser(`tab select ${id}\nreload\nclick ${CONFIRM}`)).text).toMatch(/confirm "Delete it\?" — dismissed, by default/);
+    expect((await next.browser(`tab select ${id}\nclick ${CONFIRM}`)).text).toMatch(/confirm "Delete it\?" — dismissed, by default/);
   });
 
   it("keeps an answer from a frame inside a frame the agent may not act in", async () => {
@@ -202,5 +202,41 @@ describe("dialogs in agent tabs", () => {
 
     expect((await app.browser(`dialog accept "Ada Lovelace"\nclick ${ask}`)).isError).toBe(false);
     await expect.poll(() => out(app)).toBe("inside: null");
+  });
+
+  it("answers dialogs of a page left open by an ended Session, once the App's next Session adopts its tab", async () => {
+    const { app, harness } = await onPage();
+    await app.close();
+
+    const next = await harness.connectApp("Test App");
+    await next.browser(`goto ${harness.siteUrl("qbf.test", "/nav/a.html")}`);
+    const listed = (await next.browser("tab list")).text;
+    const id = /tab (\d+) \(agent\): Dialogs/.exec(listed)?.[1];
+    expect(id, listed).toBeDefined();
+
+    const confirmed = await next.browser(`tab select ${id}\nclick ${CONFIRM}`);
+
+    expect(confirmed.text).toMatch(/\ndialog: confirm "Delete it\?" — dismissed, by default\./);
+    expect(await out(next)).toBe("confirm: false");
+  });
+
+  it("answers dialogs of a page that loaded while no Session was left, once the App's next Session adopts its tab", async () => {
+    const { app, firefox, harness, url } = await onPage();
+    await app.close();
+    await (await firefox.openPopup()).waitForText(/Tabs agents left open/i);
+    await firefox.showTab(url);
+    // Firefox takes a moment to draw the tab: until then the link is not there to click.
+    await expect.poll(() => firefox.clickLink("Load again").then(() => "clicked", String)).toBe("clicked");
+    await expect.poll(async () => (await firefox.tabs()).map((t) => t.url)).toContain(`${url}?again`);
+
+    const next = await harness.connectApp("Test App");
+    await next.browser(`goto ${harness.siteUrl("qbf.test", "/nav/a.html")}`);
+    const listed = (await next.browser("tab list")).text;
+    const id = /tab (\d+) \(agent, in front\): Dialogs/.exec(listed)?.[1];
+    expect(id, listed).toBeDefined();
+    const confirmed = await next.browser(`tab select ${id}\nclick ${CONFIRM}`);
+
+    expect(confirmed.text).toMatch(/\ndialog: confirm "Delete it\?" — dismissed, by default\./);
+    expect(await out(next)).toBe("confirm: false");
   });
 });

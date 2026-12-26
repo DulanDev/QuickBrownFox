@@ -55,6 +55,10 @@ const tabs = new AgentTabs(
   consent,
   () => hooks.settled(),
   () => notifyPopup({ type: "leftovers-changed" }),
+  // Their pages were told they are the user's when the last Session ended, or have loaded since without the hooks. Not waited for: one that hangs must not hold up the goto.
+  (tabIds) => {
+    for (const tabId of tabIds) void hooks.adopt(tabId).catch(() => {});
+  },
 );
 const network = new NetworkCapture();
 const audit = new AuditLog(

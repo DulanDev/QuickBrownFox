@@ -227,11 +227,13 @@ export class AgentTabs {
   /**
    * `hooksSettled` resolves once the page events that have arrived are handled.
    * `leftoversChanged` is called when `leftovers` may give another answer.
+   * `adopted` is called with the tabs a Session takes over with a group: agent tabs again, though none changed its group.
    */
   constructor(
     private readonly consent: Consent,
     private readonly hooksSettled: () => Promise<void>,
     private readonly leftoversChanged: () => void,
+    private readonly adopted: (tabIds: number[]) => void,
   ) {
     onTabOpened((opened) => this.joinOpenerGroup(opened));
     browser.tabs.onRemoved.addListener((tabId) => {
@@ -1542,6 +1544,7 @@ export class AgentTabs {
         // The adopted group's tabs are the Session's agent tabs now.
         const inGroup = (await browser.tabs.query({})).filter((t) => t.groupId === groupId).map((t) => t.id!);
         this.agentTabIds.set(session.id, new Set([...(this.agentTabIds.get(session.id) ?? []), ...inGroup]));
+        this.adopted(inGroup);
         this.leftoversChanged();
       }
     }

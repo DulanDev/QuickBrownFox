@@ -11,6 +11,7 @@
  * dialog answer) and `listen` (its events). Only frames in agent tabs get
  * state, and only their events reach a hook.
  */
+import { siteOf } from "./policy.ts";
 import { HOOKS_MESSAGE, isHooksMessage, type FrameState, type HooksUpdate } from "./page-hooks/messages.ts";
 
 /** What the policy lets the Session that owns a tab do in one of its frames, as `AgentTabs.frameAccess` gives it. */
@@ -35,6 +36,9 @@ export interface HookedFrame {
 
 /** Finds what the policy lets the agent do in a frame: undefined if its tab is no live Session's agent tab. */
 export type AccessOf = (tabId: number, frameId: number, url: string) => Promise<FrameAccess | undefined>;
+
+/** The content script, as the build names it. */
+const SCRIPT = { file: "/page-hooks.js" };
 
 export class PageHooks {
   private registration: Promise<browser.contentScripts.RegisteredContentScript> | undefined;
@@ -70,7 +74,7 @@ export class PageHooks {
   async activate(): Promise<void> {
     this.registration ??= browser.contentScripts.register({
       matches: ["http://*/*", "https://*/*"],
-      js: [{ file: "/page-hooks.js" }],
+      js: [SCRIPT],
       runAt: "document_start",
       allFrames: true,
       matchAboutBlank: true,
@@ -134,6 +138,22 @@ export class PageHooks {
         );
       }),
     );
+  }
+
+  /**
+   * The tab became an agent tab with its page already open: tells its frames.
+   * A page that loaded while the content script was not registered gets it
+   * now; what the page did before that goes unseen.
+   */
+  async adopt(tabId: number): Promise<void> {
+    await Promise.all([this.refresh(tabId), this.inject(tabId)]);
+  }
+
+  /** Runs the content script in the tab's frames: it does nothing in those that have it. Only in the pages it is registered for. */
+  private async inject(tabId: number): Promise<void> {
+    const { url } = await browser.tabs.get(tabId);
+    if (url === undefined || siteOf(url) === undefined) return;
+    await browser.tabs.executeScript(tabId, { ...SCRIPT, runAt: "document_start", allFrames: true, matchAboutBlank: true });
   }
 
   /** Resolves once the events that have arrived are handled. */
