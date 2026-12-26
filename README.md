@@ -12,18 +12,18 @@
   <img src="https://img.shields.io/badge/license-MIT-2B1A0E?style=flat-square" alt="MIT license">
 </p>
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.png">
-    <img src="docs/assets/hero.png" width="880" alt="Your agent gets a browser. Yours. A Firefox window with your own tabs, Inbox and Team docs, and a tab group named Claude Code. In it, the agent fills in the email field of a sign-up form with fill e4, then clicks e13.">
-  </picture>
-</p>
-
 Your agent wants a browser. Not a fresh, empty one that has never heard of you: yours, with your sign-ins and the forty tabs you will read one day.
 
 Letting it in is letting a fox into the henhouse. QuickBrownFox is the fox that knocks. It reads a site only after you say so, and clicks only after you say so again. It works in its own tabs and leaves yours alone. Press Stop, and every agent stops.
 
 QuickBrownFox is an [MCP](https://modelcontextprotocol.io) server and a Firefox extension. It works with Claude Code, Claude Desktop, OpenCode, GitHub Copilot and any other app that speaks MCP.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.png">
+    <img src="docs/assets/hero.png" width="880" alt="A Firefox window with your own tabs, Inbox and Team docs, and a tab group named Claude Code. In it, the agent fills in the email field of a sign-up form with fill e4, then clicks e13.">
+  </picture>
+</p>
 
 > **Early preview.** Agents can read pages, click, type, fill in forms, take screenshots, and upload and download files, each within the consent you give.
 
