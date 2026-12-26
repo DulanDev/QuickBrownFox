@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<script>if (new URLSearchParams(location.search).get("theme") === "dark") document.documentElement.classList.add("dark");</script>
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/node_modules/@fontsource/space-grotesk/files/space-grotesk-latin-400-normal.woff2">
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/node_modules/@fontsource/space-grotesk/files/space-grotesk-latin-500-normal.woff2">
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/node_modules/@fontsource/space-grotesk/files/space-grotesk-latin-700-normal.woff2">
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/node_modules/@fontsource/space-mono/files/space-mono-latin-400-normal.woff2">
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/node_modules/@fontsource/space-mono/files/space-mono-latin-700-normal.woff2">
+<link rel="stylesheet" href="cards.css">
+<script>
+  // Tell scripts/readme-images.mjs how tall the picture is, once the fonts are in.
+  addEventListener("load", () => document.fonts.ready.then(() =>
+    fetch("/size?h=" + Math.ceil(document.querySelector(".card").getBoundingClientRect().bottom) + "&sh=" + document.documentElement.scrollHeight + "&ih=" + innerHeight)));
+</script>
+<title>Small snapshots</title>
+<style>
+  .bars { margin-top: 34px; display: grid; gap: 16px; }
+  .row { display: grid; grid-template-columns: 200px 1fr; align-items: center; gap: 18px; }
+  .row .what { font-family: "Space Mono", monospace; font-size: 14px; }
+  .row .what small { display: block; font-family: "Space Grotesk", sans-serif; font-size: 13px; color: var(--soft); }
+  .track { position: relative; height: 40px; }
+  .bar { height: 40px; border-radius: 10px; background: var(--line); display: flex; align-items: center; padding: 0 14px; font-weight: 700; font-size: 15px; white-space: nowrap; min-width: max-content; }
+  .bar.fox { background: var(--fox); color: #fff; }
+  .bar.dim { background: color-mix(in srgb, var(--soft) 30%, var(--card)); }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>135,000 characters of Wikipedia. <em>15,000</em> for your agent.</h1>
+  <p class="lede"><span class="mono">snapshot -i</span> outlines only what the agent can act on, each with a Ref. The rest of the page stays out of its context.</p>
+  <div class="bars">
+    <div class="row"><div class="what">Raw HTML<small>what a download gets</small></div><div class="track"><div class="bar dim" style="width: 100%">134,840</div></div></div>
+    <div class="row"><div class="what">get markdown<small>the article, as Markdown</small></div><div class="track"><div class="bar" style="width: 14.9%">20,111</div></div></div>
+    <div class="row"><div class="what">snapshot -i<small>407 things to click</small></div><div class="track"><div class="bar fox" style="width: 11.3%">15,252</div></div></div>
+    <div class="row"><div class="what">get text<small>just the words</small></div><div class="track"><div class="bar" style="width: 9.3%">12,581</div></div></div>
+  </div>
+  <p class="foot">Characters, not tokens, measured on the copy of the Wikipedia article <b>“The quick brown fox jumps over the lazy dog”</b> in our test fixtures. Of course it's that one.</p>
+</div>
+</body>
+</html>

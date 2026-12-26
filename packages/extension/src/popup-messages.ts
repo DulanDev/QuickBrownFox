@@ -20,7 +20,14 @@ export type PopupRequest =
   | { type: "revoke"; site: string; level?: ConsentLevel; session?: string }
   | { type: "block"; input: string }
   | { type: "unblock"; site: string }
+  /** Make a Site the popup shows read-only (ADR 0015). */
+  | { type: "make-read-only"; site: string }
+  /** The same for a Site the user typed. */
+  | { type: "make-typed-read-only"; input: string }
+  | { type: "lift-read-only"; site: string }
   | { type: "read-any-site"; mode: ReadAnySite }
+  /** The user turned Interaction on or off (ADR 0015). */
+  | { type: "set-interaction"; on: boolean }
   /** The user turned a step's wait for their answer on or off. */
   | { type: "set-waits"; on: boolean }
   | { type: "audit" }

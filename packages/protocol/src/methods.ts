@@ -671,6 +671,10 @@ export const ErrorCodes = {
   stopped: "STOPPED",
   /** `eval` is off: only the user can turn it on, in the popup. */
   evalOff: "EVAL_OFF",
+  /** The user turned Interaction off: nothing that needs Interact consent runs until they turn it on, in the popup. */
+  interactionOff: "INTERACTION_OFF",
+  /** The user made the Site read-only: nothing that needs Interact consent runs there until they lift it, in the popup. */
+  readOnly: "READ_ONLY",
   /** The script `eval` ran threw, or its promise rejected. */
   scriptError: "SCRIPT_ERROR",
 } as const;

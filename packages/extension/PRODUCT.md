@@ -12,7 +12,7 @@ People who use AI apps (Claude Code, Claude Desktop and other MCP clients) with 
 
 ## Product Purpose
 
-QuickBrownFox is an MCP server plus a Firefox extension that lets AI apps read and act on pages in the user's real Firefox, under the user's control. The popup is where that control lives: Pairing, consent, Blocked sites, the Read any site switch, the eval setting and the audit log. Success: a user can say yes or no to an agent's request in one glance and one click, and always knows what agents may do and did.
+QuickBrownFox is an MCP server plus a Firefox extension that lets AI apps read and act on pages in the user's real Firefox, under the user's control. The popup is where that control lives: Pairing, consent, Blocked sites, Read-only sites, the Read any site and Interaction switches, the eval setting and the audit log. Success: a user can say yes or no to an agent's request in one glance and one click, and always knows what agents may do and did.
 
 ## Positioning
 
@@ -28,7 +28,7 @@ The only browser-control MCP for Firefox where every safety rule is enforced in 
 
 - Firefox Manifest V2 extension popup: at most 800×600, sized to its content, currently 320px wide.
 - Built in React (with Lucide icons) and bundled with esbuild; listed on addons.mozilla.org, so no remote code, fonts or assets, and the default extension CSP.
-- Sections today: Connection (with the add-on's and the Daemon's versions, and the Daemon's port), Pairing (6-digit code), Requests (Allow Read / Allow Interact this session / Deny, or Allow Interact this session / always / Deny), Tabs agents left open (only while there are leftover groups: Close per group, Close all), Read any site (until Firefox closes / always / off), Waiting for your answer (Don't wait / Wait for me), Sites agents may read (Revoke), Sites agents may act on (Revoke), Blocked sites (add, Unblock), Audit log (newest entries).
+- Sections today: Connection (with the add-on's and the Daemon's versions, and the Daemon's port), Pairing (6-digit code), Requests (Allow Read / Allow Interact this session / Deny, or Allow Interact this session / always / Never / Deny), Tabs agents left open (only while there are leftover groups: Close per group, Close all), Read any site (until Firefox closes / always / off), Interaction (off / on; off marks the Interact grants "paused" and leaves only Allow Read and Deny on Read requests), Waiting for your answer (Don't wait / Wait for me), Sites agents may read (Revoke, Make read-only), Sites agents may act on (Revoke, Make read-only), Read-only sites (add, Lift; its Interact grants are "paused" and its Read requests offer only Allow Read and Deny), Blocked sites (add, Unblock), Audit log (newest entries).
 - A welcome page (`welcome.html`) opens in a tab after the first install, and from the popup while nothing is connected. It has three steps: add the server to an AI app, ask the app to open a page, type the code in the popup. It shows how far the user is. It can't pair or change consent.
 - The welcome page names only AI apps whose setup the README covers, with the README's own commands, and never suggests that one endorses QuickBrownFox.
 - Coming: Stop / Resume, audit log filters and JSONL export.

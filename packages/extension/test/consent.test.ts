@@ -4,7 +4,7 @@ import { Consent, type ConsentView } from "../src/consent.ts";
 /** The two WebExtension APIs the Consent uses: local storage and the toolbar badge. */
 function fakeBrowser() {
   const stored: Record<string, unknown> = {};
-  const badge = { text: "" };
+  const badge: { text: string; title: string | null } = { text: "", title: null };
   const api = {
     storage: {
       local: {
@@ -15,7 +15,7 @@ function fakeBrowser() {
     },
     browserAction: {
       setBadgeText: async ({ text }: { text: string }) => void (badge.text = text),
-      setTitle: async () => {},
+      setTitle: async ({ title }: { title: string | null }) => void (badge.title = title),
     },
   };
   (globalThis as { browser?: unknown }).browser = api;
@@ -310,5 +310,143 @@ describe("whether steps wait for the user", () => {
     expect((await new Consent(() => {}).view()).waits).toBe(false);
     await consent.setWaits(true);
     expect((await new Consent(() => {}).view()).waits).toBe(true);
+  });
+});
+
+describe("the Interaction switch (ADR 0015)", () => {
+  it("is on until the user turns it off, and stays off across restarts until they turn it on", async () => {
+    expect((await consent.view()).interaction).toBe(true);
+    expect((await consent.state()).interactionOff).toBe(false);
+    await consent.setInteraction(false);
+    const restarted = new Consent(() => {});
+    expect((await restarted.view()).interaction).toBe(false);
+    expect((await restarted.state()).interactionOff).toBe(true);
+    await restarted.setInteraction(true);
+    expect((await new Consent(() => {}).view()).interaction).toBe(true);
+  });
+
+  it("keeps every Interact grant for when it is on again", async () => {
+    await consent.request("qbf.test", "interact", A);
+    await consent.allowInteract("qbf.test", "session", [A.id]);
+    await consent.allowInteract("other.test", "always");
+    const before = await interactGrants();
+    await consent.setInteraction(false);
+    expect(await interactGrants()).toEqual(before);
+    // A This session grant still ends with its Session.
+    await consent.endSession(A.id);
+    await consent.setInteraction(true);
+    expect(await interactGrants()).toEqual([{ site: "other.test", level: "interact" }]);
+  });
+
+  it("drops the Interact requests for good, telling the steps that wait on them, and keeps the Read requests", async () => {
+    const interact = await consent.request("qbf.test", "interact", A);
+    await consent.request("qbf.test", "read", A);
+    await consent.setInteraction(false);
+    expect(await interact!.answer).toBe("changed");
+    const readRequest = [{ site: "qbf.test", level: "read", apps: ["Test App"], sessions: [A] }];
+    expect((await consent.view()).pending).toEqual(readRequest);
+    expect(fake.badge.text).toBe("1");
+    await consent.setInteraction(true);
+    expect((await consent.view()).pending).toEqual(readRequest);
+  });
+
+  it("asks for no Interact consent while off, even for a step refused just before, but still for Read", async () => {
+    await consent.setInteraction(false);
+    expect(await consent.request("qbf.test", "interact", A)).toBeUndefined();
+    expect(fake.badge.text).toBe("");
+    expect(await consent.request("qbf.test", "read", A)).toBeDefined();
+    expect(fake.badge.text).toBe("1");
+  });
+
+  it("grants nothing when a popup shown before still sends Allow Interact, and leaves the Read request to answer", async () => {
+    await consent.request("qbf.test", "read", A);
+    await consent.setInteraction(false);
+    await consent.allowInteract("qbf.test", "session", [A.id]);
+    await consent.allowInteract("qbf.test", "always");
+    const view = await consent.view();
+    expect(view.grants).toEqual([]);
+    expect(view.pending).toHaveLength(1);
+  });
+
+  it("shows in the toolbar button's tooltip, never on the badge", async () => {
+    await consent.setInteraction(false);
+    expect(fake.badge).toEqual({ text: "", title: "QuickBrownFox: interaction is off. Agents can't act on any site" });
+    await consent.setReadAnySite("always");
+    expect(fake.badge).toEqual({ text: "ANY", title: "QuickBrownFox: agents may read any site. Interaction is off, so they can't act on any" });
+    await consent.setInteraction(true);
+    expect(fake.badge).toEqual({ text: "ANY", title: "QuickBrownFox: agents may read any site" });
+    await consent.setReadAnySite("off");
+    expect(fake.badge).toEqual({ text: "", title: null });
+  });
+});
+
+describe("Read-only sites (ADR 0015)", () => {
+  const readOnly = async (c = consent) => (await c.view()).readOnly;
+
+  it("reads what the user typed as a Site, or says why it has none, and lasts across restarts until lifted", async () => {
+    expect(await consent.makeTypedReadOnly("https://www.qbf.test/a?b=1")).toEqual({ ok: true, site: "qbf.test" });
+    expect(await consent.makeTypedReadOnly("qbf.test")).toEqual({ ok: true, site: "qbf.test" });
+    expect(await consent.makeTypedReadOnly(" ")).toEqual({ ok: false, reason: "Type a site to make read-only, such as example.com." });
+    expect(await consent.makeTypedReadOnly("about:config")).toMatchObject({ ok: false });
+    const restarted = new Consent(() => {});
+    expect(await readOnly(restarted)).toEqual(["qbf.test"]);
+    expect((await restarted.state()).readOnly).toEqual(["qbf.test"]);
+    await restarted.liftReadOnly("qbf.test");
+    expect(await readOnly(new Consent(() => {}))).toEqual([]);
+  });
+
+  it("gives no Read consent, and keeps the Site's grants for when it is lifted", async () => {
+    await consent.allowInteract("qbf.test", "always");
+    const before = (await consent.view()).grants;
+    await consent.makeReadOnly("qbf.test");
+    await consent.makeReadOnly("other.test");
+    expect((await consent.view()).grants).toEqual(before);
+    await consent.liftReadOnly("qbf.test");
+    expect((await consent.view()).grants).toEqual(before);
+    expect(await readOnly()).toEqual(["other.test"]);
+  });
+
+  it("stays read-only through a time as a Blocked site", async () => {
+    await consent.makeReadOnly("qbf.test");
+    await consent.block("qbf.test");
+    expect(await readOnly()).toEqual(["qbf.test"]);
+    await consent.unblock("qbf.test");
+    expect((await consent.state()).readOnly).toEqual(["qbf.test"]);
+  });
+
+  it("drops the Site's Interact request for good, and leaves its Read request and other Sites' requests", async () => {
+    const interact = await consent.request("qbf.test", "interact", A);
+    await consent.request("qbf.test", "read", A);
+    await consent.request("other.test", "interact", A);
+    await consent.makeReadOnly("qbf.test");
+    expect(await interact!.answer).toBe("changed");
+    const left = async () => (await consent.view()).pending.map(({ site, level }) => `${level} ${site}`);
+    expect(await left()).toEqual(["read qbf.test", "interact other.test"]);
+    await consent.liftReadOnly("qbf.test");
+    expect(await left()).toEqual(["read qbf.test", "interact other.test"]);
+  });
+
+  it("has steps that wait for another Site ask again: theirs may be a frame on one of its pages", async () => {
+    const frame = await consent.request("pay.test", "interact", A);
+    await consent.makeReadOnly("qbf.test");
+    expect(await frame!.answer).toBe("changed");
+  });
+
+  it("asks for no Interact consent there, even for a step refused just before, but still for Read, and elsewhere", async () => {
+    await consent.makeReadOnly("qbf.test");
+    expect(await consent.request("qbf.test", "interact", A)).toBeUndefined();
+    expect(fake.badge.text).toBe("");
+    expect(await consent.request("qbf.test", "read", A)).toBeDefined();
+    expect(await consent.request("other.test", "interact", A)).toBeDefined();
+  });
+
+  it("grants nothing when a popup shown before still sends Allow Interact, and leaves the Read request to answer", async () => {
+    await consent.request("qbf.test", "read", A);
+    await consent.makeReadOnly("qbf.test");
+    await consent.allowInteract("qbf.test", "session", [A.id]);
+    await consent.allowInteract("qbf.test", "always");
+    const view = await consent.view();
+    expect(view.grants).toEqual([]);
+    expect(view.pending).toHaveLength(1);
   });
 });

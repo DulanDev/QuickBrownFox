@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<script>if (new URLSearchParams(location.search).get("theme") === "dark") document.documentElement.classList.add("dark");</script>
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/node_modules/@fontsource/space-grotesk/files/space-grotesk-latin-400-normal.woff2">
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/node_modules/@fontsource/space-grotesk/files/space-grotesk-latin-500-normal.woff2">
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/node_modules/@fontsource/space-grotesk/files/space-grotesk-latin-700-normal.woff2">
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/node_modules/@fontsource/space-mono/files/space-mono-latin-400-normal.woff2">
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/node_modules/@fontsource/space-mono/files/space-mono-latin-700-normal.woff2">
+<link rel="stylesheet" href="cards.css">
+<script>
+  // Tell scripts/readme-images.mjs how tall the picture is, once the fonts are in.
+  addEventListener("load", () => document.fonts.ready.then(() =>
+    fetch("/size?h=" + Math.ceil(document.querySelector(".card").getBoundingClientRect().bottom) + "&sh=" + document.documentElement.scrollHeight + "&ih=" + innerHeight)));
+</script>
+<title>How it works</title>
+<style>
+  .flow { margin-top: 34px; display: grid; grid-template-columns: 146px 54px 1fr 54px 1.08fr; align-items: stretch; }
+  .apps { display: grid; gap: 8px; }
+  .link { display: flex; flex-direction: column; justify-content: center; }
+  .app { background: var(--chip); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; font-weight: 500; font-size: 14px; }
+  .app small { display: block; font-size: 11.5px; color: var(--soft); font-weight: 400; }
+  .arrow { text-align: center; color: var(--fox); font-size: 22px; font-weight: 700; }
+  .box { border-radius: 16px; padding: 18px 20px; height: 100%; display: flex; flex-direction: column; justify-content: center; }
+  .box.daemon { background: var(--chip); border: 1px solid var(--line); }
+  .box.ext { background: var(--panel); color: var(--panel-ink); }
+  .box h3 { font-size: 18px; margin-bottom: 8px; }
+  .box ul { list-style: none; font-size: 13.5px; line-height: 1.5; }
+  .box.daemon ul { color: var(--soft); }
+  .box.ext ul { color: var(--panel-soft); }
+  .box li::before { content: "· "; color: var(--fox); font-weight: 700; }
+  .tag { font-family: "Space Mono", monospace; font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; margin-bottom: 6px; color: var(--fox); }
+  .wire { font-family: "Space Mono", monospace; font-size: 10.5px; color: var(--soft); text-align: center; line-height: 1.2; }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>The Daemon does the thinking. <em>The extension has the last word.</em></h1>
+  <div class="flow">
+    <div class="apps">
+      <div class="app">Claude Code<small>thin forwarder</small></div>
+      <div class="app">Copilot CLI<small>thin forwarder</small></div>
+      <div class="app">OpenCode<small>thin forwarder</small></div>
+    </div>
+    <div class="link"><div class="arrow">→</div><div class="wire">ws</div></div>
+    <div class="box daemon">
+      <div class="tag">Daemon · one per user</div>
+      <h3>The command engine</h3>
+      <ul>
+        <li>Parses command lines</li>
+        <li>Targets, Refs and locators</li>
+        <li>Output, capped to fit</li>
+        <li>One session per AI app</li>
+      </ul>
+    </div>
+    <div class="link"><div class="arrow">→</div><div class="wire">signed,<br>loopback</div></div>
+    <div class="box ext">
+      <div class="tag">Firefox extension</div>
+      <h3>The policy</h3>
+      <ul>
+        <li>Pairing, consent, Blocked sites</li>
+        <li>Agent tabs only for acting</li>
+        <li>Stop button, audit log</li>
+        <li>Content engine in every frame</li>
+      </ul>
+    </div>
+  </div>
+  <p class="foot">Firefox has no <span class="mono">debugger</span> API, so the engine runs in content scripts. In exchange it uses Firefox-only APIs: <b>screenshots of background tabs, and response bodies without a debugger.</b> QuickBrownFox has no servers of its own.</p>
+</div>
+</body>
+</html>

@@ -1,23 +1,45 @@
 /**
  * The consent sections: agents' requests to read or act on a Site, the Read
- * any site switch, whether steps wait for an answer, the Sites agents may read, the Sites agents may act on,
- * and the Blocked sites. Only the user widens consent, here.
+ * any site switch, the Interaction switch, whether steps wait for an answer, the Sites agents may read, the Sites agents may act on,
+ * the Read-only sites and the Blocked sites. Only the user widens consent, here.
  */
 import { useEffect, useRef, useState } from "react";
 import { Check, Clock, Infinity as Always, MousePointerClick, Power } from "lucide-react";
 import { CONSENT_WAIT_MS } from "@quickbrownfox/protocol";
-import type { BlockResult, ConsentView, ReadAnySite as ReadAnyMode } from "../consent.ts";
+import type { ConsentView, ReadAnySite as ReadAnyMode, SiteResult } from "../consent.ts";
 import type { SessionOwner } from "../policy.ts";
 import type { PopupRequest } from "../popup-messages.ts";
 import { ask } from "./background.ts";
-import { Button, Item, Section, State, shortSession } from "./ui.tsx";
+import { Button, Item, Section, State, shortSession, type ItemAction } from "./ui.tsx";
 
 type Show = (view: ConsentView) => void;
 
 /** Sends a change to the background page and shows the consent view it answers with. */
 const change = (request: PopupRequest, show: Show) => void ask<ConsentView>(request).then(show);
 
+/** `change` for a switch's buttons: once one is pressed they are `busy`, until the background page answers with a new view. */
+function useChange(view: ConsentView, show: Show): [busy: boolean, send: (request: PopupRequest) => void] {
+  const [busy, setBusy] = useState(false);
+  useEffect(() => setBusy(false), [view]);
+  const send = (request: PopupRequest) => {
+    setBusy(true);
+    change(request, show);
+  };
+  return [busy, send];
+}
+
+/** Whether the user ruled out acting on `site` (ADR 0015): its Interact grants are paused, and agents don't ask for more. */
+const actingRuledOut = (view: ConsentView, site: string) => !view.interaction || view.readOnly.includes(site);
+
+/** The button of a Site's row that makes it read-only: none once it is. */
+const readOnlyActions = (view: ConsentView, site: string, show: Show): ItemAction[] =>
+  view.readOnly.includes(site)
+    ? []
+    : [{ label: "Make read-only", name: `Make read-only ${site}`, onClick: () => change({ type: "make-read-only", site }, show) }];
+
 export function Requests({ view, show }: { view: ConsentView; show: Show }) {
+  // Where the user ruled out acting, a Read request offers Read alone.
+  const offersInteract = (site: string, sessions: SessionOwner[]) => !actingRuledOut(view, site) && sessions.length > 0;
   if (view.pending.length === 0) return null;
   return (
     <Section id="requests" title="Requests" urgent>
@@ -27,11 +49,11 @@ export function Requests({ view, show }: { view: ConsentView; show: Show }) {
             <Item
               key={`read ${site}`}
               text={`${apps.join(", ")} asks to read ${site}`}
-              note={sessions.length > 0 ? interactNote(sessions) : undefined}
+              note={offersInteract(site, sessions) ? interactNote(sessions) : undefined}
               actions={[
                 { icon: Check, label: "Allow Read", name: `Allow Read for ${site}`, onClick: () => change({ type: "allow-read", site }, show), primary: true },
                 // "This session" covers the Sessions that wait: with none left, it would cover nobody.
-                ...(sessions.length > 0
+                ...(offersInteract(site, sessions)
                   ? [
                       {
                         label: "Allow Interact",
@@ -56,6 +78,7 @@ export function Requests({ view, show }: { view: ConsentView; show: Show }) {
                   primary: true,
                 },
                 { label: "Always", name: `Allow Interact always for ${site}`, onClick: () => change({ type: "allow-interact", site, duration: "always" }, show) },
+                { label: "Never", name: `Never allow Interact for ${site}`, onClick: () => change({ type: "make-read-only", site }, show) },
                 { label: "Deny", name: `Deny Interact for ${site}`, onClick: () => change({ type: "deny", site, level: "interact" }, show) },
               ]}
             />
@@ -92,13 +115,8 @@ const READ_ANY_TEXT: Record<ReadAnyMode, string> = {
 
 export function ReadAnySite({ view, show }: { view: ConsentView; show: Show }) {
   const mode = view.readAnySite;
-  // A pressed button stays disabled until the background page answers with a new view.
-  const [busy, setBusy] = useState(false);
-  useEffect(() => setBusy(false), [view]);
-  const set = (to: ReadAnyMode) => {
-    setBusy(true);
-    change({ type: "read-any-site", mode: to }, show);
-  };
+  const [busy, send] = useChange(view, show);
+  const set = (to: ReadAnyMode) => send({ type: "read-any-site", mode: to });
   return (
     <Section id="read-any" title="Read any site">
       <State tone={mode === "off" ? "idle" : "warn"}>{READ_ANY_TEXT[mode]}</State>
@@ -120,15 +138,28 @@ export function ReadAnySite({ view, show }: { view: ConsentView; show: Show }) {
   );
 }
 
+/** Whether agents may act on pages at all (the default), where they have Interact consent, or only read them (ADR 0015). */
+export function Interaction({ view, show }: { view: ConsentView; show: Show }) {
+  const [busy, send] = useChange(view, show);
+  const set = (on: boolean) => send({ type: "set-interaction", on });
+  return (
+    <Section id="interaction" title="Interaction">
+      <State tone="idle">
+        {view.interaction
+          ? "On. Agents may click, type and otherwise act on the sites where you allow it."
+          : "Off. Agents can't click, type or otherwise act on any site, and don't ask to. They can still open pages, and read the sites you allow."}
+      </State>
+      <Button icon={view.interaction ? Power : MousePointerClick} disabled={busy} onClick={() => set(!view.interaction)}>
+        {view.interaction ? "Turn off interaction" : "Turn on interaction"}
+      </Button>
+    </Section>
+  );
+}
+
 /** Whether a step on a Site without consent waits for the user's answer (the default), or fails at once. */
 export function Waiting({ view, show }: { view: ConsentView; show: Show }) {
-  // A pressed button stays disabled until the background page answers with a new view.
-  const [busy, setBusy] = useState(false);
-  useEffect(() => setBusy(false), [view]);
-  const set = (on: boolean) => {
-    setBusy(true);
-    change({ type: "set-waits", on }, show);
-  };
+  const [busy, send] = useChange(view, show);
+  const set = (on: boolean) => send({ type: "set-waits", on });
   return (
     <Section id="waiting" title="Waiting for your answer">
       <State tone="idle">
@@ -152,7 +183,10 @@ export function Grants({ view, show }: { view: ConsentView; show: Show }) {
           <Item
             key={site}
             text={site}
-            actions={[{ label: "Revoke", name: `Revoke ${site}`, onClick: () => change({ type: "revoke", site }, show) }]}
+            actions={[
+              { label: "Revoke", name: `Revoke ${site}`, onClick: () => change({ type: "revoke", site }, show) },
+              ...readOnlyActions(view, site, show),
+            ]}
           />
         ))}
       </ul>
@@ -163,7 +197,7 @@ export function Grants({ view, show }: { view: ConsentView; show: Show }) {
   );
 }
 
-/** The Interact grants, each with how long it lasts. Agents may also read these Sites. */
+/** The Interact grants, each with how long it lasts, and "paused" where the user ruled out acting. Agents may also read these Sites. */
 export function InteractGrants({ view, show }: { view: ConsentView; show: Show }) {
   const grants = view.grants.flatMap((g) => (g.level === "interact" ? [g] : []));
   return (
@@ -172,41 +206,58 @@ export function InteractGrants({ view, show }: { view: ConsentView; show: Show }
         {grants.map(({ site, session }) => (
           <Item
             key={`${site} ${session?.id ?? ""}`}
-            text={session ? `${site} · this session of ${session.app} (${shortSession(session.id)})` : `${site} · always`}
+            text={`${site} · ${session ? `this session of ${session.app} (${shortSession(session.id)})` : "always"}${actingRuledOut(view, site) ? " · paused" : ""}`}
             actions={[
               {
                 label: "Revoke",
                 name: session ? `Revoke Interact for ${site}, session ${shortSession(session.id)}` : `Revoke Interact for ${site}`,
                 onClick: () => change({ type: "revoke", site, level: "interact", ...(session ? { session: session.id } : {}) }, show),
               },
+              ...readOnlyActions(view, site, show),
             ]}
           />
         ))}
       </ul>
       {grants.length === 0 && (
-        <p className="muted">None. When an agent asks to click or type on a site, you can allow it for that session or always.</p>
+        <p className="muted">
+          {view.interaction
+            ? "None. When an agent asks to click or type on a site, you can allow it for that session or always."
+            : "None. Agents can't ask to click or type on a site while interaction is off."}
+        </p>
       )}
     </Section>
   );
 }
 
+/** The Sites no agent may act on, whatever Interact consent they have (ADR 0015). Reading them still needs Read consent. */
+export function ReadOnly({ view, show }: { view: ConsentView; show: Show }) {
+  return (
+    <Section id="read-only" title="Read-only sites">
+      <ul className="list">
+        {view.readOnly.map((site) => (
+          <Item
+            key={site}
+            text={site}
+            actions={[{ label: "Lift", name: `Lift read-only for ${site}`, onClick: () => change({ type: "lift-read-only", site }, show) }]}
+          />
+        ))}
+      </ul>
+      {view.readOnly.length === 0 && (
+        <p className="muted">None. Agents can never click, type or otherwise act on a site you add here, and don't ask to. Reading it works as before.</p>
+      )}
+      <SiteForm
+        id="read-only-input"
+        label="Make a site read-only"
+        button="Make read-only"
+        request={(input) => ({ type: "make-typed-read-only", input })}
+        done={(site) => `${site} is read-only.`}
+        show={show}
+      />
+    </Section>
+  );
+}
+
 export function Blocked({ view, show }: { view: ConsentView; show: Show }) {
-  const [input, setInput] = useState("");
-  const [message, setMessage] = useState("");
-  const field = useRef<HTMLInputElement>(null);
-
-  async function block(event: React.FormEvent) {
-    event.preventDefault();
-    const result = await ask<BlockResult>({ type: "block", input });
-    setMessage(result.ok ? `Blocked ${result.site}.` : result.reason);
-    if (result.ok) {
-      setInput("");
-      show(await ask<ConsentView>({ type: "consent" }));
-    } else {
-      field.current?.select();
-    }
-  }
-
   return (
     <Section id="blocked" title="Blocked sites">
       <ul className="list">
@@ -221,11 +272,57 @@ export function Blocked({ view, show }: { view: ConsentView; show: Show }) {
       {view.blocked.length === 0 && (
         <p className="muted">None. Agents can never read, open or act on a site you block here.</p>
       )}
-      <form onSubmit={block}>
-        <label htmlFor="block-input">Block a site</label>
+      <SiteForm
+        id="block-input"
+        label="Block a site"
+        button="Block"
+        request={(input) => ({ type: "block", input })}
+        done={(site) => `Blocked ${site}.`}
+        show={show}
+      />
+    </Section>
+  );
+}
+
+/** A field to type a Site and the button that adds it to a list. Says what became of it: the Site it was read as, or why it has none. */
+function SiteForm({
+  id,
+  label,
+  button,
+  request,
+  done,
+  show,
+}: {
+  id: string;
+  label: string;
+  button: string;
+  request: (input: string) => PopupRequest;
+  done: (site: string) => string;
+  show: Show;
+}) {
+  const [input, setInput] = useState("");
+  const [message, setMessage] = useState("");
+  const field = useRef<HTMLInputElement>(null);
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    const result = await ask<SiteResult>(request(input));
+    setMessage(result.ok ? done(result.site) : result.reason);
+    if (result.ok) {
+      setInput("");
+      show(await ask<ConsentView>({ type: "consent" }));
+    } else {
+      field.current?.select();
+    }
+  }
+
+  return (
+    <>
+      <form onSubmit={submit}>
+        <label htmlFor={id}>{label}</label>
         <div className="row">
           <input
-            id="block-input"
+            id={id}
             ref={field}
             className="site"
             name="site"
@@ -234,12 +331,10 @@ export function Blocked({ view, show }: { view: ConsentView; show: Show }) {
             value={input}
             onChange={(event) => setInput(event.target.value)}
           />
-          <Button type="submit">
-            Block
-          </Button>
+          <Button type="submit">{button}</Button>
         </div>
       </form>
       <p role="status">{message}</p>
-    </Section>
+    </>
   );
 }

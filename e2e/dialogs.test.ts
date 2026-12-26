@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { pairThroughPopup, startHarness, type App, type Firefox, type Harness } from "./harness.ts";
+import type { Popup } from "./popup.ts";
 
 let harness: Harness | undefined;
 afterEach(async () => {
@@ -113,5 +114,129 @@ describe("dialogs in agent tabs", () => {
 
     expect(reply.isError).toBe(true);
     expect(reply.text).toMatch(/✗ step 2 of 2 failed: dialog accept\n.*agent tab/);
+  });
+
+  it.each([
+    [
+      "blocks the Site",
+      async (popup: Popup) => {
+        await popup.fill("Block a site", "qbf.test");
+        await popup.click("Block");
+        await popup.waitForText(/Blocked qbf\.test\./);
+      },
+      async (popup: Popup) => {
+        await popup.click("Unblock qbf.test");
+        await popup.waitForText(/^Blocked sites\n+None\./im);
+      },
+    ],
+    ["revokes its Interact consent", (popup: Popup) => popup.click("Revoke Interact for qbf.test"), async () => {}],
+  ])("takes back a queued answer once the user %s, also after they allow it again", async (_, takeAway, giveBack) => {
+    const { app, firefox, url } = await onPage();
+    expect((await app.browser("dialog accept")).isError).toBe(false);
+
+    const popup = await firefox.openPopup();
+    await takeAway(popup);
+    await popup.waitForText(/Sites agents may act on\n+None\./i);
+
+    // The user sets off the page's next dialog in the agent tab, which gets the default.
+    await firefox.showTab(url);
+    // Firefox takes a moment to draw the tab: until then the link is not there to click.
+    await expect.poll(() => firefox.clickLink("Ask in this tab").then(() => "clicked", String)).toBe("clicked");
+    await expect.poll(async () => (await firefox.tabs()).find((t) => t.active)?.title).toBe("confirm: false");
+
+    await giveBack(await firefox.openPopup());
+    expect((await app.browser(`click ${CONFIRM}`)).text).toMatch(/no Interact consent for qbf\.test/);
+    const again = await firefox.openPopup();
+    await again.click("Allow Interact always for qbf.test");
+    await again.waitForText(/Sites agents may act on\n+qbf\.test · always/i);
+    expect((await app.browser(`click ${CONFIRM}`)).text).toMatch(/confirm "Delete it\?" — dismissed, by default/);
+  });
+
+  it("takes back only the answer of the Session whose grant the user revokes", async () => {
+    const { app, firefox, harness, url } = await onPage();
+    const popup = await firefox.openPopup();
+    await popup.click("Revoke Interact for qbf.test");
+    await popup.waitForText(/Sites agents may act on\n+None\./i);
+    const other = await harness.connectApp("Other App");
+    await other.browser(`goto ${url}`);
+    for (const [asking, name] of [[app, "Test App"], [other, "Other App"]] as const) {
+      expect((await asking.browser("dialog accept")).text).toMatch(/no Interact consent for qbf\.test/);
+      const asked = await firefox.openPopup();
+      await asked.click("Allow Interact this session for qbf.test");
+      await asked.waitForText(new RegExp(`qbf\\.test · this session of ${name}`));
+      expect((await asking.browser("dialog accept")).isError).toBe(false);
+    }
+
+    const listed = await firefox.openPopup();
+    const session = /qbf\.test · this session of Test App \((s-[0-9a-f]{6})\)/.exec(await listed.text())?.[1];
+    await listed.click(`Revoke Interact for qbf.test, session ${session}`);
+    await expect.poll(() => listed.text()).not.toMatch(/this session of Test App/);
+
+    expect((await other.browser(`click ${CONFIRM}`)).text).toMatch(/confirm "Delete it\?" — accepted, as queued/);
+    expect((await app.browser(`click ${CONFIRM}`)).text).toMatch(/no Interact consent for qbf\.test/);
+    const again = await firefox.openPopup();
+    await again.click("Allow Interact this session for qbf.test");
+    await again.waitForText(/this session of Test App/);
+    expect((await app.browser(`click ${CONFIRM}`)).text).toMatch(/confirm "Delete it\?" — dismissed, by default/);
+  });
+
+  it("never gives an ended Session's answer to the next one, which takes over its tab", async () => {
+    const { app, harness } = await onPage();
+    expect((await app.browser("dialog accept")).isError).toBe(false);
+    await app.close();
+
+    const next = await harness.connectApp("Test App");
+    await next.browser(`goto ${harness.siteUrl("qbf.test", "/nav/a.html")}`);
+    const listed = (await next.browser("tab list")).text;
+    const id = /tab (\d+) \(agent\): Dialogs/.exec(listed)?.[1];
+    expect(id, listed).toBeDefined();
+
+    expect((await next.browser(`tab select ${id}\nclick ${CONFIRM}`)).text).toMatch(/confirm "Delete it\?" — dismissed, by default/);
+  });
+
+  it("keeps an answer from a frame inside a frame the agent may not act in", async () => {
+    const { app, harness } = await onPage();
+    const ask = "getByRole('button', {name: 'Ask inside'})";
+    await app.browser(`goto ${harness.siteUrl("qbf.test", "/dialogs/nested.html")}`);
+    await expect.poll(() => out(app)).toBe("inside is ready");
+
+    expect((await app.browser(`dialog accept "Ada Lovelace"\nclick ${ask}`)).isError).toBe(false);
+    await expect.poll(() => out(app)).toBe("inside: null");
+  });
+
+  it("answers dialogs of a page left open by an ended Session, once the App's next Session adopts its tab", async () => {
+    const { app, harness } = await onPage();
+    await app.close();
+
+    const next = await harness.connectApp("Test App");
+    await next.browser(`goto ${harness.siteUrl("qbf.test", "/nav/a.html")}`);
+    const listed = (await next.browser("tab list")).text;
+    const id = /tab (\d+) \(agent\): Dialogs/.exec(listed)?.[1];
+    expect(id, listed).toBeDefined();
+
+    const confirmed = await next.browser(`tab select ${id}\nclick ${CONFIRM}`);
+
+    expect(confirmed.text).toMatch(/\ndialog: confirm "Delete it\?" — dismissed, by default\./);
+    expect(await out(next)).toBe("confirm: false");
+  });
+
+  it("answers dialogs of a page that loaded while no Session was left, once the App's next Session adopts its tab", async () => {
+    const { app, firefox, harness, url } = await onPage();
+    await app.close();
+    await (await firefox.openPopup()).waitForText(/Tabs agents left open/i);
+    await firefox.showTab(url);
+    // Firefox takes a moment to draw the tab: until then the link is not there to click.
+    await expect.poll(() => firefox.clickLink("Load again").then(() => "clicked", String)).toBe("clicked");
+    await expect.poll(async () => (await firefox.tabs()).map((t) => t.url)).toContain(`${url}?again`);
+
+    const next = await harness.connectApp("Test App");
+    await next.browser(`goto ${harness.siteUrl("qbf.test", "/nav/a.html")}`);
+    const listed = (await next.browser("tab list")).text;
+    const id = /tab (\d+) \(agent, in front\): Dialogs/.exec(listed)?.[1];
+    expect(id, listed).toBeDefined();
+    const confirmed = await next.browser(`tab select ${id}\nclick ${CONFIRM}`);
+
+    expect(confirmed.text).toMatch(/\ndialog: confirm "Delete it\?" — dismissed, by default\./);
+    expect(await out(next)).toBe("confirm: false");
   });
 });

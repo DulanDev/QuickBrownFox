@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<script>if (new URLSearchParams(location.search).get("theme") === "dark") document.documentElement.classList.add("dark");</script>
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/node_modules/@fontsource/space-grotesk/files/space-grotesk-latin-400-normal.woff2">
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/node_modules/@fontsource/space-grotesk/files/space-grotesk-latin-500-normal.woff2">
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/node_modules/@fontsource/space-grotesk/files/space-grotesk-latin-700-normal.woff2">
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/node_modules/@fontsource/space-mono/files/space-mono-latin-400-normal.woff2">
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/node_modules/@fontsource/space-mono/files/space-mono-latin-700-normal.woff2">
+<link rel="stylesheet" href="cards.css">
+<script>
+  // Tell scripts/readme-images.mjs how tall the picture is, once the fonts are in.
+  addEventListener("load", () => document.fonts.ready.then(() =>
+    fetch("/size?h=" + Math.ceil(document.querySelector(".card").getBoundingClientRect().bottom) + "&sh=" + document.documentElement.scrollHeight + "&ih=" + innerHeight)));
+</script>
+<title>Hero</title>
+<style>
+  .window { margin-top: 34px; }
+  .page { position: relative; padding: 26px 30px 30px; height: 318px; }
+  .url { font-size: 13px; color: var(--soft); background: var(--card); border-radius: 8px; padding: 7px 12px; margin-bottom: 22px; }
+  .url b { color: var(--ink); font-weight: 500; }
+  .form h2 { font-size: 24px; margin-bottom: 14px; }
+  .field { font-size: 13px; color: var(--soft); margin-bottom: 4px; }
+  .input { width: 300px; border: 1px solid var(--line); border-radius: 8px; padding: 8px 11px; font-size: 14px; margin-bottom: 12px; background: var(--chip); color: var(--ink); }
+  .input.focus { border-color: var(--fox); box-shadow: 0 0 0 3px color-mix(in srgb, var(--fox) 25%, transparent); }
+  .caret { display: inline-block; width: 2px; height: 15px; background: var(--fox); vertical-align: -2px; margin-left: 1px; }
+  .button { display: inline-block; background: var(--fox); color: #fff; font-weight: 700; font-size: 14px; padding: 8px 16px; border-radius: 8px; }
+  .panel.float { position: absolute; right: 30px; top: 96px; width: 380px; font-size: 13px; padding: 18px 20px; box-shadow: 0 18px 40px rgba(43, 26, 14, 0.25); }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>Your agent gets a browser. <em>Yours.</em></h1>
+  <p class="lede">Your Firefox, your sign-ins. The agent works in its own tab group, and asks you before it reads a site or clicks on it.</p>
+  <div class="window">
+    <div class="tabstrip">
+      <div class="dots"><i></i><i></i><i></i></div>
+      <div class="tab">Inbox</div>
+      <div class="tab">Team docs</div>
+      <div class="group" style="--g: var(--fox)"><span class="name">Claude Code</span><div class="tab on">Sign up</div></div>
+    </div>
+    <div class="page">
+      <div class="url"><b>qbf.test</b>/signup</div>
+      <div class="form">
+        <h2>Sign up</h2>
+        <div class="field">Name</div>
+        <div class="input">Ada Lovelace</div>
+        <div class="field">Email</div>
+        <div class="input focus">grace@example.com<span class="caret"></span></div>
+        <div class="button">Create account</div>
+      </div>
+<div class="panel float"><span class="head">Claude Code → browser</span><span class="fox">fill</span> <span class="ref">e4</span> "grace@example.com"
+<span class="fox">click</span> <span class="ref">e13</span>
+<span class="ok">✓</span> fill e4
+<span class="ok">✓</span> click e13</div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

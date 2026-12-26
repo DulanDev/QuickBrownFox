@@ -77,6 +77,10 @@ _Avoid_: global consent, allow all
 The user's per-site permission for agents to act on pages on that site: click, type, fill and so on. It implies Read consent. It lasts until revoked, or only for one Session if the user chooses so.
 _Avoid_: write consent, action permission
 
+**Interaction**:
+The user's switch for whether agents may act on pages at all. While it is off, no Interact consent counts, on any Site, and none is asked for; reading is as before. It stays off until the user turns it on again, and the grants underneath then count again (ADR 0015).
+_Avoid_: read-only mode, pause (Stop halts reading too)
+
 **Consent request**:
 What a step raises when it lacks Read or Interact consent: the popup shows it, with Allow and Deny, and the badge counts it. The step waits for the answer for a limited time, unless the user turned waiting off (ADR 0011). The request stays after the step has given up.
 _Avoid_: prompt, permission dialog
@@ -84,6 +88,10 @@ _Avoid_: prompt, permission dialog
 **Blocked site**:
 A Site the user has ruled out: consent for it can never be granted.
 _Avoid_: deny list entry, blacklist
+
+**Read-only site**:
+A Site the user has ruled out for acting: agents can never interact with it, whatever Interact consent it has, and never ask to. It gives no Read consent. It lasts until the user lifts it, also through a time as a Blocked site (ADR 0015).
+_Avoid_: protected site, locked site, blocked site (which can't be read either)
 
 **Audit log**:
 The extension's record of every call an agent made: when, which App and Session, what command, which Site, and the result. Calls in private windows are logged but never saved, so a restart of Firefox or the extension forgets them.
